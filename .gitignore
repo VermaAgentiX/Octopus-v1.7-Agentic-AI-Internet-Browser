@@ -1,0 +1,28 @@
+# Python & Virtual Environments
+.venv/
+venv/
+env/
+__pycache__/
+*.py[cod]
+*$py.class
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+
+# Local runtime state & databases
+*.db
+*.sqlite
+*.sqlite3
+octopus_state.db*
+searches_list.csv
+screenshots/*.jpg
+screenshots/*.png
+screenshots/*.pdf
+
+# Archives, installers & IDE
+*.rar
+*.zip
+build/
+dist/
+.vscode/
+!.vscode/extensions.json

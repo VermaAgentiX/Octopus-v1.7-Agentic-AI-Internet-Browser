@@ -1,0 +1,57 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta http-equiv="Content-Security-Policy"
+        content="default-src 'self'; script-src 'self' 'unsafe-inline' 'unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' https: http: data: blob:; font-src 'self' data:; frame-src 'self' blob: data:;" />
+  <title>Octopus J.A.R.V.I.S. Projection</title>
+  <link rel="stylesheet" href="styles/hud.css" />
+  <link rel="stylesheet" href="vendor/highlight-atom-one-dark.min.css" />
+</head>
+<body>
+  <canvas id="hud-particles" class="hud-particles" aria-hidden="true"></canvas>
+  <div class="hud-scanline" aria-hidden="true"></div>
+
+  <div id="holo-topline" class="holo-topline">
+    <span class="hud-pulse"></span>
+    <span id="hud-type-chip" class="holo-kicker">SYSTEM</span>
+    <span id="hud-title" class="holo-heading">Initializing Projection...</span>
+    <span class="holo-wire"></span>
+    <span id="hud-meta" class="holo-ver">v1</span>
+  </div>
+
+  <main id="hud-root" class="hud-root">
+    <div class="hud-loading">
+      <svg viewBox="0 0 64 64" width="46" height="46" aria-hidden="true">
+        <circle cx="32" cy="32" r="28" fill="none" stroke="rgba(0,229,255,0.55)" stroke-width="1.6" stroke-dasharray="18 8" class="ring-cw" />
+        <circle cx="32" cy="32" r="18" fill="none" stroke="rgba(0,255,209,0.65)" stroke-width="1.4" stroke-dasharray="9 6" class="ring-ccw" />
+        <circle cx="32" cy="32" r="4" fill="#FF9D35" />
+      </svg>
+      <div>PROJECTING HOLOGRAPHIC DATA...</div>
+    </div>
+  </main>
+
+  <script src="vendor/qwebchannel.js"></script>
+  <script src="vendor/purify.min.js"></script>
+  <script src="vendor/marked.min.js"></script>
+  <script src="vendor/plotly.min.js"></script>
+  <script src="vendor/mermaid.min.js"></script>
+  <script src="vendor/cytoscape.min.js"></script>
+  <script src="vendor/highlight.min.js"></script>
+
+  <script src="renderers/core.js"></script>
+  <script src="renderers/information.js"></script>
+  <script src="renderers/circular_scanner.js"></script>
+  <script src="renderers/comparison.js"></script>
+  <script src="renderers/chart.js"></script>
+  <script src="renderers/diagram.js"></script>
+  <script src="renderers/knowledge_graph.js"></script>
+  <script src="renderers/timeline.js"></script>
+  <script src="renderers/dashboard.js"></script>
+  <script src="renderers/research.js"></script>
+  <script src="renderers/code.js"></script>
+  <script src="renderers/image_gallery.js"></script>
+  <script src="renderers/custom_hud.js"></script>
+</body>
+</html>

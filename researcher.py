@@ -1,7 +1,7 @@
 # -*- coding: utf-8 -*-
 
 ################################################################################
-## Form generated from reading UI file 'form7yKAVrs.ui'
+## Form generated from reading UI file 'form7pEdVRa.ui'
 ##
 ## Created by: Qt User Interface Compiler version 6.7.1
 ##
@@ -111,9 +111,9 @@ class Ui_researcher(object):
         self.actionRead_chatgpt.setObjectName(u"actionRead_chatgpt")
         self.actionClear_History = QAction(researcher)
         self.actionClear_History.setObjectName(u"actionClear_History")
-        self.actionShare = QAction(researcher)
-        self.actionShare.setObjectName(u"actionShare")
-        self.actionShare.setShortcutContext(Qt.ShortcutContext.ApplicationShortcut)
+        self.actionShare_to_Communiy = QAction(researcher)
+        self.actionShare_to_Communiy.setObjectName(u"actionShare_to_Communiy")
+        self.actionShare_to_Communiy.setShortcutContext(Qt.ShortcutContext.ApplicationShortcut)
         self.centralwidget = QWidget(researcher)
         self.centralwidget.setObjectName(u"centralwidget")
         self.centralwidget.setMinimumSize(QSize(600, 0))
@@ -150,9 +150,6 @@ class Ui_researcher(object):
         self.toolButton.setGeometry(QRect(550, 6, 25, 25))
         self.toolButton.setStyleSheet(u"background-color: rgba(255, 255, 255,0);\n"
 "color: rgb(0, 255, 126);")
-        icon = QIcon()
-        icon.addFile(u"../images/search.ico", QSize(), QIcon.Normal, QIcon.Off)
-        self.toolButton.setIcon(icon)
         self.toolButton.setIconSize(QSize(20, 20))
         self.toolButton.setPopupMode(QToolButton.ToolButtonPopupMode.DelayedPopup)
         self.toolButton.setArrowType(Qt.ArrowType.NoArrow)
@@ -160,9 +157,6 @@ class Ui_researcher(object):
         self.toolButton_mic.setObjectName(u"toolButton_mic")
         self.toolButton_mic.setGeometry(QRect(524, 6, 25, 25))
         self.toolButton_mic.setStyleSheet(u"background-color: rgba(255, 255, 255,0);")
-        icon1 = QIcon()
-        icon1.addFile(u"../images/mic.ico", QSize(), QIcon.Normal, QIcon.Off)
-        self.toolButton_mic.setIcon(icon1)
         self.toolButton_mic.setIconSize(QSize(25, 30))
         self.toolButton_2 = QToolButton(self.centralwidget)
         self.toolButton_2.setObjectName(u"toolButton_2")
@@ -235,7 +229,7 @@ class Ui_researcher(object):
         self.menuRestore.addAction(self.actionReset_Url)
         self.menuRestore.addAction(self.actionClear_History)
         self.menuDefaults.addAction(self.actionPython_Code_Tester)
-        self.menuDefaults.addAction(self.actionShare)
+        self.menuDefaults.addAction(self.actionShare_to_Communiy)
         self.menuScreenshot.addAction(self.actionDrag_Notes_maker)
         self.menuScreenshot.addAction(self.actionTake)
         self.menuScreenshot.addAction(self.actionOpen_Folder)
@@ -330,9 +324,9 @@ class Ui_researcher(object):
         self.action_clearcache.setText(QCoreApplication.translate("researcher", u"Clear Cache and histories", None))
         self.actionRead_chatgpt.setText(QCoreApplication.translate("researcher", u"Read chatgpt", None))
         self.actionClear_History.setText(QCoreApplication.translate("researcher", u"Clear Cache/History", None))
-        self.actionShare.setText(QCoreApplication.translate("researcher", u"Share to Community(Telegram)", None))
+        self.actionShare_to_Communiy.setText(QCoreApplication.translate("researcher", u"Share to Communiy", None))
 #if QT_CONFIG(shortcut)
-        self.actionShare.setShortcut(QCoreApplication.translate("researcher", u"Ctrl+U", None))
+        self.actionShare_to_Communiy.setShortcut(QCoreApplication.translate("researcher", u"Ctrl+U", None))
 #endif // QT_CONFIG(shortcut)
         self.lineEdit.setText("")
         self.lineEdit.setPlaceholderText(QCoreApplication.translate("researcher", u"Type Something...", None))

@@ -1,0 +1,610 @@
+"""Chromeless translucent J.A.R.V.I.S. holographic projection window for Qt WebEngine."""
+
+from __future__ import annotations
+
+import json
+import os
+import webbrowser
+from typing import Any
+from urllib.parse import quote
+
+from PySide6.QtCore import QEasingCurve, QEvent, QPoint, QPropertyAnimation, QRect, QTimer, Qt, QUrl, Signal
+from PySide6.QtGui import QColor, QIcon, QMouseEvent, QPainter, QPen
+from PySide6.QtWebChannel import QWebChannel
+from PySide6.QtWebEngineCore import QWebEnginePage, QWebEngineProfile, QWebEngineSettings
+from PySide6.QtWebEngineWidgets import QWebEngineView
+from PySide6.QtWidgets import (
+    QApplication,
+    QFileDialog,
+    QHBoxLayout,
+    QLabel,
+    QMainWindow,
+    QPushButton,
+    QToolButton,
+    QVBoxLayout,
+    QWidget,
+)
+
+from octopus.config import IMAGES_DIR
+from octopus.core.models import HudSettings, PatchMode, VizType
+from octopus.viz.channel_adapter import VizChannelAdapter
+
+_SHARED_VIZ_PROFILE: QWebEngineProfile | None = None
+
+
+def _get_shared_viz_profile() -> QWebEngineProfile:
+    """Reuse one hardened off-the-record QWebEngineProfile across all HUD projections."""
+    global _SHARED_VIZ_PROFILE
+    if _SHARED_VIZ_PROFILE is None:
+        _SHARED_VIZ_PROFILE = QWebEngineProfile(QApplication.instance())
+        settings = _SHARED_VIZ_PROFILE.settings()
+        settings.setAttribute(QWebEngineSettings.WebAttribute.JavascriptEnabled, True)
+        settings.setAttribute(QWebEngineSettings.WebAttribute.LocalContentCanAccessRemoteUrls, False)
+        settings.setAttribute(QWebEngineSettings.WebAttribute.JavascriptCanAccessClipboard, False)
+    return _SHARED_VIZ_PROFILE
+
+
+class _VizWebPage(QWebEnginePage):
+    """Redirects external link clicks out to OS browser so HUD projection stays intact."""
+
+    def __init__(self, profile: QWebEngineProfile, web_base_url: str, parent=None) -> None:
+        super().__init__(profile, parent)
+        self._web_base_url = web_base_url.rstrip("/")
+
+    def acceptNavigationRequest(self, url: QUrl, nav_type, is_main_frame: bool) -> bool:
+        url_str = url.toString()
+        if url_str.startswith(self._web_base_url) or url_str == "about:blank":
+            return True
+        if url.scheme().lower() in {"http", "https"}:
+            webbrowser.open_new_tab(url_str)
+            return False
+        return False
+
+    def javaScriptConsoleMessage(self, level, message, lineNumber, sourceId) -> None:
+        if level == QWebEnginePage.JavaScriptConsoleMessageLevel.ErrorMessageLevel:
+            print(f"[OctopusViz JS Error] {sourceId}:{lineNumber}: {message}")
+
+
+class _HoloGlassCanvas(QWidget):
+    """Draws subtle translucent cyan glass + corner ticks (or completely clear frame for circular HUDs)."""
+
+    def __init__(self, is_circular: bool = False, parent: QWidget | None = None) -> None:
+        super().__init__(parent)
+        self._is_circular = is_circular
+        self._glass_alpha = 96  # ~0.38 transparency so real desktop shows through
+        self._hovered = False
+        self.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, False)
+
+    def set_glass_opacity(self, opacity: float) -> None:
+        clamped = max(0.15, min(1.0, float(opacity)))
+        self._glass_alpha = int(clamped * 230)
+        self.update()
+
+    def set_hovered(self, hovered: bool) -> None:
+        if self._hovered != hovered:
+            self._hovered = hovered
+            self.update()
+
+    def paintEvent(self, event) -> None:
+        if self._is_circular:
+            # Circular scanners render pure SVG rings with zero rectangular window chrome
+            return
+
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+        outer = self.rect().adjusted(2, 2, -2, -2)
+
+        # Ultra-translucent deep cyan glass backing
+        painter.setPen(Qt.PenStyle.NoPen)
+        painter.setBrush(QColor(3, 20, 30, self._glass_alpha))
+        painter.drawRoundedRect(outer, 6, 6)
+
+        # Whisper-thin glowing cyan perimeter (intensifies subtly on hover)
+        border_alpha = 165 if self._hovered else 95
+        painter.setBrush(Qt.BrushStyle.NoBrush)
+        painter.setPen(QPen(QColor(0, 229, 255, border_alpha), 1.0))
+        painter.drawRoundedRect(outer, 6, 6)
+
+        # Delicate holographic corner ticks
+        c = 12
+        x1, y1, x2, y2 = outer.left(), outer.top(), outer.right(), outer.bottom()
+        painter.setPen(QPen(QColor(0, 255, 209, 200 if self._hovered else 145), 1.6))
+        painter.drawLine(x1, y1, x1 + c, y1)
+        painter.drawLine(x1, y1, x1, y1 + c)
+        painter.drawLine(x1, y2, x1 + c, y2)
+        painter.drawLine(x1, y2, x1, y2 - c)
+        painter.drawLine(x2, y2, x2 - c, y2)
+        painter.drawLine(x2, y2, x2, y2 - c)
+        painter.setPen(QPen(QColor(255, 157, 53, 195 if self._hovered else 135), 1.6))
+        painter.drawLine(x2, y1, x2 - c, y1)
+        painter.drawLine(x2, y1, x2, y1 + c)
+
+
+class VisualizationWindow(QMainWindow):
+    """Chromeless translucent floating J.A.R.V.I.S. holographic projection."""
+
+    closed_with_id = Signal(str)
+
+    _RESIZE_MARGIN = 8
+
+    def __init__(
+        self,
+        viz_id: str,
+        viz_type: VizType,
+        title: str,
+        web_base_url: str,
+        initial_payload: dict[str, Any],
+        parent: QWidget | None = None,
+    ) -> None:
+        super().__init__(parent)
+        self.viz_id = viz_id
+        self.viz_type = viz_type
+        self._title = title
+        self._web_base_url = web_base_url.rstrip("/")
+        self._version = 1
+        self._is_ready = False
+        self._is_fullscreen = False
+        self._is_maximized = False
+        self.is_collapsed = False
+        self._expanded_height: int | None = None
+        self._is_pinned = bool(initial_payload.get("pinned", True))
+        self.click_through = bool(initial_payload.get("click_through", False))
+        self._hud_settings = HudSettings()
+        self._closing_animated = False
+
+        self._drag_offset: QPoint | None = None
+        self._resize_edges = Qt.Edge(0)
+        self._resize_start_geo: QRect | None = None
+        self._resize_start_pos: QPoint | None = None
+
+        self._pending_dispatches: list[dict[str, Any]] = [
+            {
+                "viz_id": self.viz_id,
+                "viz_type": self.viz_type,
+                "version": 1,
+                "mode": "replace",
+                "title": self._title,
+                "payload": initial_payload,
+            }
+        ]
+
+        self.setWindowTitle(f"{title} [{viz_id}]")
+        icon_path = IMAGES_DIR / "Designer 128.ico"
+        if icon_path.exists():
+            self.setWindowIcon(QIcon(str(icon_path)))
+        self.setMinimumSize(240, 160)
+
+        flags = Qt.WindowType.FramelessWindowHint
+        if self._is_pinned:
+            flags |= Qt.WindowType.WindowStaysOnTopHint
+        if self.click_through:
+            flags |= Qt.WindowType.WindowTransparentForInput
+        self.setWindowFlags(flags)
+        self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground, True)
+        self.setMouseTracking(True)
+
+        self._fade_anim = QPropertyAnimation(self, b"windowOpacity", self)
+        self._fade_anim.setEasingCurve(QEasingCurve.Type.OutCubic)
+
+        self._hover_hide_timer = QTimer(self)
+        self._hover_hide_timer.setSingleShot(True)
+        self._hover_hide_timer.timeout.connect(self._hide_hover_controls)
+
+        self._build_ui()
+        self._load_shell()
+
+    def _build_ui(self) -> None:
+        self._glass = _HoloGlassCanvas(
+            is_circular=(self.viz_type == "circular_scanner"),
+            parent=self,
+        )
+        self._glass.setMouseTracking(True)
+        root_layout = QVBoxLayout(self._glass)
+        root_layout.setContentsMargins(4, 4, 4, 4)
+        root_layout.setSpacing(0)
+
+        # Transparent QWebEngineView filling 100% of the projection (NO permanent titlebar!)
+        self._web_view = QWebEngineView(self._glass)
+        self._web_view.setStyleSheet("background: transparent;")
+        self._web_view.setMouseTracking(True)
+
+        self._profile = _get_shared_viz_profile()
+        self._page = _VizWebPage(self._profile, self._web_base_url, self._web_view)
+        self._page.setBackgroundColor(QColor(0, 0, 0, 0))
+        self._web_view.setPage(self._page)
+
+        self._channel = QWebChannel(self._page)
+        self._adapter = VizChannelAdapter(self)
+        self._adapter.ready.connect(self._on_js_ready)
+        self._channel.registerObject("octopusBridge", self._adapter)
+        self._page.setWebChannel(self._channel)
+
+        root_layout.addWidget(self._web_view, 1)
+        self.setCentralWidget(self._glass)
+
+        # Subtle floating hover-only control strip (hidden unless mouse hovers HUD)
+        self._hover_bar = QWidget(self._glass)
+        self._hover_bar.setFixedHeight(26)
+        self._hover_bar.setStyleSheet(
+            "background-color: rgba(3, 20, 30, 0.82); "
+            "border: 1px solid rgba(0, 229, 255, 0.45); "
+            "border-radius: 13px;"
+        )
+        hb = QHBoxLayout(self._hover_bar)
+        hb.setContentsMargins(8, 2, 6, 2)
+        hb.setSpacing(4)
+
+        self._drag_grip = QLabel(f"⋮⋮ {self._title[:22]}", self._hover_bar)
+        self._drag_grip.setCursor(Qt.CursorShape.OpenHandCursor)
+        self._drag_grip.setStyleSheet(
+            "color: #00E5FF; font-family: 'Cascadia Mono', Consolas, monospace; "
+            "font-size: 9.5px; font-weight: 600; background: transparent; border: none;"
+        )
+        self._drag_grip.installEventFilter(self)
+        hb.addWidget(self._drag_grip)
+
+        pill_btn = (
+            "QToolButton, QPushButton { background: transparent; color: #83BFCB; border: none; "
+            "font-family: 'Cascadia Mono', Consolas, monospace; font-size: 10px; font-weight: 700; padding: 1px 4px; }"
+            "QToolButton:hover, QPushButton:hover { color: #00FFD1; }"
+            "QPushButton:checked { color: #FF9D35; }"
+        )
+
+        self._collapse_btn = QToolButton(self._hover_bar)
+        self._collapse_btn.setText("▾")
+        self._collapse_btn.setToolTip("Collapse / Expand")
+        self._collapse_btn.setStyleSheet(pill_btn)
+        self._collapse_btn.clicked.connect(self.toggle_collapsed)
+        hb.addWidget(self._collapse_btn)
+
+        self._pin_btn = QPushButton("◎", self._hover_bar)
+        self._pin_btn.setCheckable(True)
+        self._pin_btn.setChecked(self._is_pinned)
+        self._pin_btn.setToolTip("Toggle Always-on-Top")
+        self._pin_btn.setStyleSheet(pill_btn)
+        self._pin_btn.clicked.connect(self._toggle_pin)
+        hb.addWidget(self._pin_btn)
+
+        self._full_btn = QToolButton(self._hover_bar)
+        self._full_btn.setText("⤢")
+        self._full_btn.setToolTip("Expand / Restore")
+        self._full_btn.setStyleSheet(pill_btn)
+        self._full_btn.clicked.connect(self._toggle_maximize)
+        hb.addWidget(self._full_btn)
+
+        self._close_btn = QToolButton(self._hover_bar)
+        self._close_btn.setText("×")
+        self._close_btn.setToolTip("Dismiss Projection")
+        self._close_btn.setStyleSheet(
+            "QToolButton { background: transparent; color: #FF5263; border: none; font-size: 13px; font-weight: 700; padding: 0 4px; }"
+            "QToolButton:hover { color: #FFFFFF; }"
+        )
+        self._close_btn.clicked.connect(self._animated_close)
+        hb.addWidget(self._close_btn)
+
+        self._hover_bar.adjustSize()
+        self._hover_bar.hide()
+        self._web_view.installEventFilter(self)
+        self._drag_grip.installEventFilter(self)
+
+    def _position_hover_bar(self) -> None:
+        self._hover_bar.adjustSize()
+        x = max(8, self._glass.width() - self._hover_bar.width() - 10)
+        self._hover_bar.move(x, 8)
+        self._hover_bar.raise_()
+
+    def resizeEvent(self, event) -> None:
+        super().resizeEvent(event)
+        self._position_hover_bar()
+
+    def _load_shell(self) -> None:
+        url = (
+            f"{self._web_base_url}/viz_shell.html"
+            f"?type={quote(self.viz_type)}&id={quote(self.viz_id)}&embedded=1"
+        )
+        self._web_view.setUrl(QUrl(url))
+
+    def showEvent(self, event) -> None:
+        super().showEvent(event)
+        self._position_hover_bar()
+        if (
+            self._hud_settings.animations_enabled
+            and not self._hud_settings.low_gpu_mode
+            and os.environ.get("QT_QPA_PLATFORM") != "offscreen"
+            and self.isWindow()
+        ):
+            self.setWindowOpacity(0.0)
+            self._fade_anim.stop()
+            self._fade_anim.setDuration(240)
+            self._fade_anim.setStartValue(0.0)
+            self._fade_anim.setEndValue(0.98)
+            self._fade_anim.start()
+
+    def apply_hud_settings(self, settings: HudSettings) -> None:
+        """Apply visual opacity, animation, and performance settings live."""
+        self._hud_settings = settings
+        self._glass.set_glass_opacity(settings.glass_opacity)
+        if self._is_ready:
+            cfg = json.dumps(settings.model_dump())
+            self._page.runJavaScript(
+                f"window.OctopusViz && window.OctopusViz.applySettings && window.OctopusViz.applySettings({cfg});"
+            )
+
+    def _on_js_ready(self, _viz_id: str) -> None:
+        self._is_ready = True
+        cfg = json.dumps(self._hud_settings.model_dump())
+        self._page.runJavaScript(
+            f"window.OctopusViz && window.OctopusViz.applySettings && window.OctopusViz.applySettings({cfg});"
+        )
+        while self._pending_dispatches:
+            msg = self._pending_dispatches.pop(0)
+            self._push_to_js(msg)
+
+    def apply_update(
+        self,
+        title: str,
+        version: int,
+        mode: PatchMode,
+        payload: dict[str, Any],
+    ) -> None:
+        """Push an incremental or full update to the live holographic projection."""
+        self._title = title
+        self._version = version
+        self.setWindowTitle(f"{title} [{self.viz_id}]")
+        self._drag_grip.setText(f"⋮⋮ {title[:22]}")
+        self._position_hover_bar()
+
+        envelope = {
+            "viz_id": self.viz_id,
+            "viz_type": self.viz_type,
+            "version": version,
+            "mode": mode,
+            "title": title,
+            "payload": payload,
+        }
+        if self._is_ready:
+            self._push_to_js(envelope)
+        else:
+            self._pending_dispatches.append(envelope)
+
+    def _push_to_js(self, envelope: dict[str, Any]) -> None:
+        encoded = json.dumps(envelope, ensure_ascii=False)
+        self._page.runJavaScript(
+            f"window.OctopusViz && window.OctopusViz.dispatch({encoded});"
+        )
+
+    def set_pinned(self, pinned: bool) -> None:
+        self._is_pinned = bool(pinned)
+        self._pin_btn.setChecked(self._is_pinned)
+        self.setWindowFlag(Qt.WindowType.WindowStaysOnTopHint, self._is_pinned)
+        if self.isVisible():
+            self.show()
+
+    def set_click_through(self, enabled: bool) -> None:
+        self.click_through = bool(enabled)
+        self.setWindowFlag(Qt.WindowType.WindowTransparentForInput, self.click_through)
+        if self.isVisible():
+            self.show()
+
+    def _toggle_pin(self) -> None:
+        self.set_pinned(self._pin_btn.isChecked())
+
+    def set_collapsed(self, collapsed: bool) -> None:
+        if self.is_collapsed == collapsed:
+            return
+        self.is_collapsed = collapsed
+        if collapsed:
+            self._expanded_height = self.height()
+            self._web_view.hide()
+            self.setMinimumHeight(40)
+            self.resize(self.width(), 40)
+            self._collapse_btn.setText("▸")
+            self._hover_bar.show()
+            self._position_hover_bar()
+        else:
+            self._web_view.show()
+            self.setMinimumHeight(160)
+            self.resize(self.width(), max(220, self._expanded_height or 400))
+            self._collapse_btn.setText("▾")
+
+    def toggle_collapsed(self) -> None:
+        self.set_collapsed(not self.is_collapsed)
+
+    def _toggle_maximize(self) -> None:
+        if self._is_maximized:
+            self.showNormal()
+            self._is_maximized = False
+            self._full_btn.setText("⤢")
+        else:
+            self.showMaximized()
+            self._is_maximized = True
+            self._full_btn.setText("⤡")
+
+    def _toggle_fullscreen(self) -> None:
+        if self._is_fullscreen:
+            self.showNormal()
+            self._is_fullscreen = False
+        else:
+            self.showFullScreen()
+            self._is_fullscreen = True
+
+    def _save_html(self) -> None:
+        file_path, _ = QFileDialog.getSaveFileName(
+            self, "Save Visualization HTML", f"{self.viz_id}.html", "HTML Files (*.html)"
+        )
+        if file_path:
+            self._page.toHtml(
+                lambda html: self._write_html_file(file_path, html)
+            )
+
+    @staticmethod
+    def _write_html_file(file_path: str, html_content: str) -> None:
+        with open(file_path, "w", encoding="utf-8") as fh:
+            fh.write(html_content)
+
+    def _animated_close(self) -> None:
+        if (
+            self._closing_animated
+            or not self._hud_settings.animations_enabled
+            or self._hud_settings.low_gpu_mode
+            or os.environ.get("QT_QPA_PLATFORM") == "offscreen"
+        ):
+            self.close()
+            return
+        self._closing_animated = True
+        self._fade_anim.stop()
+        self._fade_anim.setDuration(160)
+        self._fade_anim.setStartValue(self.windowOpacity())
+        self._fade_anim.setEndValue(0.0)
+        self._fade_anim.finished.connect(self.close)
+        self._fade_anim.start()
+
+    # --- Hover Controls & Frameless Drag / Edge Resize ---
+
+    def _show_hover_controls(self) -> None:
+        self._hover_hide_timer.stop()
+        self._glass.set_hovered(True)
+        self._position_hover_bar()
+        self._hover_bar.show()
+        self._hover_bar.raise_()
+
+    def _hide_hover_controls(self) -> None:
+        if self.is_collapsed:
+            return
+        self._glass.set_hovered(False)
+        self._hover_bar.hide()
+
+    def enterEvent(self, event) -> None:
+        self._show_hover_controls()
+        super().enterEvent(event)
+
+    def leaveEvent(self, event) -> None:
+        self._hover_hide_timer.start(220)
+        super().leaveEvent(event)
+
+    def eventFilter(self, watched, event) -> bool:
+        web_view = getattr(self, "_web_view", None)
+        drag_grip = getattr(self, "_drag_grip", None)
+        if watched is not None and watched in (web_view, drag_grip):
+            if event.type() in (QEvent.Type.Enter, QEvent.Type.HoverEnter, QEvent.Type.MouseMove):
+                self._show_hover_controls()
+            elif event.type() == QEvent.Type.Leave:
+                self._hover_hide_timer.start(240)
+            if watched is self._drag_grip and event.type() == QEvent.Type.MouseButtonPress:
+                if event.button() == Qt.MouseButton.LeftButton and self.isWindow():
+                    handle = self.windowHandle()
+                    if handle is not None and handle.startSystemMove():
+                        return True
+                    self._drag_offset = event.globalPosition().toPoint() - self.frameGeometry().topLeft()
+                    return True
+            if watched is self._drag_grip and event.type() == QEvent.Type.MouseMove and self._drag_offset is not None:
+                if event.buttons() & Qt.MouseButton.LeftButton:
+                    self.move(event.globalPosition().toPoint() - self._drag_offset)
+                    return True
+            if watched is self._drag_grip and event.type() == QEvent.Type.MouseButtonRelease:
+                self._drag_offset = None
+        return super().eventFilter(watched, event)
+
+    def _hit_test_edges(self, pos: QPoint) -> Qt.Edge:
+        if self._is_maximized or self._is_fullscreen or not self.isWindow():
+            return Qt.Edge(0)
+        m = self._RESIZE_MARGIN
+        edges = Qt.Edge(0)
+        if pos.x() <= m:
+            edges |= Qt.Edge.LeftEdge
+        elif pos.x() >= self.width() - m:
+            edges |= Qt.Edge.RightEdge
+        if pos.y() <= m:
+            edges |= Qt.Edge.TopEdge
+        elif pos.y() >= self.height() - m:
+            edges |= Qt.Edge.BottomEdge
+        return edges
+
+    def _update_cursor_for_edges(self, edges: Qt.Edge) -> None:
+        if edges in (
+            Qt.Edge.LeftEdge | Qt.Edge.TopEdge,
+            Qt.Edge.RightEdge | Qt.Edge.BottomEdge,
+        ):
+            self.setCursor(Qt.CursorShape.SizeFDiagCursor)
+        elif edges in (
+            Qt.Edge.RightEdge | Qt.Edge.TopEdge,
+            Qt.Edge.LeftEdge | Qt.Edge.BottomEdge,
+        ):
+            self.setCursor(Qt.CursorShape.SizeBDiagCursor)
+        elif edges & (Qt.Edge.LeftEdge | Qt.Edge.RightEdge):
+            self.setCursor(Qt.CursorShape.SizeHorCursor)
+        elif edges & (Qt.Edge.TopEdge | Qt.Edge.BottomEdge):
+            self.setCursor(Qt.CursorShape.SizeVerCursor)
+        else:
+            self.setCursor(Qt.CursorShape.ArrowCursor)
+
+    def mousePressEvent(self, event: QMouseEvent) -> None:
+        if event.button() == Qt.MouseButton.LeftButton and self.isWindow():
+            pos = event.position().toPoint()
+            edges = self._hit_test_edges(pos)
+            if edges:
+                handle = self.windowHandle()
+                if handle is not None and handle.startSystemResize(edges):
+                    event.accept()
+                    return
+                self._resize_edges = edges
+                self._resize_start_geo = self.geometry()
+                self._resize_start_pos = event.globalPosition().toPoint()
+                event.accept()
+                return
+
+            if pos.y() <= 34 or (event.modifiers() & Qt.KeyboardModifier.AltModifier):
+                handle = self.windowHandle()
+                if handle is not None and handle.startSystemMove():
+                    event.accept()
+                    return
+                self._drag_offset = event.globalPosition().toPoint() - self.frameGeometry().topLeft()
+                event.accept()
+                return
+        super().mousePressEvent(event)
+
+    def mouseMoveEvent(self, event: QMouseEvent) -> None:
+        pos = event.position().toPoint()
+        if self._resize_edges and self._resize_start_geo and self._resize_start_pos:
+            delta = event.globalPosition().toPoint() - self._resize_start_pos
+            g = QRect(self._resize_start_geo)
+            min_w, min_h = self.minimumWidth(), self.minimumHeight()
+            if self._resize_edges & Qt.Edge.LeftEdge:
+                g.setLeft(min(g.right() - min_w, g.left() + delta.x()))
+            if self._resize_edges & Qt.Edge.RightEdge:
+                g.setWidth(max(min_w, g.width() + delta.x()))
+            if self._resize_edges & Qt.Edge.TopEdge:
+                g.setTop(min(g.bottom() - min_h, g.top() + delta.y()))
+            if self._resize_edges & Qt.Edge.BottomEdge:
+                g.setHeight(max(min_h, g.height() + delta.y()))
+            self.setGeometry(g)
+            event.accept()
+            return
+
+        if self._drag_offset is not None and (event.buttons() & Qt.MouseButton.LeftButton):
+            self.move(event.globalPosition().toPoint() - self._drag_offset)
+            event.accept()
+            return
+
+        self._update_cursor_for_edges(self._hit_test_edges(pos))
+        super().mouseMoveEvent(event)
+
+    def mouseReleaseEvent(self, event: QMouseEvent) -> None:
+        self._drag_offset = None
+        self._resize_edges = Qt.Edge(0)
+        self._resize_start_geo = None
+        self._resize_start_pos = None
+        super().mouseReleaseEvent(event)
+
+    def closeEvent(self, event) -> None:
+        self.closed_with_id.emit(self.viz_id)
+        self._web_view.removeEventFilter(self)
+        self._drag_grip.removeEventFilter(self)
+        self._web_view.setPage(None)
+        self._page.setWebChannel(None)
+        self._page.deleteLater()
+        self.deleteLater()
+        super().closeEvent(event)
+
+
+HoloProjectionWindow = VisualizationWindow

@@ -1,3 +1,4 @@
+import time
 for obj0,url0,nam,geo0 in zip(objector1,data1["url"],data1['name'],geometry1):
     #print(obj1,url1)
     
