@@ -1,4 +1,4 @@
-# OCTOPUS — J.A.R.V.I.S. Agentic Visual Intelligence Platform
+# OCTOPUS — J.A.R.V.I.S. like Agentic Visual Intelligence Platform
 
 > **Model-Independent Spatial Holographic HUD & Multi-Search Desktop Environment powered by FastMCP, PySide6, and Qt WebEngine.**
 
