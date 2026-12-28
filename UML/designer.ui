@@ -1,0 +1,565 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<ui version="4.0">
+ <class>designer</class>
+ <widget class="QWidget" name="designer">
+  <property name="geometry">
+   <rect>
+    <x>0</x>
+    <y>0</y>
+    <width>690</width>
+    <height>390</height>
+   </rect>
+  </property>
+  <property name="sizePolicy">
+   <sizepolicy hsizetype="Expanding" vsizetype="Expanding">
+    <horstretch>0</horstretch>
+    <verstretch>0</verstretch>
+   </sizepolicy>
+  </property>
+  <property name="windowTitle">
+   <string>Form</string>
+  </property>
+  <property name="styleSheet">
+   <string notr="true">selection-background-color: rgb(85, 85, 85);
+
+selection-color: rgb(75, 251, 175);
+color: rgb(75, 251, 175);
+background-color: rgb(0, 0, 0);</string>
+  </property>
+  <widget class="QWebEngineView" name="webEngineView_5">
+   <property name="geometry">
+    <rect>
+     <x>2</x>
+     <y>2</y>
+     <width>686</width>
+     <height>386</height>
+    </rect>
+   </property>
+   <property name="url">
+    <url>
+     <string>https://www.google.co.in/</string>
+    </url>
+   </property>
+   <property name="zoomFactor">
+    <double>0.800000000000000</double>
+   </property>
+  </widget>
+  <widget class="QLineEdit" name="lineEdit">
+   <property name="geometry">
+    <rect>
+     <x>64</x>
+     <y>36</y>
+     <width>1743</width>
+     <height>20</height>
+    </rect>
+   </property>
+   <property name="sizePolicy">
+    <sizepolicy hsizetype="Expanding" vsizetype="Expanding">
+     <horstretch>0</horstretch>
+     <verstretch>0</verstretch>
+    </sizepolicy>
+   </property>
+   <property name="font">
+    <font>
+     <pointsize>12</pointsize>
+    </font>
+   </property>
+   <property name="styleSheet">
+    <string notr="true">background-color: rgba(0, 0, 0,0.8);
+color: rgb(255, 255, 255);</string>
+   </property>
+   <property name="text">
+    <string/>
+   </property>
+   <property name="frame">
+    <bool>false</bool>
+   </property>
+   <property name="placeholderText">
+    <string>Enter Custom URL in this Format ex :-    https://www.google.com/search?q={query}</string>
+   </property>
+  </widget>
+  <widget class="QPushButton" name="pushButton_add">
+   <property name="geometry">
+    <rect>
+     <x>8</x>
+     <y>68</y>
+     <width>81</width>
+     <height>24</height>
+    </rect>
+   </property>
+   <property name="font">
+    <font>
+     <pointsize>14</pointsize>
+    </font>
+   </property>
+   <property name="cursor">
+    <cursorShape>PointingHandCursor</cursorShape>
+   </property>
+   <property name="contextMenuPolicy">
+    <enum>Qt::ContextMenuPolicy::NoContextMenu</enum>
+   </property>
+   <property name="styleSheet">
+    <string notr="true">color: rgb(75, 251, 175);
+background-color: rgb(51, 51, 51);</string>
+   </property>
+   <property name="text">
+    <string>Add</string>
+   </property>
+   <property name="checkable">
+    <bool>false</bool>
+   </property>
+  </widget>
+  <widget class="QLineEdit" name="lineEdit_1">
+   <property name="geometry">
+    <rect>
+     <x>65</x>
+     <y>10</y>
+     <width>121</width>
+     <height>20</height>
+    </rect>
+   </property>
+   <property name="sizePolicy">
+    <sizepolicy hsizetype="Expanding" vsizetype="Expanding">
+     <horstretch>0</horstretch>
+     <verstretch>0</verstretch>
+    </sizepolicy>
+   </property>
+   <property name="font">
+    <font>
+     <pointsize>12</pointsize>
+    </font>
+   </property>
+   <property name="styleSheet">
+    <string notr="true">background-color: rgba(0, 0, 0,0.8);
+color: rgb(255, 255, 255);</string>
+   </property>
+   <property name="text">
+    <string/>
+   </property>
+   <property name="frame">
+    <bool>false</bool>
+   </property>
+   <property name="placeholderText">
+    <string>Enter Name...</string>
+   </property>
+  </widget>
+  <widget class="QPushButton" name="pushButton_new">
+   <property name="geometry">
+    <rect>
+     <x>96</x>
+     <y>68</y>
+     <width>50</width>
+     <height>24</height>
+    </rect>
+   </property>
+   <property name="font">
+    <font>
+     <pointsize>12</pointsize>
+    </font>
+   </property>
+   <property name="cursor">
+    <cursorShape>PointingHandCursor</cursorShape>
+   </property>
+   <property name="contextMenuPolicy">
+    <enum>Qt::ContextMenuPolicy::NoContextMenu</enum>
+   </property>
+   <property name="text">
+    <string>New</string>
+   </property>
+   <property name="checkable">
+    <bool>false</bool>
+   </property>
+  </widget>
+  <widget class="QPushButton" name="pushButton_setup">
+   <property name="geometry">
+    <rect>
+     <x>152</x>
+     <y>68</y>
+     <width>104</width>
+     <height>24</height>
+    </rect>
+   </property>
+   <property name="font">
+    <font>
+     <pointsize>12</pointsize>
+    </font>
+   </property>
+   <property name="cursor">
+    <cursorShape>PointingHandCursor</cursorShape>
+   </property>
+   <property name="contextMenuPolicy">
+    <enum>Qt::ContextMenuPolicy::NoContextMenu</enum>
+   </property>
+   <property name="styleSheet">
+    <string notr="true">color: rgb(255, 255, 255);
+background-color: rgb(137, 143, 255);</string>
+   </property>
+   <property name="text">
+    <string>Finish All</string>
+   </property>
+   <property name="checkable">
+    <bool>false</bool>
+   </property>
+  </widget>
+  <widget class="QCheckBox" name="checkBox_freeze">
+   <property name="geometry">
+    <rect>
+     <x>482</x>
+     <y>9</y>
+     <width>16</width>
+     <height>16</height>
+    </rect>
+   </property>
+   <property name="sizePolicy">
+    <sizepolicy hsizetype="Minimum" vsizetype="Minimum">
+     <horstretch>0</horstretch>
+     <verstretch>0</verstretch>
+    </sizepolicy>
+   </property>
+   <property name="font">
+    <font>
+     <pointsize>10</pointsize>
+     <bold>true</bold>
+    </font>
+   </property>
+   <property name="cursor">
+    <cursorShape>PointingHandCursor</cursorShape>
+   </property>
+   <property name="toolTip">
+    <string>&lt;html&gt;&lt;head/&gt;&lt;body&gt;&lt;p&gt;&lt;span style=&quot; font-weight:400;&quot;&gt;Freeze / Unfreeze&lt;/span&gt;&lt;/p&gt;&lt;/body&gt;&lt;/html&gt;</string>
+   </property>
+   <property name="styleSheet">
+    <string notr="true">background-color: rgb(38, 255, 107);
+color: rgb(0, 0, 0);</string>
+   </property>
+   <property name="text">
+    <string/>
+   </property>
+   <property name="iconSize">
+    <size>
+     <width>16</width>
+     <height>16</height>
+    </size>
+   </property>
+  </widget>
+  <widget class="QToolButton" name="toolButton_left">
+   <property name="geometry">
+    <rect>
+     <x>21</x>
+     <y>157</y>
+     <width>51</width>
+     <height>22</height>
+    </rect>
+   </property>
+   <property name="text">
+    <string>...</string>
+   </property>
+   <property name="arrowType">
+    <enum>Qt::ArrowType::LeftArrow</enum>
+   </property>
+  </widget>
+  <widget class="QToolButton" name="toolButton_right">
+   <property name="geometry">
+    <rect>
+     <x>101</x>
+     <y>157</y>
+     <width>51</width>
+     <height>22</height>
+    </rect>
+   </property>
+   <property name="text">
+    <string>...</string>
+   </property>
+   <property name="arrowType">
+    <enum>Qt::ArrowType::RightArrow</enum>
+   </property>
+  </widget>
+  <widget class="QToolButton" name="toolButton_down">
+   <property name="geometry">
+    <rect>
+     <x>76</x>
+     <y>175</y>
+     <width>20</width>
+     <height>41</height>
+    </rect>
+   </property>
+   <property name="text">
+    <string>...</string>
+   </property>
+   <property name="arrowType">
+    <enum>Qt::ArrowType::DownArrow</enum>
+   </property>
+  </widget>
+  <widget class="QToolButton" name="toolButton_up">
+   <property name="geometry">
+    <rect>
+     <x>76</x>
+     <y>120</y>
+     <width>20</width>
+     <height>41</height>
+    </rect>
+   </property>
+   <property name="text">
+    <string>...</string>
+   </property>
+   <property name="arrowType">
+    <enum>Qt::ArrowType::UpArrow</enum>
+   </property>
+  </widget>
+  <widget class="QToolButton" name="toolButton_aerrow_left">
+   <property name="geometry">
+    <rect>
+     <x>379</x>
+     <y>5</y>
+     <width>22</width>
+     <height>22</height>
+    </rect>
+   </property>
+   <property name="cursor">
+    <cursorShape>PointingHandCursor</cursorShape>
+   </property>
+   <property name="toolTip">
+    <string>&lt;html&gt;&lt;head/&gt;&lt;body&gt;&lt;p&gt;Go to Previous Page&lt;/p&gt;&lt;/body&gt;&lt;/html&gt;</string>
+   </property>
+   <property name="styleSheet">
+    <string notr="true">background-color: rgba(0, 0, 0, 0);</string>
+   </property>
+   <property name="text">
+    <string/>
+   </property>
+   <property name="icon">
+    <iconset>
+     <normaloff>../images/aerrow_left.ico</normaloff>../images/aerrow_left.ico</iconset>
+   </property>
+   <property name="iconSize">
+    <size>
+     <width>20</width>
+     <height>20</height>
+    </size>
+   </property>
+   <property name="popupMode">
+    <enum>QToolButton::ToolButtonPopupMode::DelayedPopup</enum>
+   </property>
+   <property name="arrowType">
+    <enum>Qt::ArrowType::NoArrow</enum>
+   </property>
+  </widget>
+  <widget class="QToolButton" name="toolButton_aerrow_right">
+   <property name="geometry">
+    <rect>
+     <x>404</x>
+     <y>5</y>
+     <width>22</width>
+     <height>22</height>
+    </rect>
+   </property>
+   <property name="cursor">
+    <cursorShape>PointingHandCursor</cursorShape>
+   </property>
+   <property name="toolTip">
+    <string>&lt;html&gt;&lt;head/&gt;&lt;body&gt;&lt;p&gt;Go to Forward Page&lt;/p&gt;&lt;/body&gt;&lt;/html&gt;</string>
+   </property>
+   <property name="styleSheet">
+    <string notr="true">background-color: rgba(0, 0, 0, 0);</string>
+   </property>
+   <property name="text">
+    <string/>
+   </property>
+   <property name="icon">
+    <iconset>
+     <normaloff>../images/aerrow_right.ico</normaloff>../images/aerrow_right.ico</iconset>
+   </property>
+   <property name="iconSize">
+    <size>
+     <width>20</width>
+     <height>20</height>
+    </size>
+   </property>
+   <property name="popupMode">
+    <enum>QToolButton::ToolButtonPopupMode::DelayedPopup</enum>
+   </property>
+   <property name="arrowType">
+    <enum>Qt::ArrowType::NoArrow</enum>
+   </property>
+  </widget>
+  <widget class="QToolButton" name="pushButton_go">
+   <property name="geometry">
+    <rect>
+     <x>456</x>
+     <y>5</y>
+     <width>22</width>
+     <height>22</height>
+    </rect>
+   </property>
+   <property name="toolTip">
+    <string>&lt;html&gt;&lt;head/&gt;&lt;body&gt;&lt;p&gt;Redirect to Browser&lt;/p&gt;&lt;/body&gt;&lt;/html&gt;</string>
+   </property>
+   <property name="styleSheet">
+    <string notr="true">background-color: rgba(0, 0, 0, 0);</string>
+   </property>
+   <property name="text">
+    <string/>
+   </property>
+   <property name="icon">
+    <iconset>
+     <normaloff>../images/redirect.ico</normaloff>../images/redirect.ico</iconset>
+   </property>
+   <property name="iconSize">
+    <size>
+     <width>20</width>
+     <height>20</height>
+    </size>
+   </property>
+   <property name="popupMode">
+    <enum>QToolButton::ToolButtonPopupMode::DelayedPopup</enum>
+   </property>
+   <property name="arrowType">
+    <enum>Qt::ArrowType::NoArrow</enum>
+   </property>
+  </widget>
+  <widget class="QToolButton" name="toolButton_refresh">
+   <property name="geometry">
+    <rect>
+     <x>429</x>
+     <y>4</y>
+     <width>25</width>
+     <height>25</height>
+    </rect>
+   </property>
+   <property name="toolTip">
+    <string>&lt;html&gt;&lt;head/&gt;&lt;body&gt;&lt;p&gt;Reload&lt;/p&gt;&lt;/body&gt;&lt;/html&gt;</string>
+   </property>
+   <property name="styleSheet">
+    <string notr="true">background-color: rgba(0, 0, 0, 0);</string>
+   </property>
+   <property name="text">
+    <string/>
+   </property>
+   <property name="icon">
+    <iconset>
+     <normaloff>../images/refresh.ico</normaloff>../images/refresh.ico</iconset>
+   </property>
+   <property name="iconSize">
+    <size>
+     <width>20</width>
+     <height>20</height>
+    </size>
+   </property>
+   <property name="popupMode">
+    <enum>QToolButton::ToolButtonPopupMode::DelayedPopup</enum>
+   </property>
+   <property name="arrowType">
+    <enum>Qt::ArrowType::NoArrow</enum>
+   </property>
+  </widget>
+  <widget class="QWidget" name="widget_toolbar" native="true">
+   <property name="geometry">
+    <rect>
+     <x>373</x>
+     <y>6</y>
+     <width>211</width>
+     <height>22</height>
+    </rect>
+   </property>
+   <property name="styleSheet">
+    <string notr="true">background-color: rgb(32, 32, 32);</string>
+   </property>
+   <widget class="QToolButton" name="pushButton_maximise">
+    <property name="geometry">
+     <rect>
+      <x>160</x>
+      <y>0</y>
+      <width>22</width>
+      <height>22</height>
+     </rect>
+    </property>
+    <property name="toolTip">
+     <string>&lt;html&gt;&lt;head/&gt;&lt;body&gt;&lt;p&gt;FullScreen / Normal&lt;/p&gt;&lt;/body&gt;&lt;/html&gt;</string>
+    </property>
+    <property name="styleSheet">
+     <string notr="true">background-color: rgba(0, 0, 0, 0);</string>
+    </property>
+    <property name="text">
+     <string/>
+    </property>
+    <property name="icon">
+     <iconset>
+      <normaloff>../images/maximise.ico</normaloff>../images/maximise.ico</iconset>
+    </property>
+    <property name="iconSize">
+     <size>
+      <width>20</width>
+      <height>20</height>
+     </size>
+    </property>
+    <property name="popupMode">
+     <enum>QToolButton::ToolButtonPopupMode::DelayedPopup</enum>
+    </property>
+    <property name="arrowType">
+     <enum>Qt::ArrowType::NoArrow</enum>
+    </property>
+   </widget>
+  </widget>
+  <widget class="QToolButton" name="pushButton_save_page">
+   <property name="geometry">
+    <rect>
+     <x>502</x>
+     <y>7</y>
+     <width>22</width>
+     <height>22</height>
+    </rect>
+   </property>
+   <property name="toolTip">
+    <string>&lt;html&gt;&lt;head/&gt;&lt;body&gt;&lt;p&gt;Save Current Page&lt;/p&gt;&lt;/body&gt;&lt;/html&gt;</string>
+   </property>
+   <property name="styleSheet">
+    <string notr="true">background-color: rgba(0, 0, 0, 0);</string>
+   </property>
+   <property name="text">
+    <string/>
+   </property>
+   <property name="icon">
+    <iconset>
+     <normaloff>../images/save_page.ico</normaloff>../images/save_page.ico</iconset>
+   </property>
+   <property name="iconSize">
+    <size>
+     <width>20</width>
+     <height>20</height>
+    </size>
+   </property>
+   <property name="popupMode">
+    <enum>QToolButton::ToolButtonPopupMode::DelayedPopup</enum>
+   </property>
+   <property name="arrowType">
+    <enum>Qt::ArrowType::NoArrow</enum>
+   </property>
+  </widget>
+  <zorder>webEngineView_5</zorder>
+  <zorder>pushButton_add</zorder>
+  <zorder>lineEdit_1</zorder>
+  <zorder>pushButton_new</zorder>
+  <zorder>pushButton_setup</zorder>
+  <zorder>toolButton_left</zorder>
+  <zorder>toolButton_right</zorder>
+  <zorder>toolButton_down</zorder>
+  <zorder>toolButton_up</zorder>
+  <zorder>widget_toolbar</zorder>
+  <zorder>toolButton_aerrow_left</zorder>
+  <zorder>toolButton_aerrow_right</zorder>
+  <zorder>toolButton_refresh</zorder>
+  <zorder>pushButton_go</zorder>
+  <zorder>checkBox_freeze</zorder>
+  <zorder>lineEdit</zorder>
+  <zorder>pushButton_save_page</zorder>
+ </widget>
+ <customwidgets>
+  <customwidget>
+   <class>QWebEngineView</class>
+   <extends>QWidget</extends>
+   <header location="global">QtWebEngineWidgets/QWebEngineView</header>
+  </customwidget>
+ </customwidgets>
+ <resources/>
+ <connections/>
+</ui>

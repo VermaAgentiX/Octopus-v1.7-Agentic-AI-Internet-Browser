@@ -1,12 +1,16 @@
 # -*- mode: python ; coding: utf-8 -*-
 
-
 a = Analysis(
     ['main.py'],
     pathex=[],
     binaries=[],
-    datas=[],
-    hiddenimports=[],
+    datas=[
+        ('octopus/assets', 'octopus/assets'),
+        ('images', 'images'),
+        ('layouts.json', '.'),
+        ('data_url.json', '.'),
+    ],
+    hiddenimports=['fastmcp', 'uvicorn', 'pydantic'],
     hookspath=[],
     hooksconfig={},
     runtime_hooks=[],

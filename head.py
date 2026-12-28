@@ -43,7 +43,7 @@ class Ui_head(object):
         self.label.setObjectName(u"label")
         self.label.setGeometry(QRect(0, 0, 1920, 1080))
         self.label.setMaximumSize(QSize(1920, 1080))
-        self.label.setPixmap(QPixmap(u"../Octopus v1.3/images/wall2.jpg"))
+        self.label.setPixmap(QPixmap(u"images/wall2.jpg"))
         self.label.setScaledContents(True)
         self.label.raise_()
         self.mdiArea.raise_()

@@ -1,0 +1,272 @@
+(function () {
+  const renderers = {};
+  let currentEnvelope = null;
+  let particleTimer = null;
+
+  function deepMerge(base, patch) {
+    const out = structuredClone(base || {});
+    for (const [k, v] of Object.entries(patch || {})) {
+      if (v && typeof v === "object" && !Array.isArray(v) && out[k] && typeof out[k] === "object" && !Array.isArray(out[k])) {
+        out[k] = deepMerge(out[k], v);
+      } else if (Array.isArray(v) && Array.isArray(out[k])) {
+        const idField = ["id", "key", "filename", "name", "url"].find(
+          (f) => out[k].length && typeof out[k][0] === "object" && f in out[k][0]
+        );
+        if (idField && v.every((x) => x && typeof x === "object" && idField in x)) {
+          const map = new Map(out[k].map((item, idx) => [item[idField], idx]));
+          for (const item of v) {
+            const key = item[idField];
+            if (map.has(key)) {
+              out[k][map.get(key)] = deepMerge(out[k][map.get(key)], item);
+            } else {
+              map.set(key, out[k].length);
+              out[k].push(structuredClone(item));
+            }
+          }
+        } else {
+          out[k] = structuredClone(v);
+        }
+      } else {
+        out[k] = structuredClone(v);
+      }
+    }
+    return out;
+  }
+
+  function appendPayload(base, patch) {
+    const out = structuredClone(base || {});
+    for (const [k, v] of Object.entries(patch || {})) {
+      if (Array.isArray(v) && Array.isArray(out[k])) {
+        out[k] = out[k].concat(structuredClone(v));
+      } else if (v && typeof v === "object" && !Array.isArray(v) && out[k] && typeof out[k] === "object") {
+        out[k] = appendPayload(out[k], v);
+      } else {
+        out[k] = structuredClone(v);
+      }
+    }
+    return out;
+  }
+
+  function escapeHtml(str) {
+    return String(str ?? "")
+      .replace(/&/g, "&amp;")
+      .replace(/</g, "&lt;")
+      .replace(/>/g, "&gt;")
+      .replace(/"/g, "&quot;")
+      .replace(/'/g, "&#39;");
+  }
+
+  function renderMarkdown(md) {
+    const rawText = String(md ?? "");
+    if (window.marked && typeof window.marked.parse === "function") {
+      const html = window.marked.parse(rawText, { breaks: true, gfm: true });
+      if (window.DOMPurify && typeof window.DOMPurify.sanitize === "function") {
+        return window.DOMPurify.sanitize(html);
+      }
+      return html;
+    }
+    return `<p>${escapeHtml(rawText).replace(/\n/g, "<br/>")}</p>`;
+  }
+
+  function safeHref(url) {
+    try {
+      const parsed = new URL(String(url));
+      if (parsed.protocol === "http:" || parsed.protocol === "https:") {
+        return parsed.toString();
+      }
+    } catch (_) {}
+    return "#";
+  }
+
+  function startParticles() {
+    const canvas = document.getElementById("hud-particles");
+    if (!canvas || particleTimer) return;
+    const ctx = canvas.getContext("2d");
+    if (!ctx) return;
+
+    const resize = () => {
+      canvas.width = window.innerWidth || 800;
+      canvas.height = window.innerHeight || 600;
+    };
+    resize();
+    window.addEventListener("resize", resize);
+
+    const dots = Array.from({ length: 22 }, (_, i) => ({
+      x: Math.random() * canvas.width,
+      y: Math.random() * canvas.height,
+      vx: (Math.random() - 0.5) * 0.45,
+      vy: (Math.random() - 0.5) * 0.35,
+      r: i % 5 === 0 ? 1.8 : 1.1,
+      c: i % 6 === 0 ? "rgba(255,157,53,0.35)" : "rgba(0,229,255,0.28)",
+    }));
+
+    particleTimer = window.setInterval(() => {
+      if (document.hidden || document.body.classList.contains("hud-no-particles")) return;
+      ctx.clearRect(0, 0, canvas.width, canvas.height);
+      for (const d of dots) {
+        d.x += d.vx;
+        d.y += d.vy;
+        if (d.x < 0) d.x = canvas.width;
+        if (d.x > canvas.width) d.x = 0;
+        if (d.y < 0) d.y = canvas.height;
+        if (d.y > canvas.height) d.y = 0;
+        ctx.fillStyle = d.c;
+        ctx.beginPath();
+        ctx.arc(d.x, d.y, d.r, 0, Math.PI * 2);
+        ctx.fill();
+      }
+    }, 45);
+  }
+
+  function stopParticles() {
+    if (particleTimer) {
+      window.clearInterval(particleTimer);
+      particleTimer = null;
+    }
+    const canvas = document.getElementById("hud-particles");
+    if (canvas) {
+      const ctx = canvas.getContext("2d");
+      if (ctx) ctx.clearRect(0, 0, canvas.width, canvas.height);
+    }
+  }
+
+  function renderIndicators(payload) {
+    const statuses = payload.status_indicators || [];
+    const progresses = payload.progress_indicators || [];
+    if (!statuses.length && !progresses.length) return "";
+
+    const stateColor = (st) => {
+      const s = String(st || "active").toLowerCase();
+      if (s === "complete" || s === "online") return "#00FF91";
+      if (s === "warning") return "#FFB547";
+      if (s === "error") return "#FF5263";
+      if (s === "idle") return "#83BFCB";
+      return "#00E5FF";
+    };
+
+    const statusHtml = statuses.length
+      ? `<div class="facts-grid" style="margin:10px 0;">
+           ${statuses
+             .map((s) => {
+               const c = stateColor(s.state);
+               return `
+               <div class="fact-box" style="border-top:2px solid ${c};">
+                 <div style="display:flex;justify-content:space-between;align-items:center;gap:6px;">
+                   <span class="fact-label">${escapeHtml(s.label || "STATUS")}</span>
+                   <span class="hud-tag" style="color:${c};border-color:${c};">${escapeHtml(String(s.state || "ACTIVE").toUpperCase())}</span>
+                 </div>
+                 ${s.detail ? `<div style="font-size:12px;color:var(--text-main);margin-top:6px;">${escapeHtml(s.detail)}</div>` : ""}
+               </div>`;
+             })
+             .join("")}
+         </div>`
+      : "";
+
+    const progressHtml = progresses.length
+      ? `<div class="hud-card" style="margin-top:10px;">
+           <h3>EXECUTION TELEMETRY</h3>
+           <div style="display:flex;flex-direction:column;gap:10px;margin-top:8px;">
+             ${progresses
+               .map((p) => {
+                 const val = Math.max(0, Math.min(100, Number(p.value || 0)));
+                 return `
+                 <div>
+                   <div style="display:flex;justify-content:space-between;font-family:var(--font-mono);font-size:11px;margin-bottom:4px;">
+                     <span style="color:var(--text-main);">${escapeHtml(p.label || "Progress")}</span>
+                     <span style="color:var(--accent-mint);">${val}%${p.status ? ` · ${escapeHtml(p.status)}` : ""}</span>
+                   </div>
+                   <div style="height:6px;background:rgba(6,16,25,0.9);border:1px solid var(--border-glow);border-radius:3px;overflow:hidden;">
+                     <div style="height:100%;width:${val}%;background:linear-gradient(90deg, #00E5FF, #00FFD1);"></div>
+                   </div>
+                 </div>`;
+               })
+               .join("")}
+           </div>
+         </div>`
+      : "";
+
+    return statusHtml + progressHtml;
+  }
+
+  window.OctopusViz = {
+    register(vizType, renderer) {
+      renderers[vizType] = renderer;
+    },
+    escapeHtml,
+    renderMarkdown,
+    safeHref,
+    renderIndicators,
+    applySettings(settings) {
+      const s = settings || {};
+      const lowGpu = Boolean(s.low_gpu_mode);
+      document.body.classList.toggle("hud-no-anim", lowGpu || s.animations_enabled === false);
+      document.body.classList.toggle("hud-no-scanlines", lowGpu || s.scanlines_enabled === false);
+      const wantParticles = !lowGpu && s.particles_enabled !== false;
+      document.body.classList.toggle("hud-no-particles", !wantParticles);
+      if (wantParticles) {
+        startParticles();
+      } else {
+        stopParticles();
+      }
+    },
+    emitUiEvent(event, data) {
+      if (window._octopusBridge && currentEnvelope) {
+        window._octopusBridge.onUiEvent(
+          JSON.stringify({ viz_id: currentEnvelope.viz_id, event, data })
+        );
+      }
+    },
+    dispatch(envelope) {
+      if (!currentEnvelope || envelope.mode === "replace") {
+        currentEnvelope = structuredClone(envelope);
+      } else if (envelope.mode === "append") {
+        currentEnvelope.title = envelope.title || currentEnvelope.title;
+        currentEnvelope.version = envelope.version;
+        currentEnvelope.payload = appendPayload(currentEnvelope.payload, envelope.payload);
+      } else {
+        currentEnvelope.title = envelope.title || currentEnvelope.title;
+        currentEnvelope.version = envelope.version;
+        currentEnvelope.payload = deepMerge(currentEnvelope.payload, envelope.payload);
+      }
+
+      document.body.classList.toggle("circular-mode", currentEnvelope.viz_type === "circular_scanner");
+      document.getElementById("hud-type-chip").textContent =
+        String(currentEnvelope.viz_type || "").replace(/_/g, " ").toUpperCase();
+      document.getElementById("hud-title").textContent = currentEnvelope.title || "Octopus";
+      document.getElementById("hud-meta").textContent =
+        `v${currentEnvelope.version}`;
+
+      const root = document.getElementById("hud-root");
+      const renderer = renderers[currentEnvelope.viz_type];
+      if (!renderer) {
+        root.innerHTML = `<div class="hud-card"><h3>Unsupported visualization type: ${escapeHtml(currentEnvelope.viz_type)}</h3><pre>${escapeHtml(JSON.stringify(currentEnvelope.payload, null, 2))}</pre></div>`;
+        return;
+      }
+      renderer.render(root, currentEnvelope.payload || {}, currentEnvelope);
+    },
+  };
+
+  function connectQtBridge() {
+    const params = new URLSearchParams(window.location.search);
+    const vizId = params.get("id") || "";
+    if (params.get("embedded") === "1") {
+      const hdr = document.querySelector(".hud-header");
+      if (hdr) hdr.style.display = "none";
+      const root = document.getElementById("hud-root");
+      if (root) root.style.minHeight = "100%";
+    } else {
+      document.body.classList.add("standalone-mode");
+    }
+    startParticles();
+    if (window.qt && window.qt.webChannelTransport && typeof QWebChannel === "function") {
+      new QWebChannel(window.qt.webChannelTransport, function (channel) {
+        window._octopusBridge = channel.objects.octopusBridge;
+        if (window._octopusBridge && typeof window._octopusBridge.notifyReady === "function") {
+          window._octopusBridge.notifyReady(vizId);
+        }
+      });
+    }
+  }
+
+  window.addEventListener("DOMContentLoaded", connectQtBridge);
+})();

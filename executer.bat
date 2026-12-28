@@ -1,18 +1,11 @@
 @echo off
-REM Change to the directory containing the virtual environment
-cd /d "C:\\Projects\\Octopus 1.3\\Octopus v1.3\\abhi\\Scripts"
+cd /d "%~dp0"
 
-REM Activate the virtual environment
-call activate.bat
+if exist ".venv\Scripts\activate.bat" (
+    call ".venv\Scripts\activate.bat"
+) else if exist "modules\Scripts\activate.bat" (
+    call "modules\Scripts\activate.bat"
+)
 
-REM Change to the desired directory after activation
-cd /d "C:\\Projects\\Octopus 1.3\\Octopus v1.3"
-
-REM Run the Python script
-python main.py
-
-REM Optional: Run additional commands here
-REM Example: python your_script.py
-
-REM Keep the command prompt open
+python main.py %*
 cmd /k

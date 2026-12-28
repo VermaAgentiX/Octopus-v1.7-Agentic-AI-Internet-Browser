@@ -1,0 +1,386 @@
+"""Screen-aware window tiling and agent-driven placement for floating & docked windows."""
+
+from __future__ import annotations
+
+import math
+from typing import Any, Literal
+
+from PySide6.QtCore import QRect, Qt
+from PySide6.QtWidgets import QApplication, QWidget
+
+from octopus.config import OctopusConfig
+from octopus.core.models import SpatialZone, VizType, WindowGeometry
+
+WorkspaceLayoutPreset = Literal[
+    "spatial", "grid", "focus_left", "focus_right", "columns", "rows", "cascade"
+]
+
+
+class LayoutEngine:
+    """Computes pixel-perfect, non-overlapping geometries fitting the user's actual screen."""
+
+    def __init__(self, config: OctopusConfig) -> None:
+        self.config = config
+
+    def get_workspace_bounds(self) -> QRect:
+        """Return usable screen area excluding OS taskbar and bottom Commander bar."""
+        app = QApplication.instance()
+        if app is not None and app.primaryScreen() is not None:
+            avail = app.primaryScreen().availableGeometry()
+            reserved = self.config.commander_reserved_height
+            usable_h = max(360, avail.height() - reserved)
+            return QRect(avail.x(), avail.y(), avail.width(), usable_h)
+        return QRect(0, 0, 1536, 760)
+
+    def resolve_geometry(
+        self,
+        requested: WindowGeometry | None,
+        active_count: int,
+        prefer_large: bool = False,
+    ) -> WindowGeometry:
+        """Resolve explicit, percentage-based, or auto-tiled WindowGeometry within screen bounds."""
+        bounds = self.get_workspace_bounds()
+        margin = 10
+
+        # Percentage-based placement decided by an AI agent (0.0 .. 1.0)
+        if requested is not None and any(
+            v is not None
+            for v in (requested.x_pct, requested.y_pct, requested.w_pct, requested.h_pct)
+        ):
+            xp = 0.0 if requested.x_pct is None else requested.x_pct
+            yp = 0.0 if requested.y_pct is None else requested.y_pct
+            wp = 0.5 if requested.w_pct is None else requested.w_pct
+            hp = 0.5 if requested.h_pct is None else requested.h_pct
+
+            usable_w = max(320, bounds.width() - margin * 2)
+            usable_h = max(240, bounds.height() - margin * 2)
+            x = bounds.x() + margin + int(xp * usable_w)
+            y = bounds.y() + margin + int(yp * usable_h)
+            w = max(260, int(wp * usable_w) - margin // 2)
+            h = max(160, int(hp * usable_h) - margin // 2)
+            w = min(w, bounds.x() + bounds.width() - x)
+            h = min(h, bounds.y() + bounds.height() - y)
+            return WindowGeometry(x=x, y=y, width=w, height=h, zone=requested.zone)
+
+        # Zone-based spatial placement requested explicitly
+        if requested is not None and requested.zone and requested.zone != "auto":
+            return self.resolve_spatial_geometry(
+                viz_type="information",
+                zone=requested.zone,
+                requested=requested,
+            )
+
+        # Explicit pixel coordinates clamped inside usable screen
+        if requested is not None and requested.x is not None and requested.y is not None:
+            w = min(requested.width, max(300, bounds.width() - margin * 2))
+            h = min(requested.height, max(220, bounds.height() - margin * 2))
+            x = max(bounds.x() + margin, min(requested.x, bounds.x() + bounds.width() - w - margin))
+            y = max(bounds.y() + margin, min(requested.y, bounds.y() + bounds.height() - h - margin))
+            return WindowGeometry(x=x, y=y, width=w, height=h)
+
+        # Smart grid tiling based on active window slot
+        cols = 2
+        rows = 2
+        cell_w = max(340, (bounds.width() - margin * (cols + 1)) // cols)
+        cell_h = max(240, (bounds.height() - margin * (rows + 1)) // rows)
+
+        if prefer_large and requested is None:
+            w = min(int(bounds.width() * 0.60), bounds.width() - margin * 2)
+            h = min(int(bounds.height() * 0.78), bounds.height() - margin * 2)
+        else:
+            w = requested.width if requested is not None else cell_w
+            h = requested.height if requested is not None else cell_h
+            w = min(w, bounds.width() - margin * 2)
+            h = min(h, bounds.height() - margin * 2)
+
+        slot = active_count % (cols * rows)
+        col = slot % cols
+        row = slot // cols
+        cascade_offset = (active_count // (cols * rows)) * 24
+
+        x = bounds.x() + margin + col * (cell_w + margin) + cascade_offset
+        y = bounds.y() + margin + row * (cell_h + margin) + cascade_offset
+
+        if x + w > bounds.x() + bounds.width():
+            x = max(bounds.x() + margin, bounds.x() + bounds.width() - w - margin)
+        if y + h > bounds.y() + bounds.height():
+            y = max(bounds.y() + margin, bounds.y() + bounds.height() - h - margin)
+
+        return WindowGeometry(x=int(x), y=int(y), width=int(w), height=int(h))
+
+    @staticmethod
+    def _overlap_area(a: WindowGeometry, b: WindowGeometry) -> int:
+        ax1, ay1 = a.x or 0, a.y or 0
+        ax2, ay2 = ax1 + a.width, ay1 + a.height
+        bx1, by1 = b.x or 0, b.y or 0
+        bx2, by2 = bx1 + b.width, by1 + b.height
+        ix = max(0, min(ax2, bx2) - max(ax1, bx1))
+        iy = max(0, min(ay2, by2) - max(ay1, by1))
+        return ix * iy
+
+    def _zone_geometry(
+        self,
+        zone: SpatialZone,
+        viz_type: VizType,
+        emphasis: str,
+        bounds: QRect,
+    ) -> WindowGeometry:
+        pad = 16
+        gap = 12
+        ax, ay = bounds.x() + pad, bounds.y() + pad
+        aw = max(720, bounds.width() - pad * 2)
+        ah = max(520, bounds.height() - pad * 2)
+
+        top_h = max(160, min(225, int(ah * 0.23)))
+        bot_h = max(160, min(240, int(ah * 0.25)))
+        mid_h = max(180, ah - top_h - bot_h - gap * 2)
+        mid_y = ay + top_h + gap
+        bot_y = mid_y + mid_h + gap
+
+        side_w = max(240, min(450, int(aw * 0.245)))
+        center_max_w = max(260, aw - side_w * 2 - gap * 4)
+
+        is_circle = viz_type == "circular_scanner"
+        is_primary = emphasis == "primary"
+
+        if is_circle:
+            if zone in ("top_left", "top_right", "bottom_left", "bottom_right"):
+                band_h = top_h if "top" in zone else bot_h
+                size = max(160, min(side_w, band_h))
+                w, h = max(240, size), max(160, min(band_h, size))
+            else:
+                size = max(260, min(430 if is_primary else 350, mid_h, center_max_w))
+                w, h = size, size
+        elif zone == "top_center":
+            w = max(260, min(840, center_max_w))
+            h = max(160, top_h)
+        elif zone == "bottom":
+            w = max(260, min(880, center_max_w))
+            h = max(160, bot_h)
+        elif zone in ("top_left", "top_right"):
+            w = side_w
+            h = top_h
+        elif zone in ("bottom_left", "bottom_right"):
+            w = side_w
+            h = bot_h
+        elif zone == "center":
+            w = max(260, min(720 if is_primary else 580, center_max_w))
+            h = max(180, min(mid_h, 470 if is_primary else 410))
+        else:  # left / right middle projections
+            w = side_w
+            h = mid_h
+
+        w = max(240, min(int(w), aw))
+        h = max(160, min(int(h), ah))
+
+        if zone == "center":
+            x = ax + (aw - w) // 2
+            y = mid_y + max(0, (mid_h - h) // 2)
+        elif zone == "top_center":
+            x = ax + (aw - w) // 2
+            y = ay
+        elif zone == "left":
+            x = ax
+            y = mid_y
+        elif zone == "right":
+            x = ax + aw - w
+            y = mid_y
+        elif zone == "top_left":
+            x = ax
+            y = ay
+        elif zone == "top_right":
+            x = ax + aw - w
+            y = ay
+        elif zone == "bottom":
+            x = ax + (aw - w) // 2
+            y = bot_y
+        elif zone == "bottom_left":
+            x = ax
+            y = bot_y
+        elif zone == "bottom_right":
+            x = ax + aw - w
+            y = bot_y
+        else:
+            x = ax + (aw - w) // 2
+            y = mid_y
+
+        return WindowGeometry(x=int(x), y=int(y), width=w, height=h, zone=zone)
+
+    def resolve_spatial_geometry(
+        self,
+        viz_type: VizType = "information",
+        zone: SpatialZone = "auto",
+        emphasis: str = "secondary",
+        existing_geos: list[WindowGeometry] | None = None,
+        requested: WindowGeometry | None = None,
+    ) -> WindowGeometry:
+        """Position an independent holographic projection organically around the desktop."""
+        bounds = self.get_workspace_bounds()
+        existing = existing_geos or []
+
+        if zone != "auto":
+            return self._zone_geometry(zone, viz_type, emphasis, bounds)
+
+        preferred_by_type: dict[str, list[SpatialZone]] = {
+            "circular_scanner": ["center", "top_right", "top_left", "right", "left", "bottom_right", "bottom_left"],
+            "timeline": ["bottom", "top_center", "bottom_left", "bottom_right", "right", "left"],
+            "diagram": ["bottom_left", "center", "right", "top_right", "left", "bottom_right"],
+            "knowledge_graph": ["right", "center", "top_right", "left", "bottom_right", "top_left"],
+            "information": ["left", "top_left", "center", "right", "bottom_left", "top_right"],
+            "research": ["top_left", "left", "right", "top_right", "bottom_left", "center"],
+            "comparison": ["left", "center", "right", "top_left", "bottom_left", "bottom_right"],
+            "chart": ["bottom_right", "top_right", "right", "bottom_left", "top_center", "center"],
+            "dashboard": ["center", "left", "right", "top_center", "bottom"],
+            "custom_hud": ["center", "top_center", "left", "right", "bottom_left", "bottom_right"],
+        }
+        all_zones: list[SpatialZone] = [
+            "center",
+            "left",
+            "right",
+            "top_left",
+            "top_center",
+            "top_right",
+            "bottom_left",
+            "bottom",
+            "bottom_right",
+        ]
+        ordered = list(dict.fromkeys(preferred_by_type.get(viz_type, []) + all_zones))
+
+        best_geo: WindowGeometry | None = None
+        best_overlap = 10**12
+        for cand_zone in ordered:
+            cand = self._zone_geometry(cand_zone, viz_type, emphasis, bounds)
+            overlap = sum(self._overlap_area(cand, ex) for ex in existing)
+            if overlap == 0:
+                return cand
+            if overlap < best_overlap:
+                best_overlap = overlap
+                best_geo = cand
+
+        return best_geo or self._zone_geometry("center", viz_type, emphasis, bounds)
+
+    def compute_spatial_rects(
+        self,
+        specs: list[tuple[VizType, SpatialZone, str]],
+        bounds: QRect | None = None,
+    ) -> list[WindowGeometry]:
+        """Compute organic, non-grid spatial positions for multiple coordinated projections."""
+        area = bounds or self.get_workspace_bounds()
+        placed: list[WindowGeometry] = []
+        for viz_type, zone, emphasis in specs:
+            geo = self.resolve_spatial_geometry(
+                viz_type=viz_type,
+                zone=zone,
+                emphasis=emphasis,
+                existing_geos=placed,
+            )
+            placed.append(geo)
+        return placed
+
+    def compute_rects(
+        self,
+        count: int,
+        layout: WorkspaceLayoutPreset = "grid",
+        bounds: QRect | None = None,
+        gap: int = 8,
+    ) -> list[WindowGeometry]:
+        """Compute exact non-overlapping WindowGeometry rectangles for N windows."""
+        if count <= 0:
+            return []
+
+        area = bounds or self.get_workspace_bounds()
+        ax = area.x() + gap
+        ay = area.y() + gap
+        aw = max(320, area.width() - gap * 2)
+        ah = max(240, area.height() - gap * 2)
+
+        if count == 1:
+            return [WindowGeometry(x=ax, y=ay, width=aw, height=ah)]
+
+        rects: list[WindowGeometry] = []
+
+        if layout == "columns":
+            col_w = (aw - gap * (count - 1)) // count
+            for i in range(count):
+                rects.append(WindowGeometry(x=ax + i * (col_w + gap), y=ay, width=col_w, height=ah))
+            return rects
+
+        if layout == "rows":
+            row_h = (ah - gap * (count - 1)) // count
+            for i in range(count):
+                rects.append(WindowGeometry(x=ax, y=ay + i * (row_h + gap), width=aw, height=row_h))
+            return rects
+
+        if layout in ("focus_left", "focus_right"):
+            primary_w = int(aw * 0.56)
+            side_w = aw - primary_w - gap
+            side_count = count - 1
+            side_h = (ah - gap * (side_count - 1)) // side_count
+
+            if layout == "focus_left":
+                rects.append(WindowGeometry(x=ax, y=ay, width=primary_w, height=ah))
+                sx = ax + primary_w + gap
+            else:
+                rects.append(WindowGeometry(x=ax + side_w + gap, y=ay, width=primary_w, height=ah))
+                sx = ax
+
+            for i in range(side_count):
+                rects.append(WindowGeometry(x=sx, y=ay + i * (side_h + gap), width=side_w, height=side_h))
+            return rects
+
+        if layout == "cascade":
+            w = int(aw * 0.68)
+            h = int(ah * 0.78)
+            step = 28
+            for i in range(count):
+                cx = min(ax + i * step, ax + aw - w)
+                cy = min(ay + i * step, ay + ah - h)
+                rects.append(WindowGeometry(x=cx, y=cy, width=w, height=h))
+            return rects
+
+        # Default balanced "grid": handles 2, 3, 4, 5, 6+ windows cleanly on laptop screens.
+        # For >6 windows (or short screens), wrap cleanly into a 3x2 grid with cascade offset
+        # so every pane remains readable (>=240x180).
+        max_per_wave = 6
+        cols = 2 if count <= 4 else 3
+        wave_count = min(count, max_per_wave)
+        rows = math.ceil(wave_count / cols)
+        row_h = max(180, (ah - gap * (rows - 1)) // rows)
+
+        for i in range(count):
+            wave = i // max_per_wave
+            slot = i % max_per_wave
+            r = slot // cols
+            c = slot % cols
+            # Last row of first wave centers/stretches across remaining slots
+            slots_in_row = (
+                min(cols, wave_count - r * cols) if wave == 0 else cols
+            )
+            col_w = max(240, (aw - gap * (slots_in_row - 1)) // slots_in_row)
+            offset = wave * 24
+            rx = min(ax + c * (col_w + gap) + offset, ax + aw - col_w)
+            ry = min(ay + r * (row_h + gap) + offset, ay + ah - row_h)
+            rects.append(WindowGeometry(x=rx, y=ry, width=col_w, height=row_h))
+        return rects
+
+    def tile_widgets(
+        self,
+        widgets: list[QWidget],
+        layout: WorkspaceLayoutPreset = "grid",
+        bounds: QRect | None = None,
+    ) -> list[WindowGeometry]:
+        """Apply computed geometries to live Qt widgets without exceeding screen bounds."""
+        rects = self.compute_rects(len(widgets), layout=layout, bounds=bounds)
+        adjusted: list[WindowGeometry] = []
+        for widget, geo in zip(widgets, rects):
+            widget.setMinimumSize(240, 180)
+            is_framed = not bool(widget.windowFlags() & Qt.WindowType.FramelessWindowHint)
+            top_frame = 32 if is_framed else 0
+            side_frame = 4 if is_framed else 0
+            wx = (geo.x or 0) + side_frame
+            wy = (geo.y or 0) + top_frame
+            ww = max(240, geo.width - side_frame * 2)
+            wh = max(180, geo.height - top_frame - side_frame)
+            widget.setGeometry(wx, wy, ww, wh)
+            adjusted.append(WindowGeometry(x=wx, y=wy, width=ww, height=wh))
+        return adjusted
