@@ -32,6 +32,7 @@ class GuiCommandBridge(QObject):
     theme_changed = Signal(str)
     notification_requested = Signal(str, str, str, int)
     settings_changed = Signal(dict)
+    tool_error_recorded = Signal(str, str)
 
     def __init__(self, parent: QObject | None = None) -> None:
         super().__init__(parent)
@@ -70,6 +71,7 @@ class GuiCommandBridge(QObject):
                 self.log_event.emit("MCP", f"{request.action} -> {summary}" if summary else request.action)
         except Exception as exc:
             self.log_event.emit("ERR", f"{request.action}: {exc}")
+            self.tool_error_recorded.emit(request.action, str(exc))
             if not request.future.done():
                 request.future.set_exception(exc)
 

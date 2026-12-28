@@ -422,6 +422,34 @@ class HudSettings(BaseModel):
     low_gpu_mode: bool = False
 
 
+class VoiceSettings(BaseModel):
+    """Persistent configuration for JARVIS Edge TTS voice intelligence."""
+
+    enabled: bool = True
+    muted: bool = False
+    voice: str = "en-US-GuyNeural"
+    hindi_voice: str = "hi-IN-MadhurNeural"
+    auto_detect_language: bool = True
+    rate: str = "-5%"
+    pitch: str = "-2Hz"
+    volume: float = Field(default=0.85, ge=0.0, le=1.0)
+    announce_progress: bool = True
+    announce_final_summary: bool = True
+    user_name: str = ""
+
+
+class VisualSettings(BaseModel):
+    """Persistent configuration for Octopus intelligent visual HUD rendering."""
+
+    enabled: bool = True
+    max_images: int = Field(default=3, ge=1, le=8)
+    auto_load: bool = True
+    gallery_layout: Literal["horizontal", "grid"] = "horizontal"
+    cache_size_mb: int = Field(default=64, ge=8, le=512)
+    timeout_sec: float = Field(default=8.0, ge=2.0, le=30.0)
+    show_attribution: bool = True
+
+
 class StatusIndicatorItem(BaseModel):
     model_config = ConfigDict(extra="allow")
     label: str

@@ -8,6 +8,8 @@ import os
 import platform
 import sys
 
+from typing import TYPE_CHECKING
+
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import QApplication
 
@@ -31,6 +33,9 @@ from octopus.ui.hud_toast import HolographicToast
 from octopus.ui.intro_window import IntroWindow
 from octopus.ui.nexus_console import NexusConsoleWindow
 from octopus.viz.web_server import LocalWebAssetServer
+from octopus.visual.visual_engine import VisualEngine
+from octopus.voice.speech_queue import SpeechPriority
+from octopus.voice.voice_controller import VoiceController
 
 
 def get_system_telemetry(workspace: WorkspaceManager, viz_manager: VisualizationManager) -> dict:
@@ -90,8 +95,9 @@ def get_system_telemetry(workspace: WorkspaceManager, viz_manager: Visualization
 def _register_bridge_handlers(
     bridge: GuiCommandBridge,
     viz_manager: VisualizationManager,
+    voice_controller: VoiceController | None = None,
 ) -> None:
-    """Bind MCP/worker actions to main-thread VisualizationManager methods."""
+    """Bind MCP/worker actions to main-thread VisualizationManager and VoiceController methods."""
 
     def handle_create(data: dict) -> dict:
         viz_type: VizType = data["viz_type"]
@@ -109,7 +115,10 @@ def _register_bridge_handlers(
             geometry=geometry,
             window_mode=window_mode,
         )
-        return res.model_dump()
+        res_dict = res.model_dump()
+        if voice_controller is not None:
+            voice_controller.on_hud_event("viz.create", data, res_dict)
+        return res_dict
 
     def handle_update(data: dict) -> dict:
         geo_dict = data.get("geometry")
@@ -123,7 +132,10 @@ def _register_bridge_handlers(
             geometry=geometry,
             focus=bool(data.get("focus", True)),
         )
-        return res.model_dump()
+        res_dict = res.model_dump()
+        if voice_controller is not None:
+            voice_controller.on_hud_event("viz.update", data, res_dict)
+        return res_dict
 
     def handle_close(data: dict) -> dict:
         return viz_manager.close_visualization(
@@ -168,7 +180,10 @@ def _register_bridge_handlers(
         req = PresentVisualizationRequest.model_validate(data)
         if req.plan_summary:
             bridge.log_event.emit("PLAN", f"{req.title}: {req.plan_summary}")
-        return viz_manager.present_visualization(req)
+        out = viz_manager.present_visualization(req)
+        if voice_controller is not None:
+            voice_controller.on_hud_event("viz.present", data, out)
+        return out
 
     def handle_notify(data: dict) -> dict:
         note = NotificationPayload.model_validate(data)
@@ -176,7 +191,102 @@ def _register_bridge_handlers(
         if viz_manager.workspace.console_window is None and os.environ.get("QT_QPA_PLATFORM") != "offscreen":
             toast = HolographicToast(note.title, note.message, note.level, note.duration_ms)
             toast.show()
+        if voice_controller is not None:
+            voice_controller.on_hud_event("app.notify", note.model_dump())
         return {"ok": True, "notified": True, "title": note.title, "level": note.level}
+
+    def handle_voice_task_start(data: dict) -> dict:
+        user_request = str(data.get("user_request") or "")
+        plan_summary = str(data.get("plan_summary") or "")
+        task_id = data.get("task_id")
+        if data.get("show_hud"):
+            bridge.notification_requested.emit(
+                "TASK INITIALIZED",
+                user_request or plan_summary or "Processing request...",
+                "info",
+                4000,
+            )
+        if voice_controller is None:
+            return {"ok": True, "voice_active": False}
+        tid = voice_controller.on_task_started(
+            user_request,
+            task_id=task_id,
+            plan_summary=plan_summary,
+            announce=bool(data.get("announce", True)),
+            language=str(data.get("language") or "auto"),
+        )
+        return {"ok": True, "task_id": tid, "voice_enabled": voice_controller.settings.enabled}
+
+    def handle_voice_task_progress(data: dict) -> dict:
+        if voice_controller is None:
+            return {"ok": True, "voice_active": False}
+        voice_controller.on_task_progress(
+            str(data.get("action") or "Processing"),
+            result=data.get("result"),
+            hud_title=data.get("hud_title"),
+            viz_type=data.get("viz_type"),
+            success=bool(data.get("success", True)),
+            important=bool(data.get("important", False)),
+            announce=bool(data.get("announce", True)),
+        )
+        return {"ok": True, "voice_enabled": voice_controller.settings.enabled}
+
+    def handle_voice_task_complete(data: dict) -> dict:
+        if voice_controller is None:
+            return {"ok": True, "voice_active": False}
+        if data.get("completed_actions"):
+            for act in data["completed_actions"]:
+                voice_controller.tracker.record_action(str(act), success=True)
+        if data.get("failed_actions"):
+            for act in data["failed_actions"]:
+                voice_controller.tracker.record_action(str(act), success=False)
+        voice_controller.on_task_completed(
+            final_response=str(data.get("final_response") or ""),
+            important_results=data.get("important_results"),
+            status=data.get("task_status"),
+            user_request=data.get("user_request"),
+            spoken_summary=data.get("spoken_summary"),
+            language=data.get("language"),
+        )
+        return {"ok": True, "voice_enabled": voice_controller.settings.enabled}
+
+    def handle_voice_speak(data: dict) -> dict:
+        if voice_controller is None:
+            return {"ok": True, "spoken": False}
+        prio_map = {
+            "low": SpeechPriority.LOW,
+            "medium": SpeechPriority.MEDIUM,
+            "high": SpeechPriority.HIGH,
+            "final": SpeechPriority.FINAL,
+        }
+        prio = prio_map.get(str(data.get("priority") or "medium").lower(), SpeechPriority.MEDIUM)
+        if "task_context" in data and isinstance(data["task_context"], dict):
+            ok = voice_controller.speak_task_context(data["task_context"], priority=prio)
+        else:
+            ok = voice_controller.speak_text(
+                str(data.get("message") or ""),
+                priority=prio,
+                language=str(data.get("language") or "auto"),
+            )
+        return {"ok": True, "queued": ok}
+
+    def handle_voice_stop(_data: dict) -> dict:
+        if voice_controller is not None:
+            voice_controller.stop_speaking()
+        return {"ok": True, "stopped": True}
+
+    def handle_voice_status(_data: dict) -> dict:
+        if voice_controller is None:
+            return {"ok": True, "available": False}
+        active = voice_controller.tracker.active_context
+        return {
+            "ok": True,
+            "available": True,
+            "settings": voice_controller.settings.model_dump(),
+            "is_busy": voice_controller.engine.is_busy(),
+            "queue_length": len(voice_controller.queue),
+            "active_task": active.to_dict() if active else None,
+        }
 
     def handle_system_info(_data: dict) -> dict:
         return get_system_telemetry(viz_manager.workspace, viz_manager)
@@ -195,6 +305,45 @@ def _register_bridge_handlers(
             "active_visualizations": len(viz_manager.list_records()),
         }
 
+    def handle_visual_evaluate(data: dict) -> dict:
+        ve = viz_manager.workspace.visual_engine
+        if ve is None:
+            return {"ok": True, "available": False}
+        decision = ve.process_request(
+            target_id=str(data.get("target_id") or "*"),
+            user_request=str(data.get("user_request") or ""),
+            entities=data.get("entities") or [],
+            search_results=data.get("search_results") or [],
+            page_urls=data.get("page_urls") or [],
+            web_content=str(data.get("web_content") or ""),
+            final_response=str(data.get("final_response") or ""),
+        )
+        return {"ok": True, "available": True, "decision": decision.model_dump()}
+
+    def handle_visual_status(_data: dict) -> dict:
+        ve = viz_manager.workspace.visual_engine
+        if ve is None:
+            return {"ok": True, "available": False}
+        return {
+            "ok": True,
+            "available": True,
+            "settings": ve.settings.model_dump(),
+            "cache": ve.cache.stats(),
+        }
+
+    def handle_visual_clear_cache(_data: dict) -> dict:
+        ve = viz_manager.workspace.visual_engine
+        if ve is not None:
+            ve.clear_cache()
+        return {"ok": True, "cleared": ve is not None}
+
+    if voice_controller is not None:
+        bridge.tool_error_recorded.connect(
+            lambda action, err: voice_controller.on_hud_event(
+                "tool.error", {"action": action, "error": err}
+            )
+        )
+
     bridge.register_handler("viz.create", handle_create)
     bridge.register_handler("viz.update", handle_update)
     bridge.register_handler("viz.close", handle_close)
@@ -207,6 +356,15 @@ def _register_bridge_handlers(
     bridge.register_handler("app.notify", handle_notify)
     bridge.register_handler("app.system_info", handle_system_info)
     bridge.register_handler("app.agent_status", handle_agent_status)
+    bridge.register_handler("voice.task_start", handle_voice_task_start)
+    bridge.register_handler("voice.task_progress", handle_voice_task_progress)
+    bridge.register_handler("voice.task_complete", handle_voice_task_complete)
+    bridge.register_handler("voice.speak", handle_voice_speak)
+    bridge.register_handler("voice.stop", handle_voice_stop)
+    bridge.register_handler("voice.status", handle_voice_status)
+    bridge.register_handler("visual.evaluate", handle_visual_evaluate)
+    bridge.register_handler("visual.status", handle_visual_status)
+    bridge.register_handler("visual.clear_cache", handle_visual_clear_cache)
 
 
 def run_app(ui_mode: str = "nexus", argv: list[str] | None = None) -> int:
@@ -246,13 +404,24 @@ def run_app(ui_mode: str = "nexus", argv: list[str] | None = None) -> int:
         web_base_url=web_base_url,
     )
     bridge = GuiCommandBridge()
-    _register_bridge_handlers(bridge, viz_manager)
+
+    voice_controller = VoiceController(store=store)
+    workspace.voice_controller = voice_controller
+    voice_controller.voice_log.connect(bridge.log_event)
+
+    visual_engine = VisualEngine(store=store, voice_controller=voice_controller)
+    workspace.visual_engine = visual_engine
+    visual_engine.visual_log.connect(bridge.log_event)
+
+    _register_bridge_handlers(bridge, viz_manager, voice_controller=voice_controller)
 
     mcp_runner = McpServerRunner(config=config, bridge=bridge)
     mcp_runner.start()
     workspace.mcp_running = mcp_runner.last_error is None
 
     def _shutdown() -> None:
+        visual_engine.shutdown()
+        voice_controller.shutdown()
         mcp_runner.stop()
         web_server.stop()
 

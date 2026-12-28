@@ -365,5 +365,88 @@ async def notify_user(
     return await _forward("notify_user", locals())
 
 
+@proxy.tool()
+async def report_task_start(
+    user_request: str,
+    plan_summary: str = "",
+    task_id: str | None = None,
+    show_hud: bool = False,
+    announce: bool = True,
+    language: Literal["auto", "en", "hi"] = "auto",
+) -> Any:
+    """Initialize J.A.R.V.I.S. task context and speak a short acknowledgment."""
+    return await _forward("report_task_start", locals())
+
+
+@proxy.tool()
+async def report_task_progress(
+    action: str,
+    result: str | None = None,
+    hud_title: str | None = None,
+    viz_type: str | None = None,
+    success: bool = True,
+    important: bool = False,
+    announce: bool = True,
+) -> Any:
+    """Record a real task progress step and optionally speak a concise context-aware update."""
+    return await _forward("report_task_progress", locals())
+
+
+@proxy.tool()
+async def announce_task_summary(
+    user_request: str = "",
+    final_response: str = "",
+    important_results: list[str] | None = None,
+    completed_actions: list[str] | None = None,
+    failed_actions: list[str] | None = None,
+    task_status: Literal["completed", "partial", "failed"] = "completed",
+    spoken_summary: str | None = None,
+    language: Literal["auto", "en", "hi"] = "auto",
+) -> Any:
+    """Speak an intelligent 10-25s J.A.R.V.I.S. summary after the final HUD appears."""
+    return await _forward("announce_task_summary", locals())
+
+
+@proxy.tool()
+async def speak_update(
+    message: str,
+    priority: Literal["low", "medium", "high", "final"] = "medium",
+    language: Literal["auto", "en", "hi"] = "auto",
+) -> Any:
+    """Queue a spoken J.A.R.V.I.S. voice update with priority."""
+    return await _forward("speak_update", locals())
+
+
+@proxy.tool()
+async def stop_voice() -> Any:
+    """Immediately stop active J.A.R.V.I.S. speech and clear the voice queue."""
+    return await _forward("stop_voice", {})
+
+
+@proxy.tool()
+async def get_voice_status() -> Any:
+    """Return J.A.R.V.I.S. voice settings, speaking state, and queue depth."""
+    return await _forward("get_voice_status", {})
+
+
+@proxy.tool()
+async def evaluate_visual_context(
+    user_request: str,
+    target_id: str = "*",
+    entities: list[str] | None = None,
+    search_results: list[dict[str, Any]] | None = None,
+    page_urls: list[str] | None = None,
+    final_response: str = "",
+) -> Any:
+    """Evaluate visual relevance and load verified contextual images into Octopus HUDs."""
+    return await _forward("evaluate_visual_context", locals())
+
+
+@proxy.tool()
+async def get_visual_status() -> Any:
+    """Return intelligent visual engine settings and image cache statistics."""
+    return await _forward("get_visual_status", {})
+
+
 if __name__ == "__main__":
     proxy.run(transport="stdio")

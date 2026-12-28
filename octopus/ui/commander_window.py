@@ -227,6 +227,9 @@ class CommanderWindow(QMainWindow):
             lambda: self.viz_manager.close_visualization(close_all=True),
         )
         self._agent_menu.addAction("Open Control Console", self._show_console)
+        self._agent_menu.addSeparator()
+        self._agent_menu.addAction("Toggle Voice Mute", self._toggle_voice_mute)
+        self._agent_menu.addAction("Stop Speaking", self._stop_voice)
 
         m_about = self._menubar.addMenu("About")
         m_about.addAction("Info", self.abouts)
@@ -293,6 +296,12 @@ class CommanderWindow(QMainWindow):
         btn_console.clicked.connect(self._show_console)
         row.addWidget(btn_console)
 
+        btn_stop_voice = QPushButton("SILENCE", central)
+        btn_stop_voice.setStyleSheet(btn_css)
+        btn_stop_voice.setToolTip("Stop active JARVIS speech")
+        btn_stop_voice.clicked.connect(self._stop_voice)
+        row.addWidget(btn_stop_voice)
+
         btn_min = QPushButton("HIDE", central)
         btn_min.setStyleSheet(btn_css)
         btn_min.clicked.connect(self.minimiser)
@@ -308,6 +317,16 @@ class CommanderWindow(QMainWindow):
             actionHide_minimise=self._act_min,
             actionHide_Borders=self._act_borders,
         )
+
+    def _toggle_voice_mute(self) -> None:
+        vc = self.workspace.voice_controller
+        if vc is not None:
+            vc.set_muted(not vc.settings.muted)
+
+    def _stop_voice(self) -> None:
+        vc = self.workspace.voice_controller
+        if vc is not None:
+            vc.stop_speaking()
 
     def _show_console(self) -> None:
         if self.workspace.console_window is not None:
@@ -356,6 +375,8 @@ class CommanderWindow(QMainWindow):
         self.model.setStringList([str(s) for s in suggestions])
 
     def listener(self) -> None:
+        if self.workspace.voice_controller is not None:
+            self.workspace.voice_controller.pause_for_microphone()
         self._search_edit.setText("Say something...")
         Thread(target=self._recognize_speech_worker, daemon=True).start()
 
@@ -534,12 +555,23 @@ class CommanderWindow(QMainWindow):
 
         self.workspace.store.add_search_query(query, mode="multi_search")
         self.refresher()
+        if self.workspace.voice_controller is not None:
+            pane_count = len(self.workspace.primary_browsers) + len(self.workspace.extra_browsers)
+            self.workspace.voice_controller.on_ui_search_started(
+                query, mode="multi_search", pane_count=pane_count
+            )
 
     def google_connector(self) -> None:
         query = self._search_edit.text().strip()
         if not query:
             return
         limit = max(1, len(self.workspace.primary_browsers) + len(self.workspace.extra_browsers))
+        if self.workspace.voice_controller is not None:
+            self.workspace.voice_controller.on_ui_search_started(
+                query, mode="google_explore", pane_count=limit
+            )
+        self._last_explore_query = query
+        self._explore_pending = True
 
         def _worker() -> None:
             from googlesearch import search as google_search
@@ -566,6 +598,12 @@ class CommanderWindow(QMainWindow):
             if not browser.is_frozen():
                 browser.navigate_to(url)
                 browser.raise_()
+        if getattr(self, "_explore_pending", False) and self.workspace.voice_controller is not None:
+            self._explore_pending = False
+            self.workspace.voice_controller.on_ui_search_completed(
+                getattr(self, "_last_explore_query", ""),
+                result_count=len(urls),
+            )
 
     def closeEvent(self, event) -> None:
         self.workspace.commander_window = None

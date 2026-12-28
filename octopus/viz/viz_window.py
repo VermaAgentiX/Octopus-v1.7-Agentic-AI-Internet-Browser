@@ -28,6 +28,7 @@ from PySide6.QtWidgets import (
 from octopus.config import IMAGES_DIR
 from octopus.core.models import HudSettings, PatchMode, VizType
 from octopus.viz.channel_adapter import VizChannelAdapter
+from octopus.visual.widgets.image_gallery import ImageGalleryWidget
 
 _SHARED_VIZ_PROFILE: QWebEngineProfile | None = None
 
@@ -134,6 +135,7 @@ class VisualizationWindow(QMainWindow):
         title: str,
         web_base_url: str,
         initial_payload: dict[str, Any],
+        visual_engine: Any = None,
         parent: QWidget | None = None,
     ) -> None:
         super().__init__(parent)
@@ -141,6 +143,8 @@ class VisualizationWindow(QMainWindow):
         self.viz_type = viz_type
         self._title = title
         self._web_base_url = web_base_url.rstrip("/")
+        self._visual_engine = visual_engine
+        self._visual_gallery: ImageGalleryWidget | None = None
         self._version = 1
         self._is_ready = False
         self._is_fullscreen = False
@@ -220,6 +224,17 @@ class VisualizationWindow(QMainWindow):
         self._page.setWebChannel(self._channel)
 
         root_layout.addWidget(self._web_view, 1)
+
+        if self.viz_type != "circular_scanner":
+            self._visual_gallery = ImageGalleryWidget(
+                title="CONTEXTUAL VISUAL REFERENCES",
+                parent=self._glass,
+            )
+            self._visual_gallery.hide()
+            root_layout.addWidget(self._visual_gallery, 0)
+            if self._visual_engine is not None:
+                self._visual_engine.register_gallery(self.viz_id, self._visual_gallery)
+
         self.setCentralWidget(self._glass)
 
         # Subtle floating hover-only control strip (hidden unless mouse hovers HUD)
@@ -396,6 +411,8 @@ class VisualizationWindow(QMainWindow):
         if collapsed:
             self._expanded_height = self.height()
             self._web_view.hide()
+            if self._visual_gallery is not None:
+                self._visual_gallery.hide()
             self.setMinimumHeight(40)
             self.resize(self.width(), 40)
             self._collapse_btn.setText("▸")
@@ -403,6 +420,8 @@ class VisualizationWindow(QMainWindow):
             self._position_hover_bar()
         else:
             self._web_view.show()
+            if self._visual_gallery is not None and self._visual_gallery.card_count() > 0:
+                self._visual_gallery.show()
             self.setMinimumHeight(160)
             self.resize(self.width(), max(220, self._expanded_height or 400))
             self._collapse_btn.setText("▾")
@@ -597,6 +616,8 @@ class VisualizationWindow(QMainWindow):
         super().mouseReleaseEvent(event)
 
     def closeEvent(self, event) -> None:
+        if self._visual_engine is not None and self._visual_gallery is not None:
+            self._visual_engine.unregister_gallery(self.viz_id, self._visual_gallery)
         self.closed_with_id.emit(self.viz_id)
         self._web_view.removeEventFilter(self)
         self._drag_grip.removeEventFilter(self)

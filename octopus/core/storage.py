@@ -17,7 +17,13 @@ from octopus.config import (
     ROOT_DIR,
     SEARCHES_CSV_PATH,
 )
-from octopus.core.models import HudSettings, VisualizationRecord, WindowGeometry
+from octopus.core.models import (
+    HudSettings,
+    VisualSettings,
+    VisualizationRecord,
+    VoiceSettings,
+    WindowGeometry,
+)
 
 
 def utc_now_iso() -> str:
@@ -267,6 +273,30 @@ class StateStore:
 
     def save_hud_settings(self, settings: HudSettings) -> None:
         self.set_setting("hud_settings_v2", settings.model_dump())
+
+    def load_voice_settings(self) -> VoiceSettings:
+        raw = self.get_setting("voice_settings_v1", {})
+        if isinstance(raw, dict):
+            try:
+                return VoiceSettings.model_validate(raw)
+            except Exception:
+                pass
+        return VoiceSettings()
+
+    def save_voice_settings(self, settings: VoiceSettings) -> None:
+        self.set_setting("voice_settings_v1", settings.model_dump())
+
+    def load_visual_settings(self) -> VisualSettings:
+        raw = self.get_setting("visual_settings_v1", {})
+        if isinstance(raw, dict):
+            try:
+                return VisualSettings.model_validate(raw)
+            except Exception:
+                pass
+        return VisualSettings()
+
+    def save_visual_settings(self, settings: VisualSettings) -> None:
+        self.set_setting("visual_settings_v1", settings.model_dump())
 
     # --- Legacy JSON/CSV Layout Adapters ---
 
