@@ -5,11 +5,15 @@
       const kpis = (payload.kpis || [])
         .map((k, idx) => {
           const topColor = idx % 3 === 0 ? "var(--accent-mint)" : idx % 3 === 1 ? "var(--accent-cyan)" : "var(--accent-amber)";
+          const trendGlyph = k.trend === "up" ? "▲ " : k.trend === "down" ? "▼ " : "◆ ";
           return `
-          <div class="kpi-card" style="border-top:2px solid ${topColor};">
-            <div class="kpi-label">${escapeHtml(k.label)}</div>
+          <div class="kpi-card" style="border-top:2px solid ${topColor};position:relative;">
+            <div style="display:flex;justify-content:space-between;align-items:center;">
+              <div class="kpi-label">${escapeHtml(k.label)}</div>
+              <span style="width:6px;height:6px;border-radius:50%;background:${topColor};box-shadow:0 0 6px ${topColor};"></span>
+            </div>
             <div class="kpi-value">${escapeHtml(k.value)}</div>
-            ${k.delta ? `<div class="kpi-delta ${escapeHtml(k.trend || "neutral")}">${escapeHtml(k.delta)}</div>` : ""}
+            ${k.delta ? `<div class="kpi-delta ${escapeHtml(k.trend || "neutral")}">${trendGlyph}${escapeHtml(k.delta)}</div>` : ""}
           </div>`;
         })
         .join("");
@@ -25,8 +29,8 @@
             const rows = w.config?.rows || [];
             body = `
               <div style="overflow-x:auto;">
-                <table class="hud-table">
-                  <thead><tr>${cols.map((c) => `<th>${escapeHtml(c)}</th>`).join("")}</tr></thead>
+                <table class="hud-table dash-sortable" data-table-idx="${idx}">
+                  <thead><tr>${cols.map((c, ci) => `<th data-col="${ci}" style="cursor:pointer;" title="Click to sort">${escapeHtml(c)} ⇅</th>`).join("")}</tr></thead>
                   <tbody>${rows.map((r) => `<tr>${r.map((cell) => `<td>${escapeHtml(cell)}</td>`).join("")}</tr>`).join("")}</tbody>
                 </table>
               </div>`;
@@ -42,18 +46,43 @@
           }
           return `
             <div class="hud-card" style="grid-column: span ${span};">
-              ${w.title ? `<h3 style="margin-bottom:10px;">${escapeHtml(w.title)}</h3>` : ""}
+              ${w.title ? `<h3 style="margin-bottom:10px;">◈ ${escapeHtml(w.title)}</h3>` : ""}
               ${body}
             </div>`;
         })
         .join("");
 
       root.innerHTML = `
-        ${payload.subtitle ? `<div style="font-family:var(--font-mono);font-size:11.5px;color:var(--text-muted);margin-bottom:12px;">// ${escapeHtml(payload.subtitle)}</div>` : ""}
+        ${payload.subtitle ? `<div class="hud-toolbar" style="margin-bottom:10px;"><span style="font-family:var(--font-mono);font-size:11px;color:var(--text-muted);">// ${escapeHtml(payload.subtitle)}</span><span class="hud-pill-stat">WIDGETS: <b>${(payload.widgets || []).length}</b></span></div>` : ""}
         ${kpis ? `<div class="kpi-row">${kpis}</div>` : ""}
         ${renderIndicators(payload)}
         <div class="hud-grid-12">${widgetsHtml}</div>
       `;
+
+      // Enable interactive column sorting on dashboard tables
+      root.querySelectorAll("table.dash-sortable").forEach((tbl) => {
+        let asc = true;
+        tbl.querySelectorAll("th[data-col]").forEach((th) => {
+          th.onclick = () => {
+            const colIdx = Number(th.getAttribute("data-col"));
+            const tbody = tbl.querySelector("tbody");
+            if (!tbody) return;
+            const trs = Array.from(tbody.querySelectorAll("tr"));
+            trs.sort((a, b) => {
+              const av = (a.children[colIdx]?.textContent || "").trim();
+              const bv = (b.children[colIdx]?.textContent || "").trim();
+              const an = Number(av);
+              const bn = Number(bv);
+              if (Number.isFinite(an) && Number.isFinite(bn) && av !== "" && bv !== "") {
+                return asc ? an - bn : bn - an;
+              }
+              return asc ? av.localeCompare(bv) : bv.localeCompare(av);
+            });
+            asc = !asc;
+            trs.forEach((r) => tbody.appendChild(r));
+          };
+        });
+      });
 
       (payload.widgets || []).forEach((w, idx) => {
         if (w.kind === "chart" && window.Plotly) {

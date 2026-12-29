@@ -229,6 +229,7 @@
         currentEnvelope.payload = deepMerge(currentEnvelope.payload, envelope.payload);
       }
 
+      document.body.dataset.vizType = String(currentEnvelope.viz_type || "");
       document.body.classList.toggle("circular-mode", currentEnvelope.viz_type === "circular_scanner");
       document.getElementById("hud-type-chip").textContent =
         String(currentEnvelope.viz_type || "").replace(/_/g, " ").toUpperCase();
@@ -242,6 +243,11 @@
         root.innerHTML = `<div class="hud-card"><h3>Unsupported visualization type: ${escapeHtml(currentEnvelope.viz_type)}</h3><pre>${escapeHtml(JSON.stringify(currentEnvelope.payload, null, 2))}</pre></div>`;
         return;
       }
+      if (!document.body.classList.contains("hud-no-anim")) {
+        root.classList.remove("hud-materialize");
+        void root.offsetWidth;
+        root.classList.add("hud-materialize");
+      }
       renderer.render(root, currentEnvelope.payload || {}, currentEnvelope);
     },
   };
@@ -250,6 +256,7 @@
     const params = new URLSearchParams(window.location.search);
     const vizId = params.get("id") || "";
     if (params.get("embedded") === "1") {
+      document.body.classList.add("embedded-mode");
       const hdr = document.querySelector(".hud-header");
       if (hdr) hdr.style.display = "none";
       const root = document.getElementById("hud-root");
@@ -268,5 +275,16 @@
     }
   }
 
-  window.addEventListener("DOMContentLoaded", connectQtBridge);
+  window.addEventListener("DOMContentLoaded", () => {
+    connectQtBridge();
+    document.addEventListener("pointerdown", (e) => {
+      if (document.body.classList.contains("hud-no-anim")) return;
+      const ring = document.createElement("span");
+      ring.className = "hud-ripple";
+      ring.style.left = `${e.clientX}px`;
+      ring.style.top = `${e.clientY}px`;
+      document.body.appendChild(ring);
+      window.setTimeout(() => ring.remove(), 400);
+    });
+  });
 })();

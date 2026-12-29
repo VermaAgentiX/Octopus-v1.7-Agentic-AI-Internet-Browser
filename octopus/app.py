@@ -34,6 +34,7 @@ from octopus.ui.hud_toast import HolographicToast
 from octopus.ui.intro_window import IntroWindow
 from octopus.ui.jarvis_startup_hud import JarvisStartupHud, JarvisVoiceHud
 from octopus.ui.nexus_console import NexusConsoleWindow
+from octopus.ui.system_stats_hud import JarvisSystemStatsHud
 from octopus.viz.web_server import LocalWebAssetServer
 from octopus.visual.visual_engine import VisualEngine
 from octopus.voice.speech_queue import SpeechPriority
@@ -454,7 +455,11 @@ def run_app(ui_mode: str = "nexus", argv: list[str] | None = None) -> int:
     voice_hud = JarvisVoiceHud(on_stop_requested=voice_controller.stop_speaking)
     voice_controller.speaking_state_changed.connect(voice_hud.on_speaking_state_changed)
 
+    system_stats_hud = JarvisSystemStatsHud()
+    workspace.system_stats_hud = system_stats_hud
+
     def _shutdown() -> None:
+        system_stats_hud.close()
         voice_hud.close()
         visual_engine.shutdown()
         voice_controller.shutdown()
@@ -503,6 +508,8 @@ def run_app(ui_mode: str = "nexus", argv: list[str] | None = None) -> int:
 
             def _reveal_commander() -> None:
                 voice_hud.set_suppressed(False)
+                if workspace.agent_settings.show_system_hud:
+                    system_stats_hud.show()
                 commander.show()
                 commander.raise_()
                 commander.activateWindow()

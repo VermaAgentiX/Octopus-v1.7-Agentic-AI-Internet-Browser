@@ -5,6 +5,7 @@ from __future__ import annotations
 import csv
 import ctypes
 import json
+import math
 import os
 import platform
 import subprocess
@@ -15,8 +16,8 @@ from threading import Thread
 from typing import TYPE_CHECKING
 
 import pandas as pd
-from PySide6.QtCore import QTimer, QUrl, Qt, Slot
-from PySide6.QtGui import QIcon, QKeySequence, QShortcut
+from PySide6.QtCore import QEvent, QRectF, QSize, QTimer, QUrl, Qt, Slot
+from PySide6.QtGui import QColor, QFont, QIcon, QKeySequence, QPainter, QPen, QRadialGradient, QShortcut
 from PySide6.QtWidgets import (
     QApplication,
     QButtonGroup,
@@ -65,6 +66,7 @@ from octopus.ui.browser_window import BrowserWindow
 from octopus.ui.chatgpt_window import ChatGptWindow
 from octopus.ui.commander_window import CommanderWindow, create_pdf_from_images
 from octopus.ui.hud_toast import HolographicToast
+from octopus.ui.icons import make_hud_icon
 from octopus.ui.notes_window import NotesWindow
 from octopus.ui.theme import THEMES, ThemeSpec, build_nexus_stylesheet
 from octopus.visual.widgets.image_gallery import ImageGalleryWidget
@@ -96,6 +98,95 @@ def _make_btn(text: str, kind: str | None = None) -> QPushButton:
     return btn
 
 
+class _HoloBlueprintBackdrop(QWidget):
+    """Subtle futuristic coordinate grid & corner telemetry reticles for NexusConsoleWindow."""
+
+    def paintEvent(self, event) -> None:
+        super().paintEvent(event)
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+        w, h = self.width(), self.height()
+        painter.setPen(QPen(QColor(0, 229, 255, 11), 1.0))
+        for gx in range(40, w, 40):
+            painter.drawLine(gx, 0, gx, h)
+        for gy in range(40, h, 40):
+            painter.drawLine(0, gy, w, gy)
+
+        c = 16
+        painter.setPen(QPen(QColor(0, 255, 209, 90), 1.6))
+        painter.drawLine(4, 4, 4 + c, 4)
+        painter.drawLine(4, 4, 4, 4 + c)
+        painter.drawLine(w - 5, h - 5, w - 5 - c, h - 5)
+        painter.drawLine(w - 5, h - 5, w - 5, h - 5 - c)
+
+
+class _HoloConsoleCoreWidget(QWidget):
+    """Live 60 FPS rotating holographic Arc Reactor core inside the Command Deck Hero."""
+
+    def __init__(self, parent: QWidget | None = None) -> None:
+        super().__init__(parent)
+        self._phase = 0.0
+        self.setFixedSize(132, 132)
+        self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground, True)
+        self._timer = QTimer(self)
+        self._timer.timeout.connect(self._tick)
+        if os.environ.get("QT_QPA_PLATFORM") != "offscreen":
+            self._timer.start(30)
+
+    def _tick(self) -> None:
+        if self.isVisible():
+            self._phase += 0.045
+            self.update()
+
+    def paintEvent(self, event) -> None:
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+        cx, cy = self.width() / 2.0, self.height() / 2.0
+
+        grad = QRadialGradient(cx, cy, 62.0)
+        grad.setColorAt(0.0, QColor(0, 229, 255, 65))
+        grad.setColorAt(0.65, QColor(3, 20, 32, 180))
+        grad.setColorAt(1.0, QColor(0, 0, 0, 0))
+        painter.setPen(Qt.PenStyle.NoPen)
+        painter.setBrush(grad)
+        painter.drawEllipse(QRectF(cx - 62, cy - 62, 124, 124))
+
+        for i in range(24):
+            ang = math.radians(i * 15.0 + self._phase * 18.0)
+            r1 = 52.0 if i % 3 == 0 else 55.0
+            painter.setPen(QPen(QColor(0, 229, 255, 160 if i % 3 == 0 else 65), 1.2))
+            painter.drawLine(
+                int(cx + math.cos(ang) * r1),
+                int(cy + math.sin(ang) * r1),
+                int(cx + math.cos(ang) * 58.0),
+                int(cy + math.sin(ang) * 58.0),
+            )
+
+        for r, deg, spans, col in (
+            (47.0, self._phase * 32.0, [90, 70, 95], QColor("#00E5FF")),
+            (39.0, -self._phase * 48.0, [110, 80, 75], QColor("#00FFD1")),
+            (31.0, self._phase * 64.0, [75, 65, 85], QColor("#FF9D35")),
+        ):
+            rect = QRectF(cx - r, cy - r, r * 2, r * 2)
+            painter.setPen(QPen(col, 1.8, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap))
+            painter.setBrush(Qt.BrushStyle.NoBrush)
+            cur = deg
+            step = 360.0 / len(spans)
+            for sp in spans:
+                painter.drawArc(rect, int(cur * 16), int(sp * 16))
+                cur += step
+
+        painter.setPen(QPen(QColor("#00E5FF"), 1.4))
+        painter.setBrush(QColor(3, 18, 28, 230))
+        painter.drawEllipse(QRectF(cx - 24, cy - 24, 48, 48))
+        painter.setPen(QColor("#00FFD1"))
+        painter.setFont(QFont("Cascadia Mono", 6, QFont.Weight.Bold))
+        painter.drawText(QRectF(cx - 24, cy - 11, 48, 12), Qt.AlignmentFlag.AlignCenter, "CORE")
+        painter.setPen(QColor("#E8FCFF"))
+        painter.setFont(QFont("Segoe UI", 7, QFont.Weight.Bold))
+        painter.drawText(QRectF(cx - 24, cy + 1, 48, 12), Qt.AlignmentFlag.AlignCenter, "ONLINE")
+
+
 class NexusConsoleWindow(QMainWindow):
     """Main Octopus Command Console styled identically to Nexus OS & AgentFlow Studio."""
 
@@ -116,6 +207,8 @@ class NexusConsoleWindow(QMainWindow):
         self._sidebar_collapsed = False
         self._saved_layouts = self.workspace.store.load_layouts_list()
         self._active_toasts: list[HolographicToast] = []
+        self._console_hidden_viz_ids: set[str] = set()
+        self._stats_hud_hidden_by_console: bool = False
 
         self.setWindowTitle("OCTOPUS // J.A.R.V.I.S. Agentic Visual Intelligence")
         icon_path = IMAGES_DIR / "Designer 128.ico"
@@ -142,7 +235,7 @@ class NexusConsoleWindow(QMainWindow):
         self._update_clock()
 
     def _build_shell(self) -> None:
-        central = QWidget(self)
+        central = _HoloBlueprintBackdrop(self)
         self.setCentralWidget(central)
         outer = QHBoxLayout(central)
         outer.setContentsMargins(10, 10, 10, 10)
@@ -257,9 +350,9 @@ class NexusConsoleWindow(QMainWindow):
 
         left_col = QVBoxLayout()
         left_col.setSpacing(1)
-        self._lbl_sys_online = _make_label("◈ J.A.R.V.I.S. ONLINE // OCTOPUS v2.1", "online")
+        self._lbl_sys_online = _make_label("◈ J.A.R.V.I.S. ONLINE", "online")
         host_meta = (
-            f"HOST: {platform.node()}  ·  {self.workspace.screen_width}x"
+            f"{platform.node()} · {self.workspace.screen_width}x"
             f"{self.workspace.screen_height}"
         )
         self._lbl_host_meta = _make_label(host_meta, "muted")
@@ -267,28 +360,35 @@ class NexusConsoleWindow(QMainWindow):
         left_col.addWidget(self._lbl_host_meta)
         lay.addLayout(left_col)
 
-        lay.addSpacing(4)
+        lay.addSpacing(6)
 
         self._quick_search_input = QLineEdit()
-        self._quick_search_input.setPlaceholderText("Ctrl+K: Multi-search...")
-        self._quick_search_input.setMinimumWidth(150)
+        self._quick_search_input.setPlaceholderText("Ctrl+K: Ask or multi-search workspace...")
+        self._quick_search_input.setMinimumWidth(200)
         self._quick_search_input.returnPressed.connect(self._on_quick_search)
         lay.addWidget(self._quick_search_input, 1)
 
-        btn_mic = _make_btn("MIC", "accent")
+        btn_mic = _make_btn("", "accent")
+        btn_mic.setFixedSize(32, 32)
+        btn_mic.setIcon(make_hud_icon("mic", "#00E5FF", 16))
+        btn_mic.setIconSize(QSize(16, 16))
         btn_mic.setToolTip("Voice Search")
         btn_mic.clicked.connect(self._on_voice_search)
         lay.addWidget(btn_mic)
 
-        btn_explore = _make_btn("GO", "accent")
+        btn_explore = _make_btn("", "accent")
+        btn_explore.setFixedSize(32, 32)
+        btn_explore.setIcon(make_hud_icon("compass", "#00FFD1", 16))
+        btn_explore.setIconSize(QSize(16, 16))
         btn_explore.setToolTip("Google Explore across panes")
         btn_explore.clicked.connect(self._on_google_explore)
         lay.addWidget(btn_explore)
 
         self._btn_mcp_pill = _make_btn(
-            f"● MCP :{self.workspace.config.mcp_port} | 0",
+            f"● :{self.workspace.config.mcp_port} | 0",
             "primary" if self.workspace.mcp_running else "danger",
         )
+        self._btn_mcp_pill.setToolTip(f"FastMCP Uplink ({self.workspace.mcp_url})")
         self._btn_mcp_pill.setSizePolicy(QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Fixed)
         self._btn_mcp_pill.clicked.connect(lambda: self._switch_page(4))
         lay.addWidget(self._btn_mcp_pill)
@@ -302,7 +402,10 @@ class NexusConsoleWindow(QMainWindow):
         self._btn_voice_toggle.clicked.connect(self._on_quick_voice_toggle)
         lay.addWidget(self._btn_voice_toggle)
 
-        self._btn_voice_stop = _make_btn("STOP", "danger")
+        self._btn_voice_stop = _make_btn("", "danger")
+        self._btn_voice_stop.setFixedSize(32, 32)
+        self._btn_voice_stop.setIcon(make_hud_icon("mute", "#FF5263", 16))
+        self._btn_voice_stop.setIconSize(QSize(16, 16))
         self._btn_voice_stop.setToolTip("Stop active speech and clear speech queue")
         self._btn_voice_stop.clicked.connect(self._on_stop_speaking)
         lay.addWidget(self._btn_voice_stop)
@@ -312,13 +415,15 @@ class NexusConsoleWindow(QMainWindow):
         lay.addWidget(self._lbl_clock)
 
         self._theme_combo = QComboBox()
+        self._theme_combo.setMaximumWidth(155)
         self._theme_combo.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToContents)
         for key, spec in THEMES.items():
             self._theme_combo.addItem(spec.label, key)
         self._theme_combo.currentIndexChanged.connect(self._on_theme_combo_changed)
         lay.addWidget(self._theme_combo)
 
-        self._btn_toggle_stream = _make_btn("STREAM")
+        self._btn_toggle_stream = _make_btn("LOG")
+        self._btn_toggle_stream.setToolTip("Toggle Live HUD & MCP Stream dock")
         self._btn_toggle_stream.setCheckable(True)
         self._btn_toggle_stream.setChecked(True)
         self._btn_toggle_stream.clicked.connect(
@@ -336,11 +441,14 @@ class NexusConsoleWindow(QMainWindow):
         root.setContentsMargins(0, 0, 4, 0)
         root.setSpacing(12)
 
-        # Hero Card
+        # Hero Card with live holographic core
         hero = _make_frame("hero")
         hero_lay = QHBoxLayout(hero)
         hero_lay.setContentsMargins(22, 18, 22, 18)
-        hero_lay.setSpacing(16)
+        hero_lay.setSpacing(18)
+
+        self._hero_core = _HoloConsoleCoreWidget(hero)
+        hero_lay.addWidget(self._hero_core)
 
         hero_left = QVBoxLayout()
         hero_left.setSpacing(6)
@@ -962,7 +1070,9 @@ class NexusConsoleWindow(QMainWindow):
         self._cb_agent_speak.setChecked(ags.auto_speak_reply)
         self._cb_startup_hud = QCheckBox("Show Circular J.A.R.V.I.S. Talking HUD on Startup")
         self._cb_startup_hud.setChecked(ags.show_startup_hud)
-        for cb in (self._cb_agent_hud, self._cb_agent_speak, self._cb_startup_hud):
+        self._cb_system_hud = QCheckBox("Show Top-Left Circular System Telemetry HUD (CPU/RAM/GPU)")
+        self._cb_system_hud.setChecked(ags.show_system_hud)
+        for cb in (self._cb_agent_hud, self._cb_agent_speak, self._cb_startup_hud, self._cb_system_hud):
             ag_lay.addWidget(cb)
 
         ag_btns = QHBoxLayout()
@@ -1340,8 +1450,14 @@ class NexusConsoleWindow(QMainWindow):
             auto_project_hud=self._cb_agent_hud.isChecked(),
             auto_speak_reply=self._cb_agent_speak.isChecked(),
             show_startup_hud=self._cb_startup_hud.isChecked(),
+            show_system_hud=self._cb_system_hud.isChecked(),
         )
         self.workspace.agent_settings = settings
+        if self.workspace.system_stats_hud is not None:
+            if settings.show_system_hud:
+                self.workspace.system_stats_hud.show()
+            else:
+                self.workspace.system_stats_hud.hide()
         if self.workspace.agent_orchestrator is not None:
             self.workspace.agent_orchestrator.apply_settings(settings, persist=True)
         else:
@@ -2194,7 +2310,75 @@ class NexusConsoleWindow(QMainWindow):
                 {"viz_type": kind, "title": title, "payload": payload},
             )
 
+    def _hide_huds_for_console(self) -> None:
+        """Hide active floating HUDs and top-left system telemetry while Console is open."""
+        for vid, win in list(self.viz_manager._windows.items()):
+            rec = self.viz_manager._records.get(vid)
+            if rec is not None and rec.window_mode != "floating":
+                continue
+            try:
+                if win.isVisible():
+                    self._console_hidden_viz_ids.add(vid)
+                    if hasattr(win, "animated_hide"):
+                        win.animated_hide()
+                    else:
+                        win.hide()
+            except RuntimeError:
+                pass
+        stats_hud = self.workspace.system_stats_hud
+        if stats_hud is not None:
+            try:
+                if stats_hud.isVisible():
+                    self._stats_hud_hidden_by_console = True
+                    stats_hud.hide()
+            except RuntimeError:
+                pass
+
+    def _restore_huds_from_console(self) -> None:
+        """Restore floating HUDs that were hidden when the Console was opened."""
+        for vid in list(self._console_hidden_viz_ids):
+            win = self.viz_manager._windows.get(vid)
+            if win is not None:
+                try:
+                    if hasattr(win, "animated_show"):
+                        win.animated_show()
+                    else:
+                        win.show()
+                except RuntimeError:
+                    pass
+        self._console_hidden_viz_ids.clear()
+        if self._stats_hud_hidden_by_console:
+            self._stats_hud_hidden_by_console = False
+            stats_hud = self.workspace.system_stats_hud
+            if stats_hud is not None and self.workspace.agent_settings.show_system_hud:
+                try:
+                    stats_hud.show()
+                except RuntimeError:
+                    pass
+
+    def showEvent(self, event) -> None:
+        super().showEvent(event)
+        self._hide_huds_for_console()
+
+    def hideEvent(self, event) -> None:
+        self._restore_huds_from_console()
+        super().hideEvent(event)
+
+    def changeEvent(self, event) -> None:
+        if event.type() == QEvent.Type.WindowStateChange:
+            if self.isMinimized():
+                self._restore_huds_from_console()
+            elif self.isVisible():
+                self._hide_huds_for_console()
+        super().changeEvent(event)
+
     def closeEvent(self, event) -> None:
+        if self.workspace.commander_window is not None:
+            # Keep Console reusable from Commander's CONSOLE button; hiding restores HUDs
+            event.ignore()
+            self.hide()
+            return
+        self._restore_huds_from_console()
         if self.workspace.visual_engine is not None and hasattr(self, "_console_visual_gallery"):
             self.workspace.visual_engine.unregister_gallery("*", self._console_visual_gallery)
         self.workspace.console_window = None

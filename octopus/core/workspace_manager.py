@@ -25,6 +25,7 @@ if TYPE_CHECKING:
     from octopus.ui.mdi_host_window import MdiHostWindow
     from octopus.ui.nexus_console import NexusConsoleWindow
     from octopus.ui.notes_window import NotesWindow
+    from octopus.ui.system_stats_hud import JarvisSystemStatsHud
     from octopus.ui.about_window import AboutWindow
     from octopus.voice.voice_controller import VoiceController
     from octopus.visual.visual_engine import VisualEngine
@@ -56,6 +57,7 @@ class WorkspaceManager:
         self.console_window: NexusConsoleWindow | None = None
         self.intro_window: IntroWindow | None = None
         self.commander_window: CommanderWindow | None = None
+        self.system_stats_hud: JarvisSystemStatsHud | None = None
         self.mdi_host: MdiHostWindow | None = None
         self.chatgpt_window: ChatGptWindow | None = None
         self.notes_window: NotesWindow | None = None

@@ -9,8 +9,8 @@ import webbrowser
 from typing import Any
 from urllib.parse import quote
 
-from PySide6.QtCore import QEasingCurve, QEvent, QPoint, QPropertyAnimation, QRect, QTimer, Qt, QUrl, Signal
-from PySide6.QtGui import QColor, QCursor, QIcon, QMouseEvent, QPainter, QPen
+from PySide6.QtCore import QEasingCurve, QElapsedTimer, QEvent, QPoint, QPropertyAnimation, QRect, QTimer, Qt, QUrl, Signal
+from PySide6.QtGui import QColor, QCursor, QIcon, QLinearGradient, QMouseEvent, QPainter, QPainterPath, QPen
 from PySide6.QtWebChannel import QWebChannel
 from PySide6.QtWebEngineCore import QWebEnginePage, QWebEngineProfile, QWebEngineSettings
 from PySide6.QtWebEngineWidgets import QWebEngineView
@@ -70,12 +70,57 @@ class _VizWebPage(QWebEnginePage):
 class _HoloGlassCanvas(QWidget):
     """Draws subtle translucent cyan glass + corner ticks (or completely clear frame for circular HUDs)."""
 
-    def __init__(self, is_circular: bool = False, parent: QWidget | None = None) -> None:
+    def __init__(
+        self,
+        is_circular: bool = False,
+        viz_type: str = "information",
+        parent: QWidget | None = None,
+    ) -> None:
         super().__init__(parent)
         self._is_circular = is_circular
+        self._viz_type = viz_type
         self._glass_alpha = 133  # ~0.58 opacity so HUD stays crisp over bright backgrounds
         self._hovered = False
+        self._hover_blend = 0.0
+        self._scan_pos: Optional[float] = None
+        self._scan_duration_ms = 320
+        self._scan_elapsed = QElapsedTimer()
+        self._anim_timer = QTimer(self)
+        self._anim_timer.timeout.connect(self._advance_fx)
         self.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, False)
+
+    def trigger_scan(self, duration_ms: int = 900) -> None:
+        """Sweep a wide, softly faded holographic laser scanline top-to-bottom."""
+        if self._is_circular or os.environ.get("QT_QPA_PLATFORM") == "offscreen":
+            return
+        self._scan_duration_ms = max(250, int(duration_ms))
+        self._scan_pos = 0.0
+        self._scan_elapsed.restart()
+        if not self._anim_timer.isActive():
+            self._anim_timer.start(16)
+        self.update()
+
+    def _advance_fx(self) -> None:
+        active = False
+        if self._scan_pos is not None:
+            raw = min(1.0, self._scan_elapsed.elapsed() / float(self._scan_duration_ms))
+            # Smooth sine ease-in-out
+            self._scan_pos = 0.5 - 0.5 * math.cos(math.pi * raw)
+            if raw >= 1.0:
+                self._scan_pos = None
+            else:
+                active = True
+
+        target_hover = 1.0 if self._hovered else 0.0
+        if abs(target_hover - self._hover_blend) > 0.02:
+            self._hover_blend += (target_hover - self._hover_blend) * 0.24
+            active = True
+        else:
+            self._hover_blend = target_hover
+
+        if not active:
+            self._anim_timer.stop()
+        self.update()
 
     def set_glass_opacity(self, opacity: float) -> None:
         clamped = max(0.15, min(1.0, float(opacity)))
@@ -85,6 +130,10 @@ class _HoloGlassCanvas(QWidget):
     def set_hovered(self, hovered: bool) -> None:
         if self._hovered != hovered:
             self._hovered = hovered
+            if hovered:
+                self.trigger_scan(650)
+            elif not self._anim_timer.isActive() and os.environ.get("QT_QPA_PLATFORM") != "offscreen":
+                self._anim_timer.start(16)
             self.update()
 
     def paintEvent(self, event) -> None:
@@ -96,35 +145,178 @@ class _HoloGlassCanvas(QWidget):
         painter.setRenderHint(QPainter.RenderHint.Antialiasing)
         outer = self.rect().adjusted(2, 2, -2, -2)
 
-        # Ultra-translucent deep cyan glass backing (0.85 opacity on hover, resting alpha otherwise)
-        active_alpha = (
-            int(round(0.85 * 255))
-            if self._hovered
-            else self._glass_alpha
-        )
-        painter.setPen(Qt.PenStyle.NoPen)
-        painter.setBrush(QColor(3, 20, 30, active_alpha))
-        painter.drawRoundedRect(outer, 6, 6)
+        # Smoothly interpolated glass backing (0.85 opacity on hover, resting alpha otherwise)
+        hover_alpha = int(round(0.85 * 255))
+        blend = 1.0 if (self._hovered and os.environ.get("QT_QPA_PLATFORM") == "offscreen") else self._hover_blend
+        active_alpha = int(round(self._glass_alpha + (hover_alpha - self._glass_alpha) * blend))
+        border_alpha = int(round(105 + (185 - 105) * blend))
 
-        # Whisper-thin glowing cyan perimeter (intensifies subtly on hover)
-        border_alpha = 165 if self._hovered else 95
-        painter.setBrush(Qt.BrushStyle.NoBrush)
-        painter.setPen(QPen(QColor(0, 229, 255, border_alpha), 1.0))
-        painter.drawRoundedRect(outer, 6, 6)
-
-        # Delicate holographic corner ticks
-        c = 12
+        vt = self._viz_type
         x1, y1, x2, y2 = outer.left(), outer.top(), outer.right(), outer.bottom()
-        painter.setPen(QPen(QColor(0, 255, 209, 200 if self._hovered else 145), 1.6))
-        painter.drawLine(x1, y1, x1 + c, y1)
-        painter.drawLine(x1, y1, x1, y1 + c)
+
+        # Distinct architectural silhouette & color signature per HUD type
+        if vt in ("information", "research"):
+            # Chamfered Stark / Intelligence Dossier (45-deg cut corners at top-left & bottom-right)
+            ch = 16
+            path = QPainterPath()
+            path.moveTo(x1 + ch, y1)
+            path.lineTo(x2, y1)
+            path.lineTo(x2, y2 - ch)
+            path.lineTo(x2 - ch, y2)
+            path.lineTo(x1, y2)
+            path.lineTo(x1, y1 + ch)
+            path.closeSubpath()
+            painter.setPen(Qt.PenStyle.NoPen)
+            painter.setBrush(QColor(3, 20, 32, active_alpha))
+            painter.drawPath(path)
+            accent = QColor(0, 229, 255, border_alpha) if vt == "information" else QColor(0, 255, 209, border_alpha)
+            painter.setBrush(Qt.BrushStyle.NoBrush)
+            painter.setPen(QPen(accent, 1.25))
+            painter.drawPath(path)
+            # Highlighted chamfer bevels + subtle classification notches for research
+            painter.setPen(QPen(QColor("#FF9D35") if vt == "research" else QColor("#00FFD1"), 2.2))
+            painter.drawLine(x1, y1 + ch, x1 + ch, y1)
+            painter.drawLine(x2 - ch, y2, x2, y2 - ch)
+            if vt == "research":
+                painter.setPen(QPen(QColor(255, 157, 53, 155), 1.4))
+                for ny in range(y1 + 48, min(y2 - 28, y1 + 140), 16):
+                    painter.drawLine(x2 - 5, ny, x2, ny)
+        elif vt == "diagram":
+            # Schematic Blueprint Frame with faint 32px coordinate grid & dashed mint perimeter
+            painter.setPen(Qt.PenStyle.NoPen)
+            painter.setBrush(QColor(2, 17, 26, active_alpha))
+            painter.drawRoundedRect(outer, 4, 4)
+            painter.setPen(QPen(QColor(0, 229, 255, 18), 1.0))
+            for gx in range(x1 + 32, x2, 32):
+                painter.drawLine(gx, y1 + 4, gx, y2 - 4)
+            for gy in range(y1 + 32, y2, 32):
+                painter.drawLine(x1 + 4, gy, x2 - 4, gy)
+            painter.setBrush(Qt.BrushStyle.NoBrush)
+            painter.setPen(QPen(QColor(0, 255, 209, border_alpha), 1.15, Qt.PenStyle.DashLine))
+            painter.drawRoundedRect(outer, 4, 4)
+        elif vt == "knowledge_graph":
+            # Neural Constellation Frame with dotted coordinate lattice & cyan/violet corner pips
+            painter.setPen(Qt.PenStyle.NoPen)
+            painter.setBrush(QColor(3, 16, 28, active_alpha))
+            painter.drawRoundedRect(outer, 6, 6)
+            painter.setPen(QPen(QColor(124, 140, 255, 42), 1.5))
+            for gx in range(x1 + 28, x2 - 14, 28):
+                for gy in range(y1 + 44, y2 - 14, 28):
+                    painter.drawPoint(gx, gy)
+            painter.setBrush(Qt.BrushStyle.NoBrush)
+            painter.setPen(QPen(QColor(0, 229, 255, border_alpha), 1.15))
+            painter.drawRoundedRect(outer, 6, 6)
+            painter.setPen(QPen(QColor(124, 140, 255, 185), 1.6))
+            painter.drawRect(x1 + 5, y2 - 9, 4, 4)
+            painter.drawRect(x2 - 9, y1 + 5, 4, 4)
+        elif vt == "chart":
+            # Tactical Telemetry Scope with top & left graduated scale ticks
+            painter.setPen(Qt.PenStyle.NoPen)
+            painter.setBrush(QColor(4, 18, 28, active_alpha))
+            painter.drawRoundedRect(outer, 6, 6)
+            painter.setBrush(Qt.BrushStyle.NoBrush)
+            painter.setPen(QPen(QColor(255, 157, 53, border_alpha), 1.2))
+            painter.drawRoundedRect(outer, 6, 6)
+            painter.setPen(QPen(QColor(0, 229, 255, 105), 1.0))
+            for tx in range(x1 + 18, x2 - 12, 18):
+                painter.drawLine(tx, y1, tx, y1 + (6 if (tx - x1) % 36 == 0 else 3))
+            for ty in range(y1 + 40, y2 - 12, 18):
+                painter.drawLine(x1, ty, x1 + (6 if (ty - y1) % 36 == 0 else 3), ty)
+        elif vt == "dashboard":
+            # Command Matrix Frame with double-bracketed tactical corners & top status pips
+            painter.setPen(Qt.PenStyle.NoPen)
+            painter.setBrush(QColor(3, 19, 31, active_alpha))
+            painter.drawRoundedRect(outer, 6, 6)
+            painter.setBrush(Qt.BrushStyle.NoBrush)
+            painter.setPen(QPen(QColor(0, 229, 255, border_alpha), 1.2))
+            painter.drawRoundedRect(outer, 6, 6)
+            painter.setPen(QPen(QColor(255, 157, 53, 150), 1.1))
+            painter.drawRoundedRect(outer.adjusted(3, 3, -3, -3), 4, 4)
+        elif vt == "comparison":
+            # Split Duel Matrix (opposing cyan left & amber right edge glow + center VS axis reticle)
+            painter.setPen(Qt.PenStyle.NoPen)
+            painter.setBrush(QColor(4, 19, 30, active_alpha))
+            painter.drawRoundedRect(outer, 6, 6)
+            painter.setPen(QPen(QColor(0, 229, 255, 200), 2.4))
+            painter.drawLine(x1, y1 + 8, x1, y2 - 8)
+            painter.setPen(QPen(QColor(255, 157, 53, 200), 2.4))
+            painter.drawLine(x2, y1 + 8, x2, y2 - 8)
+            painter.setPen(QPen(QColor(0, 229, 255, border_alpha), 1.0))
+            painter.drawLine(x1 + 4, y1, x2 - 4, y1)
+            painter.drawLine(x1 + 4, y2, x2 - 4, y2)
+            mx = (x1 + x2) // 2
+            painter.setPen(QPen(QColor(0, 255, 209, 170), 1.6))
+            painter.drawLine(mx, y1, mx, y1 + 7)
+            painter.drawLine(mx, y2 - 7, mx, y2)
+        elif vt == "timeline":
+            # Chrono-Rail Frame (top & bottom horizontal track rails with chrono ticks)
+            painter.setPen(Qt.PenStyle.NoPen)
+            painter.setBrush(QColor(3, 18, 28, active_alpha))
+            painter.drawRoundedRect(outer, 8, 8)
+            painter.setPen(QPen(QColor(0, 255, 209, 185), 2.0))
+            painter.drawLine(x1 + 14, y1 + 1, x2 - 14, y1 + 1)
+            painter.drawLine(x1 + 14, y2 - 1, x2 - 14, y2 - 1)
+            painter.setPen(QPen(QColor(255, 157, 53, 130), 1.2))
+            for tx in range(x1 + 36, x2 - 24, 48):
+                painter.drawLine(tx, y2 - 5, tx, y2 - 1)
+        elif vt == "image_gallery":
+            # Optical Recon Viewfinder Frame with mid-edge focal crosshairs
+            painter.setPen(Qt.PenStyle.NoPen)
+            painter.setBrush(QColor(3, 18, 28, active_alpha))
+            painter.drawRoundedRect(outer, 5, 5)
+            painter.setBrush(Qt.BrushStyle.NoBrush)
+            painter.setPen(QPen(QColor(0, 255, 209, border_alpha), 1.1))
+            painter.drawRoundedRect(outer, 5, 5)
+            mx, my = (x1 + x2) // 2, (y1 + y2) // 2
+            painter.setPen(QPen(QColor(0, 229, 255, 155), 1.4))
+            painter.drawLine(mx - 8, y2, mx + 8, y2)
+            painter.drawLine(x1, my - 8, x1, my + 8)
+            painter.drawLine(x2, my - 8, x2, my + 8)
+        else:
+            # Default / Code / Custom HUD holographic frame
+            painter.setPen(Qt.PenStyle.NoPen)
+            painter.setBrush(QColor(3, 20, 30, active_alpha))
+            painter.drawRoundedRect(outer, 6, 6)
+            painter.setBrush(Qt.BrushStyle.NoBrush)
+            painter.setPen(QPen(QColor(0, 255, 145, border_alpha) if vt == "code" else QColor(0, 229, 255, border_alpha), 1.1))
+            painter.drawRoundedRect(outer, 6, 6)
+            if vt == "code":
+                painter.setPen(QPen(QColor("#00FF91"), 2.6))
+                painter.drawLine(x1 + 1, y1 + 10, x1 + 1, y2 - 10)
+
+        # Subtle header-content separation hairline beneath top bar
+        if self.height() > 64:
+            painter.setPen(QPen(QColor(0, 229, 255, 52 if not self._hovered else 95), 1.0))
+            painter.drawLine(x1 + 10, y1 + 35, x2 - 10, y1 + 35)
+
+        # Corner reticles (accented on hover)
+        c = 12
+        painter.setPen(QPen(QColor(0, 255, 209, 210 if self._hovered else 150), 1.6))
+        if vt not in ("information", "research"):
+            painter.drawLine(x1, y1, x1 + c, y1)
+            painter.drawLine(x1, y1, x1, y1 + c)
+            painter.drawLine(x2, y2, x2 - c, y2)
+            painter.drawLine(x2, y2, x2, y2 - c)
         painter.drawLine(x1, y2, x1 + c, y2)
         painter.drawLine(x1, y2, x1, y2 - c)
-        painter.drawLine(x2, y2, x2 - c, y2)
-        painter.drawLine(x2, y2, x2, y2 - c)
-        painter.setPen(QPen(QColor(255, 157, 53, 195 if self._hovered else 135), 1.6))
+        painter.setPen(QPen(QColor(255, 157, 53, 200 if self._hovered else 140), 1.6))
         painter.drawLine(x2, y1, x2 - c, y1)
         painter.drawLine(x2, y1, x2, y1 + c)
+
+        # Soft, wide, lightly faded holographic laser scan-beam sweep
+        if self._scan_pos is not None:
+            sy = outer.top() + int(outer.height() * self._scan_pos)
+            band_top = max(outer.top(), sy - 58)
+            band_bot = min(outer.bottom(), sy + 58)
+            beam = QLinearGradient(0, band_top, 0, band_bot)
+            beam.setColorAt(0.0, QColor(0, 229, 255, 0))
+            beam.setColorAt(0.35, QColor(0, 229, 255, 22))
+            beam.setColorAt(0.5, QColor(0, 255, 209, 46))
+            beam.setColorAt(0.65, QColor(0, 229, 255, 22))
+            beam.setColorAt(1.0, QColor(0, 229, 255, 0))
+            painter.setPen(Qt.PenStyle.NoPen)
+            painter.setBrush(beam)
+            painter.drawRect(outer.left(), band_top, outer.width(), max(2, band_bot - band_top))
 
 
 class VisualizationWindow(QMainWindow):
@@ -161,6 +353,8 @@ class VisualizationWindow(QMainWindow):
         self.click_through = bool(initial_payload.get("click_through", False))
         self._hud_settings = HudSettings()
         self._closing_animated = False
+        self._hiding_animated = False
+        self._fade_action: Optional[str] = None
 
         self._drag_offset: QPoint | None = None
         self._resize_edges = Qt.Edge(0)
@@ -197,11 +391,12 @@ class VisualizationWindow(QMainWindow):
         self.setMouseTracking(True)
 
         self._fade_anim = QPropertyAnimation(self, b"windowOpacity", self)
-        self._fade_anim.setEasingCurve(QEasingCurve.Type.OutCubic)
+        self._fade_anim.setEasingCurve(QEasingCurve.Type.InOutCubic)
+        self._fade_anim.finished.connect(self._on_fade_finished)
 
         self._geo_anim = QPropertyAnimation(self, b"geometry", self)
-        self._geo_anim.setEasingCurve(QEasingCurve.Type.OutCubic)
-        self._geo_anim.setDuration(150)
+        self._geo_anim.setEasingCurve(QEasingCurve.Type.InOutCubic)
+        self._geo_anim.setDuration(200)
 
         self._hover_hide_timer = QTimer(self)
         self._hover_hide_timer.setSingleShot(True)
@@ -226,17 +421,149 @@ class VisualizationWindow(QMainWindow):
         if ms > 0:
             self._auto_close_timer.start(ms)
 
+    @staticmethod
+    def _accent_for_type(viz_type: str) -> str:
+        accents = {
+            "information": "#00E5FF",
+            "research": "#00FFD1",
+            "chart": "#FF9D35",
+            "dashboard": "#FF9D35",
+            "diagram": "#00FFD1",
+            "knowledge_graph": "#7C8CFF",
+            "comparison": "#00E5FF",
+            "timeline": "#00FFD1",
+            "code": "#00FF91",
+            "image_gallery": "#00FFD1",
+            "custom_hud": "#00E5FF",
+            "circular_scanner": "#00FFD1",
+        }
+        return accents.get(str(viz_type), "#00E5FF")
+
     def _build_ui(self) -> None:
+        is_circular = self.viz_type == "circular_scanner"
         self._glass = _HoloGlassCanvas(
-            is_circular=(self.viz_type == "circular_scanner"),
+            is_circular=is_circular,
+            viz_type=self.viz_type,
             parent=self,
         )
         self._glass.setMouseTracking(True)
         root_layout = QVBoxLayout(self._glass)
-        root_layout.setContentsMargins(4, 4, 4, 4)
-        root_layout.setSpacing(0)
+        root_layout.setContentsMargins(6, 5, 6, 6)
+        root_layout.setSpacing(2)
 
-        # Transparent QWebEngineView filling 100% of the projection (NO permanent titlebar!)
+        # Dedicated top bar placed ABOVE QWebEngineView in layout so it is ALWAYS
+        # visible at the top and can NEVER hide behind WebEngine content on Windows.
+        self._top_bar = QWidget(self._glass)
+        self._hover_bar = self._top_bar  # compatibility alias
+        self._top_bar.setFixedHeight(30)
+        self._top_bar.setCursor(Qt.CursorShape.OpenHandCursor)
+
+        accent = self._accent_for_type(self.viz_type)
+        hb = QHBoxLayout(self._top_bar)
+        hb.setContentsMargins(8, 2, 6, 2)
+        hb.setSpacing(6)
+
+        pill_btn = (
+            "QToolButton, QPushButton { background: transparent; color: #83BFCB; border: none; "
+            "font-family: 'Cascadia Mono', Consolas, monospace; font-size: 11px; font-weight: 700; padding: 1px 5px; border-radius: 4px; }"
+            "QToolButton:hover, QPushButton:hover { color: #00FFD1; background: rgba(0, 229, 255, 0.14); }"
+            "QPushButton:checked { color: #FF9D35; }"
+        )
+
+        if is_circular:
+            hb.addStretch(1)
+            self._pill_wrap = QWidget(self._top_bar)
+            self._pill_wrap.setStyleSheet(
+                "background-color: rgba(3, 20, 30, 0.78); "
+                "border: 1px solid rgba(0, 229, 255, 0.45); "
+                "border-radius: 13px;"
+            )
+            phb = QHBoxLayout(self._pill_wrap)
+            phb.setContentsMargins(8, 1, 6, 1)
+            phb.setSpacing(4)
+            self._drag_grip = QLabel(f"⋮⋮ {self._title[:18]}", self._pill_wrap)
+            self._drag_grip.setCursor(Qt.CursorShape.OpenHandCursor)
+            self._drag_grip.setStyleSheet(
+                f"color: {accent}; font-family: 'Cascadia Mono', Consolas, monospace; "
+                "font-size: 9.5px; font-weight: 700; background: transparent; border: none;"
+            )
+            phb.addWidget(self._drag_grip)
+            controls_parent = self._pill_wrap
+            controls_layout = phb
+            hb.addWidget(self._pill_wrap)
+            self._type_badge = None
+            self._version_badge = None
+        else:
+            self._pill_wrap = None
+            self._pulse_dot = QLabel("●", self._top_bar)
+            self._pulse_dot.setStyleSheet(
+                f"color: {accent}; font-size: 9px; background: transparent; border: none;"
+            )
+            hb.addWidget(self._pulse_dot)
+
+            type_text = str(self.viz_type).replace("_", " ").upper()
+            self._type_badge = QLabel(type_text, self._top_bar)
+            self._type_badge.setStyleSheet(
+                f"color: {accent}; background: rgba(0, 229, 255, 0.10); "
+                f"border: 1px solid {accent}; border-radius: 3px; padding: 1px 6px; "
+                "font-family: 'Cascadia Mono', Consolas, monospace; font-size: 9px; font-weight: 700; letter-spacing: 0.8px;"
+            )
+            hb.addWidget(self._type_badge)
+
+            self._drag_grip = QLabel(self._title, self._top_bar)
+            self._drag_grip.setCursor(Qt.CursorShape.OpenHandCursor)
+            self._drag_grip.setMinimumWidth(40)
+            self._drag_grip.setStyleSheet(
+                "color: #E8FCFF; font-family: 'Segoe UI', sans-serif; "
+                "font-size: 12px; font-weight: 700; background: transparent; border: none; padding-left: 2px;"
+            )
+            hb.addWidget(self._drag_grip, 1)
+
+            self._version_badge = QLabel(f"v{self._version}", self._top_bar)
+            self._version_badge.setStyleSheet(
+                "color: #FF9D35; font-family: 'Cascadia Mono', Consolas, monospace; "
+                "font-size: 9.5px; font-weight: 700; background: transparent; border: none; padding-right: 2px;"
+            )
+            hb.addWidget(self._version_badge)
+            controls_parent = self._top_bar
+            controls_layout = hb
+
+        self._collapse_btn = QToolButton(controls_parent)
+        self._collapse_btn.setText("▾")
+        self._collapse_btn.setToolTip("Collapse / Expand")
+        self._collapse_btn.setStyleSheet(pill_btn)
+        self._collapse_btn.clicked.connect(self.toggle_collapsed)
+        controls_layout.addWidget(self._collapse_btn)
+
+        self._pin_btn = QPushButton("◎", controls_parent)
+        self._pin_btn.setCheckable(True)
+        self._pin_btn.setChecked(self._is_pinned)
+        self._pin_btn.setToolTip("Toggle Always-on-Top")
+        self._pin_btn.setStyleSheet(pill_btn)
+        self._pin_btn.clicked.connect(self._toggle_pin)
+        controls_layout.addWidget(self._pin_btn)
+
+        self._full_btn = QToolButton(controls_parent)
+        self._full_btn.setText("⤢")
+        self._full_btn.setToolTip("Expand / Restore")
+        self._full_btn.setStyleSheet(pill_btn)
+        self._full_btn.clicked.connect(self._toggle_maximize)
+        controls_layout.addWidget(self._full_btn)
+
+        self._close_btn = QToolButton(controls_parent)
+        self._close_btn.setText("×")
+        self._close_btn.setToolTip("Dismiss Projection")
+        self._close_btn.setStyleSheet(
+            "QToolButton { background: transparent; color: #FF5263; border: none; font-size: 14px; font-weight: 700; padding: 0 5px; border-radius: 4px; }"
+            "QToolButton:hover { color: #FFFFFF; background: rgba(255, 82, 99, 0.28); }"
+        )
+        self._close_btn.clicked.connect(self._animated_close)
+        controls_layout.addWidget(self._close_btn)
+
+        self._apply_top_bar_style(hovered=False)
+        root_layout.addWidget(self._top_bar, 0)
+
+        # Transparent QWebEngineView occupying the body strictly below the top bar
         self._web_view = QWebEngineView(self._glass)
         self._web_view.setStyleSheet("background: transparent;")
         self._web_view.setMouseTracking(True)
@@ -254,7 +581,7 @@ class VisualizationWindow(QMainWindow):
 
         root_layout.addWidget(self._web_view, 1)
 
-        if self.viz_type != "circular_scanner":
+        if not is_circular:
             self._visual_gallery = ImageGalleryWidget(
                 title="CONTEXTUAL VISUAL REFERENCES",
                 parent=self._glass,
@@ -266,76 +593,29 @@ class VisualizationWindow(QMainWindow):
 
         self.setCentralWidget(self._glass)
 
-        # Subtle floating hover-only control strip (hidden unless mouse hovers HUD)
-        self._hover_bar = QWidget(self._glass)
-        self._hover_bar.setFixedHeight(26)
-        self._hover_bar.setStyleSheet(
-            "background-color: rgba(3, 20, 30, 0.82); "
-            "border: 1px solid rgba(0, 229, 255, 0.45); "
-            "border-radius: 13px;"
-        )
-        hb = QHBoxLayout(self._hover_bar)
-        hb.setContentsMargins(8, 2, 6, 2)
-        hb.setSpacing(4)
-
-        self._drag_grip = QLabel(f"⋮⋮ {self._title[:22]}", self._hover_bar)
-        self._drag_grip.setCursor(Qt.CursorShape.OpenHandCursor)
-        self._drag_grip.setStyleSheet(
-            "color: #00E5FF; font-family: 'Cascadia Mono', Consolas, monospace; "
-            "font-size: 9.5px; font-weight: 600; background: transparent; border: none;"
-        )
-        self._drag_grip.installEventFilter(self)
-        hb.addWidget(self._drag_grip)
-
-        pill_btn = (
-            "QToolButton, QPushButton { background: transparent; color: #83BFCB; border: none; "
-            "font-family: 'Cascadia Mono', Consolas, monospace; font-size: 10px; font-weight: 700; padding: 1px 4px; }"
-            "QToolButton:hover, QPushButton:hover { color: #00FFD1; }"
-            "QPushButton:checked { color: #FF9D35; }"
-        )
-
-        self._collapse_btn = QToolButton(self._hover_bar)
-        self._collapse_btn.setText("▾")
-        self._collapse_btn.setToolTip("Collapse / Expand")
-        self._collapse_btn.setStyleSheet(pill_btn)
-        self._collapse_btn.clicked.connect(self.toggle_collapsed)
-        hb.addWidget(self._collapse_btn)
-
-        self._pin_btn = QPushButton("◎", self._hover_bar)
-        self._pin_btn.setCheckable(True)
-        self._pin_btn.setChecked(self._is_pinned)
-        self._pin_btn.setToolTip("Toggle Always-on-Top")
-        self._pin_btn.setStyleSheet(pill_btn)
-        self._pin_btn.clicked.connect(self._toggle_pin)
-        hb.addWidget(self._pin_btn)
-
-        self._full_btn = QToolButton(self._hover_bar)
-        self._full_btn.setText("⤢")
-        self._full_btn.setToolTip("Expand / Restore")
-        self._full_btn.setStyleSheet(pill_btn)
-        self._full_btn.clicked.connect(self._toggle_maximize)
-        hb.addWidget(self._full_btn)
-
-        self._close_btn = QToolButton(self._hover_bar)
-        self._close_btn.setText("×")
-        self._close_btn.setToolTip("Dismiss Projection")
-        self._close_btn.setStyleSheet(
-            "QToolButton { background: transparent; color: #FF5263; border: none; font-size: 13px; font-weight: 700; padding: 0 4px; }"
-            "QToolButton:hover { color: #FFFFFF; }"
-        )
-        self._close_btn.clicked.connect(self._animated_close)
-        hb.addWidget(self._close_btn)
-
-        self._hover_bar.adjustSize()
-        self._hover_bar.hide()
         self._web_view.installEventFilter(self)
+        self._top_bar.installEventFilter(self)
         self._drag_grip.installEventFilter(self)
+
+    def _apply_top_bar_style(self, *, hovered: bool) -> None:
+        if self.viz_type == "circular_scanner":
+            self._top_bar.setStyleSheet("background: transparent; border: none;")
+            if getattr(self, "_pill_wrap", None) is not None:
+                border = "rgba(0, 255, 209, 0.80)" if hovered else "rgba(0, 229, 255, 0.48)"
+                bg = "rgba(3, 20, 32, 0.92)" if hovered else "rgba(3, 20, 30, 0.72)"
+                self._pill_wrap.setStyleSheet(
+                    f"background-color: {bg}; border: 1px solid {border}; border-radius: 13px;"
+                )
+            return
+
+        bg = "rgba(4, 24, 38, 0.88)" if hovered else "rgba(3, 18, 28, 0.62)"
+        self._top_bar.setStyleSheet(
+            f"background-color: {bg}; border-radius: 4px;"
+        )
 
     def _position_hover_bar(self) -> None:
-        self._hover_bar.adjustSize()
-        x = max(8, self._glass.width() - self._hover_bar.width() - 10)
-        self._hover_bar.move(x, 8)
-        self._hover_bar.raise_()
+        if hasattr(self, "_top_bar"):
+            self._top_bar.raise_()
 
     def resizeEvent(self, event) -> None:
         super().resizeEvent(event)
@@ -350,6 +630,8 @@ class VisualizationWindow(QMainWindow):
 
     def showEvent(self, event) -> None:
         super().showEvent(event)
+        self._hiding_animated = False
+        self._fade_action = None
         self._position_hover_bar()
         if (
             self._hud_settings.animations_enabled
@@ -359,10 +641,55 @@ class VisualizationWindow(QMainWindow):
         ):
             self.setWindowOpacity(0.0)
             self._fade_anim.stop()
-            self._fade_anim.setDuration(240)
+            self._fade_anim.setEasingCurve(QEasingCurve.Type.OutCubic)
+            self._fade_anim.setDuration(280)
             self._fade_anim.setStartValue(0.0)
             self._fade_anim.setEndValue(0.98)
             self._fade_anim.start()
+            self._glass.trigger_scan(950)
+
+    def animated_show(self) -> None:
+        """Show the HUD with smooth holographic fade and scanline sweep."""
+        self._hiding_animated = False
+        self._fade_action = None
+        self.show()
+
+    def animated_hide(self) -> None:
+        """Dematerialize and hide the HUD smoothly without jarring WebEngine resize."""
+        if not self.isVisible():
+            return
+        if (
+            self._hiding_animated
+            or not self._hud_settings.animations_enabled
+            or self._hud_settings.low_gpu_mode
+            or os.environ.get("QT_QPA_PLATFORM") == "offscreen"
+            or not self.isWindow()
+        ):
+            self.hide()
+            return
+        self._hiding_animated = True
+        self._is_hover_expanded = False
+        if self._base_geo is not None:
+            self.setGeometry(self._base_geo)
+            self._base_geo = None
+        self._glass.trigger_scan(200)
+
+        self._fade_action = "hide"
+        self._fade_anim.stop()
+        self._fade_anim.setEasingCurve(QEasingCurve.Type.InOutCubic)
+        self._fade_anim.setDuration(220)
+        self._fade_anim.setStartValue(self.windowOpacity())
+        self._fade_anim.setEndValue(0.0)
+        self._fade_anim.start()
+
+    def _on_fade_finished(self) -> None:
+        action = self._fade_action
+        self._fade_action = None
+        if action == "hide":
+            self._hiding_animated = False
+            self.hide()
+        elif action == "close":
+            self.close()
 
     def apply_hud_settings(self, settings: HudSettings) -> None:
         """Apply visual opacity, animation, and performance settings live."""
@@ -395,7 +722,12 @@ class VisualizationWindow(QMainWindow):
         self._title = title
         self._version = version
         self.setWindowTitle(f"{title} [{self.viz_id}]")
-        self._drag_grip.setText(f"⋮⋮ {title[:22]}")
+        if self.viz_type == "circular_scanner":
+            self._drag_grip.setText(f"⋮⋮ {title[:18]}")
+        else:
+            self._drag_grip.setText(title)
+        if getattr(self, "_version_badge", None) is not None:
+            self._version_badge.setText(f"v{version}")
         self._position_hover_bar()
         self._schedule_auto_close(payload)
 
@@ -443,10 +775,10 @@ class VisualizationWindow(QMainWindow):
             self._web_view.hide()
             if self._visual_gallery is not None:
                 self._visual_gallery.hide()
-            self.setMinimumHeight(40)
-            self.resize(self.width(), 40)
+            self.setMinimumHeight(42)
+            self.resize(self.width(), 42)
             self._collapse_btn.setText("▸")
-            self._hover_bar.show()
+            self._top_bar.show()
             self._position_hover_bar()
         else:
             self._web_view.show()
@@ -501,11 +833,12 @@ class VisualizationWindow(QMainWindow):
             self.close()
             return
         self._closing_animated = True
+        self._fade_action = "close"
         self._fade_anim.stop()
-        self._fade_anim.setDuration(160)
+        self._fade_anim.setEasingCurve(QEasingCurve.Type.InOutCubic)
+        self._fade_anim.setDuration(200)
         self._fade_anim.setStartValue(self.windowOpacity())
         self._fade_anim.setEndValue(0.0)
-        self._fade_anim.finished.connect(self.close)
         self._fade_anim.start()
 
     # --- Hover Controls & Frameless Drag / Edge Resize ---
@@ -562,9 +895,10 @@ class VisualizationWindow(QMainWindow):
             self._animate_geometry(self._compute_hover_geometry(self._base_geo))
             self.raise_()
 
+        self._apply_top_bar_style(hovered=True)
         self._position_hover_bar()
-        self._hover_bar.show()
-        self._hover_bar.raise_()
+        self._top_bar.show()
+        self._top_bar.raise_()
 
     def _hide_hover_controls(self) -> None:
         if self.is_collapsed:
@@ -582,7 +916,7 @@ class VisualizationWindow(QMainWindow):
             self._is_hover_expanded = False
             self._base_geo = None
             self._animate_geometry(restore_geo)
-        self._hover_bar.hide()
+        self._apply_top_bar_style(hovered=False)
 
     def enterEvent(self, event) -> None:
         self._show_hover_controls()
@@ -594,13 +928,14 @@ class VisualizationWindow(QMainWindow):
 
     def eventFilter(self, watched, event) -> bool:
         web_view = getattr(self, "_web_view", None)
+        top_bar = getattr(self, "_top_bar", None)
         drag_grip = getattr(self, "_drag_grip", None)
-        if watched is not None and watched in (web_view, drag_grip):
+        if watched is not None and watched in (web_view, top_bar, drag_grip):
             if event.type() in (QEvent.Type.Enter, QEvent.Type.HoverEnter, QEvent.Type.MouseMove):
                 self._show_hover_controls()
             elif event.type() == QEvent.Type.Leave:
                 self._hover_hide_timer.start(240)
-            if watched is self._drag_grip and event.type() == QEvent.Type.MouseButtonPress:
+            if watched in (top_bar, drag_grip) and event.type() == QEvent.Type.MouseButtonPress:
                 if event.button() == Qt.MouseButton.LeftButton and self.isWindow():
                     self._is_hover_expanded = False
                     self._base_geo = None
@@ -609,11 +944,11 @@ class VisualizationWindow(QMainWindow):
                         return True
                     self._drag_offset = event.globalPosition().toPoint() - self.frameGeometry().topLeft()
                     return True
-            if watched is self._drag_grip and event.type() == QEvent.Type.MouseMove and self._drag_offset is not None:
+            if watched in (top_bar, drag_grip) and event.type() == QEvent.Type.MouseMove and self._drag_offset is not None:
                 if event.buttons() & Qt.MouseButton.LeftButton:
                     self.move(event.globalPosition().toPoint() - self._drag_offset)
                     return True
-            if watched is self._drag_grip and event.type() == QEvent.Type.MouseButtonRelease:
+            if watched in (top_bar, drag_grip) and event.type() == QEvent.Type.MouseButtonRelease:
                 self._drag_offset = None
         return super().eventFilter(watched, event)
 
@@ -717,6 +1052,7 @@ class VisualizationWindow(QMainWindow):
             self._visual_engine.unregister_gallery(self.viz_id, self._visual_gallery)
         self.closed_with_id.emit(self.viz_id)
         self._web_view.removeEventFilter(self)
+        self._top_bar.removeEventFilter(self)
         self._drag_grip.removeEventFilter(self)
         self._web_view.setPage(None)
         self._page.setWebChannel(None)

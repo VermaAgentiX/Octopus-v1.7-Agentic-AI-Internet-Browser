@@ -48,14 +48,18 @@ Return ONLY valid JSON matching this schema:
 
 Available viz_types and content fields:
 - "information": {"summary", "facts": [{"label","value"}], "sections": [{"heading","bullets"}], "tags"}
+- "research": {"query", "summary", "overall_confidence": 0.0-1.0, "findings": [{"claim","evidence","status"}], "results": [{"title","url","verified"}]}
 - "circular_scanner": {"core_title", "core_value", "core_subtitle", "status", "scan_mode": "orbit", "metrics": [{"label","value","unit","percent","status"}]}
 - "diagram": {"diagram_type": "flowchart", "mermaid_code": "flowchart LR\\n  A-->B", "caption": "..."}
-- "comparison": {"entities": [{"id","name","badge"}], "criteria": [{"key","label"}], "values": {"id": {"key": "val"}}, "verdict": "..."}
+- "knowledge_graph": {"nodes": [{"id","label","group","description"}], "edges": [{"source","target","label"}], "layout": "cose"}
+- "comparison": {"entities": [{"id","name","badge","pros":[],"cons":[]}], "criteria": [{"key","label","unit","higher_is_better"}], "values": {"id": {"key": "val"}}, "verdict": "..."}
 - "timeline": {"events": [{"id","date","title","summary","category"}], "orientation": "horizontal"}
-- "chart": {"chart_type": "bar", "x_label": "...", "y_label": "...", "series": [{"name","x":[],"y":[]}]}
+- "chart": {"chart_type": "bar|line|area|pie|radar", "x_label": "...", "y_label": "...", "series": [{"name","x":[],"y":[]}]}
+- "dashboard": {"subtitle": "...", "kpis": [{"label","value","delta","trend"}], "widgets": [{"title","kind","span","config"}]}
+- "code": {"files": [{"filename","language","code","highlights":[],"notes"}]}
 
 Zones: "center", "top_left", "top_center", "top_right", "left", "right", "bottom_left", "bottom", "bottom_right".
-Pick 1 to 4 complementary non-overlapping panels appropriate to the question complexity.
+Pick 1 to 4 complementary, visually diverse panels appropriate to the question (avoid returning only "information" when a diagram, comparison, chart, timeline, or knowledge_graph fits better).
 """
 
 
@@ -331,12 +335,14 @@ class AgentOrchestrator(QObject):
                     "title": f"Query Queued: {query[:48]}",
                     "plan_summary": "Waiting for external MCP agent or configured LLM backend.",
                     "layout": "spatial",
+                    "interactions": {"disable_auto_visuals": True},
                     "panels": [
                         {
                             "viz_type": "information",
                             "title": "J.A.R.V.I.S. // Agent Uplink Ready",
                             "zone": "center",
                             "emphasis": "primary",
+                            "interactions": {"disable_auto_visuals": True},
                             "content": {
                                 "summary": (
                                     f"Your question **\"{query}\"** is queued for any connected MCP agent "

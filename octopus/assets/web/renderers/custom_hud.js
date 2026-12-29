@@ -37,7 +37,7 @@ ${js ? `<script>${js.replace(/<\/script/gi, "<\\/script")}</script>` : ""}
 
       root.innerHTML = `
         <iframe id="custom-hud-frame" sandbox="allow-scripts" allowtransparency="true"
-          style="width:100%;height:calc(100vh - 50px);min-height:220px;border:none;background:transparent;"></iframe>
+          style="width:100%;height:calc(100vh - 20px);min-height:220px;border:none;background:transparent;"></iframe>
       `;
       const frame = document.getElementById("custom-hud-frame");
       if (frame) {

@@ -461,6 +461,7 @@ class AgentSettings(BaseModel):
     auto_project_hud: bool = True
     auto_speak_reply: bool = True
     show_startup_hud: bool = True
+    show_system_hud: bool = True
 
 
 class StatusIndicatorItem(BaseModel):

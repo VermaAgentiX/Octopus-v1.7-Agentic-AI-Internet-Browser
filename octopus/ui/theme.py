@@ -129,10 +129,33 @@ def build_nexus_stylesheet(t: ThemeSpec) -> str:
         border: 1px solid {t.border};
         border-radius: 10px;
     }}
+    QFrame[nexusRole="card"]:hover {{
+        border: 1px solid {t.accent};
+    }}
+    QTabWidget::pane {{
+        border: 1px solid {t.border};
+        border-radius: 8px;
+        background-color: {t.bg_panel};
+    }}
+    QTabBar::tab {{
+        background-color: {t.bg_card};
+        color: {t.text_muted};
+        border: 1px solid {t.border};
+        padding: 6px 14px;
+        margin-right: 4px;
+        border-top-left-radius: 6px;
+        border-top-right-radius: 6px;
+    }}
+    QTabBar::tab:selected {{
+        color: {t.emerald};
+        border-color: {t.accent};
+        background-color: {t.bg_panel};
+    }}
     QFrame[nexusRole="hero"] {{
         background: qlineargradient(x1:0, y1:0, x2:1, y2:1,
-            stop:0 {t.bg_panel}, stop:0.6 {t.bg_card}, stop:1 #07131d);
-        border: 1px solid {t.border};
+            stop:0 {t.bg_panel}, stop:0.55 {t.bg_card}, stop:1 #041928);
+        border: 1px solid {t.accent};
+        border-top: 2px solid {t.emerald};
         border-radius: 12px;
     }}
     QLabel[nexusTone="brand"] {{
@@ -245,9 +268,12 @@ def build_nexus_stylesheet(t: ThemeSpec) -> str:
         border: 1px solid {t.border};
     }}
     QPushButton[nexusBtn="nav"]:checked {{
-        background-color: {t.bg_card};
+        background: qlineargradient(x1:0, y1:0, x2:1, y2:0,
+            stop:0 rgba(0, 229, 255, 0.22), stop:1 {t.bg_card});
         color: {t.emerald};
-        border: 1px solid {t.emerald};
+        border: 1px solid {t.accent};
+        border-left: 3px solid {t.emerald};
+        font-weight: 700;
     }}
     QCheckBox {{
         color: {t.text_primary};

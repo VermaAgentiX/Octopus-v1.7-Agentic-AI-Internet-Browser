@@ -1,4 +1,4 @@
-"""Search History & Bookmarks window backed by StateStore (SQLite + CSV)."""
+"""Search History & Bookmarks window styled to J.A.R.V.I.S. Holographic HUD."""
 
 from __future__ import annotations
 
@@ -8,6 +8,8 @@ from PySide6.QtWidgets import QListWidgetItem, QMainWindow
 from form_history import Ui_history
 from octopus.config import IMAGES_DIR
 from octopus.core.workspace_manager import WorkspaceManager
+from octopus.ui.icons import make_hud_icon
+from octopus.ui.theme import THEMES, build_nexus_stylesheet
 
 
 class HistoryWindow(QMainWindow):
@@ -18,25 +20,35 @@ class HistoryWindow(QMainWindow):
         self.workspace = workspace
         self.form = Ui_history()
         self.form.setupUi(self)
+        self.setWindowTitle("OCTOPUS // HISTORY & BOOKMARKS")
+        self.setWindowOpacity(0.95)
 
         icon_path = IMAGES_DIR / "Designer 128.ico"
         if icon_path.exists():
             self.setWindowIcon(QIcon(str(icon_path)))
 
-        from octopus.ui.theme import THEMES, build_nexus_stylesheet
-
-        self.setStyleSheet(build_nexus_stylesheet(THEMES["obsidian_neural"]))
-        self.form.widget.setStyleSheet("background-color: #050608;")
-        self.form.label_6.setText("OCTOPUS // HISTORY & BOOKMARKS")
-        self.form.label_6.setStyleSheet("color: #10F5A0; font-size: 16px; font-weight: bold;")
+        self.setStyleSheet(build_nexus_stylesheet(THEMES["jarvis_hud"]))
+        self.form.widget.setStyleSheet("background-color: #061019;")
+        self.form.label_6.setText("◈ OCTOPUS // HISTORY & BOOKMARKS")
+        self.form.label_6.setStyleSheet(
+            "color: #00E5FF; font-family: 'Cascadia Mono', Consolas, monospace; "
+            "font-size: 15px; font-weight: bold;"
+        )
+        self.form.pushButton.setIcon(make_hud_icon("clear", "#FF5263", 15))
         self.form.pushButton.setStyleSheet(
-            "background-color: #0C111A; color: #F43F5E; border: 1px solid #F43F5E; border-radius: 6px;"
+            "QPushButton { background-color: rgba(255, 82, 99, 0.14); color: #FF5263; "
+            "border: 1px solid #FF5263; border-radius: 6px; padding: 4px 10px; font-weight: 700; }"
+            "QPushButton:hover { background-color: rgba(255, 82, 99, 0.25); color: #FFFFFF; }"
         )
         self.form.listwidget_histories.setStyleSheet(
-            "background-color: #080B11; color: #F1F5F9; border: 1px solid #1B2433;"
+            "QListWidget { background-color: #071622; color: #E8FCFF; border: 1px solid #13475E; border-radius: 6px; padding: 4px; }"
+            "QListWidget::item { padding: 5px 8px; border-radius: 4px; }"
+            "QListWidget::item:selected { background-color: rgba(0, 229, 255, 0.18); color: #00FFD1; }"
         )
         self.form.listwidget_bookmark.setStyleSheet(
-            "background-color: #080B11; color: #10F5A0; border: 1px solid #1B2433;"
+            "QListWidget { background-color: #071622; color: #00FFD1; border: 1px solid #13475E; border-radius: 6px; padding: 4px; }"
+            "QListWidget::item { padding: 5px 8px; border-radius: 4px; }"
+            "QListWidget::item:selected { background-color: rgba(0, 229, 255, 0.18); color: #E8FCFF; }"
         )
 
         self.form.pushButton.clicked.connect(self._clear_history)
@@ -45,8 +57,6 @@ class HistoryWindow(QMainWindow):
         self.refresh()
 
     def refresh(self) -> None:
-        # Note: in form_history.py, tab2 ('BookMarks') holds listwidget_histories
-        # and tab1 ('Histories') holds listwidget_bookmark. Populate both accurately.
         self.form.listwidget_bookmark.clear()
         for query in self.workspace.store.get_search_history():
             self.form.listwidget_bookmark.addItem(QListWidgetItem(query))
@@ -67,7 +77,7 @@ class HistoryWindow(QMainWindow):
         query = item.text().strip()
         if query and self.workspace.commander_window is not None:
             self.workspace.commander_window.form7.lineEdit.setText(query)
-            self.workspace.commander_window.search()
+            self.workspace.commander_window.ask_agent()
 
     def _on_bookmark_activated(self, item: QListWidgetItem) -> None:
         url = item.data(256)

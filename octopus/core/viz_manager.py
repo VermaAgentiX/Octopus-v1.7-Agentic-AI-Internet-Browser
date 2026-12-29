@@ -475,9 +475,15 @@ class VisualizationManager(QObject):
     def minimize_all(self, hide: bool) -> None:
         for win in self._windows.values():
             if hide:
-                win.hide()
+                if hasattr(win, "animated_hide"):
+                    win.animated_hide()
+                else:
+                    win.hide()
             else:
-                win.show()
+                if hasattr(win, "animated_show"):
+                    win.animated_show()
+                else:
+                    win.show()
 
     def list_records(self) -> list[VisualizationRecord]:
         return list(self._records.values())
@@ -695,34 +701,27 @@ class VisualizationManager(QObject):
             self.workspace.visual_engine is not None
             and not request.interactions.get("disable_auto_visuals")
         ):
-            primary_target = next(
-                (
-                    item["viz_id"]
-                    for item in results
-                    if item["viz_type"] in {"information", "research", "comparison"}
-                ),
-                None,
-            )
-            if primary_target is not None:
-                user_req = str(
-                    request.interactions.get("user_request")
+            visual_targets = [
+                (item, spec)
+                for item, (spec, _) in zip(results, validated_specs)
+                if item["viz_type"] in {"information", "research", "comparison"}
+            ]
+            for item, spec in visual_targets[:3]:
+                vid = item["viz_id"]
+                panel_query = str(
+                    spec.content.get("query")
+                    or request.interactions.get("user_request")
+                    or spec.title
                     or request.title
                 )
-                combined_results: list[dict[str, Any]] = []
-                combined_summary: list[str] = []
-                if request.plan_summary:
-                    combined_summary.append(request.plan_summary)
-                for p, clean_p in validated_specs:
-                    if isinstance(clean_p.get("results"), list):
-                        combined_results.extend(clean_p["results"])
-                    if clean_p.get("summary"):
-                        combined_summary.append(str(clean_p["summary"]))
+                panel_summary = str(spec.content.get("summary") or spec.content.get("verdict") or request.plan_summary or "")
+                panel_results = list(spec.content.get("results") or [])
                 self.workspace.visual_engine.process_request(
-                    target_id=primary_target,
-                    user_request=user_req,
-                    task_context={"title": request.title, "plan_summary": request.plan_summary},
-                    search_results=combined_results,
-                    final_response=" ".join(combined_summary),
+                    target_id=vid,
+                    user_request=panel_query,
+                    task_context={"title": spec.title, "plan_summary": request.plan_summary},
+                    search_results=panel_results,
+                    final_response=panel_summary,
                 )
 
         return {
