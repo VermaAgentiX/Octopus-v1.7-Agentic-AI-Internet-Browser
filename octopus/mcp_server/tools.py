@@ -8,6 +8,12 @@ from typing import Any, Literal
 from fastmcp import FastMCP
 
 from octopus.bridge.qt_bridge import GuiCommandBridge
+from octopus.core.agent_intelligence import (
+    AgentEventEnvelope,
+    FindingVerificationState,
+    PlanStepStatus,
+    ToolCallStatus,
+)
 from octopus.core.models import (
     ChartPayload,
     CircularScannerPayload,
@@ -47,7 +53,12 @@ AUTONOMOUS_AGENT_INSTRUCTIONS = (
     "Call `report_task_start` when starting a multi-step task, `report_task_progress` for key milestones, and "
     "`announce_task_summary` after projecting final HUDs to deliver a crisp 10-25s spoken summary. "
     "When the user asks in Hindi or Hinglish, write `spoken_summary` / `speech_summary` in natural Hindi (Devanagari) "
-    "or pass `language='hi'` so Octopus automatically speaks with its natural Hindi neural voice."
+    "or pass `language='hi'` so Octopus automatically speaks with its natural Hindi neural voice.\n"
+    "6. REAL-TIME AGENT INTELLIGENCE REPORTING: At task start, call `publish_agent_intent`, `publish_execution_plan`, "
+    "and `publish_context_selected`. During execution, report real plan changes, context updates, actual MCP tool runs "
+    "(`publish_tool_activity` with matching `call_id` on start & completion), and evidence-backed findings "
+    "(`publish_agent_finding`). On completion, call `publish_agent_completion`. Never invent progress, never claim a tool "
+    "ran unless it actually ran, never mark a finding VERIFIED without evidence/source, and never expose private reasoning."
 )
 
 
@@ -816,5 +827,311 @@ def create_mcp_server(
     async def ask_octopus_agent(query: str) -> dict[str, Any]:
         """Submit a user query to Octopus's configured AI Agent Orchestrator (Gemini/OpenAI/Ollama/MCP)."""
         return await _dispatch("agent.ask", {"query": query, "source": "mcp"})
+
+    # --- Real-Time Agent Intelligence Reporting & Inspection Tools ---
+
+    async def _publish_intel(
+        *,
+        task_id: str,
+        event_type: str,
+        payload: dict[str, Any],
+        session_id: str = "default",
+        sequence_number: int = 0,
+        source: str = "mcp_agent",
+        event_id: str | None = None,
+    ) -> dict[str, Any]:
+        env_data: dict[str, Any] = {
+            "task_id": task_id,
+            "session_id": session_id,
+            "event_type": event_type,
+            "sequence_number": sequence_number,
+            "source": source,
+            "payload": payload,
+        }
+        if event_id:
+            env_data["event_id"] = event_id
+        env = AgentEventEnvelope.model_validate(env_data)
+        return await _dispatch("intel.envelope", env.model_dump())
+
+    @mcp.tool()
+    async def publish_agent_intent(
+        task_id: str,
+        user_request: str,
+        interpreted_intent: str,
+        main_objective: str = "",
+        expected_deliverables: list[str] | None = None,
+        category: str = "research",
+        execution_mode: str = "parallel_search_and_llm",
+        required_capabilities: list[str] | None = None,
+        constraints: list[str] | None = None,
+        info_needed: list[str] | None = None,
+        recommended_huds: list[str] | None = None,
+        session_id: str = "default",
+        sequence_number: int = 0,
+        source: str = "mcp_agent",
+        event_id: str | None = None,
+    ) -> dict[str, Any]:
+        """Publish or revise the agent's user-facing understanding of the task."""
+        return await _publish_intel(
+            task_id=task_id,
+            session_id=session_id,
+            event_type="intent",
+            sequence_number=sequence_number,
+            source=source,
+            event_id=event_id,
+            payload={
+                "user_request": user_request,
+                "interpreted_intent": interpreted_intent,
+                "main_objective": main_objective,
+                "expected_deliverables": expected_deliverables or [],
+                "category": category,
+                "execution_mode": execution_mode,
+                "required_capabilities": required_capabilities or [],
+                "constraints": constraints or [],
+                "info_needed": info_needed or [],
+                "recommended_huds": recommended_huds or [],
+            },
+        )
+
+    @mcp.tool()
+    async def publish_execution_plan(
+        task_id: str,
+        steps: list[dict[str, Any]],
+        plan_note: str = "",
+        session_id: str = "default",
+        sequence_number: int = 0,
+        source: str = "mcp_agent",
+        event_id: str | None = None,
+    ) -> dict[str, Any]:
+        """Publish or update the user-facing execution plan steps and dependencies."""
+        return await _publish_intel(
+            task_id=task_id,
+            session_id=session_id,
+            event_type="plan",
+            sequence_number=sequence_number,
+            source=source,
+            event_id=event_id,
+            payload={"steps": steps, "plan_note": plan_note},
+        )
+
+    @mcp.tool()
+    async def publish_context_selected(
+        task_id: str,
+        items: list[dict[str, Any]],
+        session_id: str = "default",
+        sequence_number: int = 0,
+        source: str = "mcp_agent",
+        event_id: str | None = None,
+    ) -> dict[str, Any]:
+        """Report context sources (files, docs, search results, conversation refs) selected for the task."""
+        return await _publish_intel(
+            task_id=task_id,
+            session_id=session_id,
+            event_type="context_selected",
+            sequence_number=sequence_number,
+            source=source,
+            event_id=event_id,
+            payload={"items": items},
+        )
+
+    @mcp.tool()
+    async def publish_context_updated(
+        task_id: str,
+        items: list[dict[str, Any]] | None = None,
+        remove_ids: list[str] | None = None,
+        session_id: str = "default",
+        sequence_number: int = 0,
+        source: str = "mcp_agent",
+        event_id: str | None = None,
+    ) -> dict[str, Any]:
+        """Add, update, or deactivate context items during execution."""
+        return await _publish_intel(
+            task_id=task_id,
+            session_id=session_id,
+            event_type="context_updated",
+            sequence_number=sequence_number,
+            source=source,
+            event_id=event_id,
+            payload={"items": items or [], "remove_ids": remove_ids or []},
+        )
+
+    @mcp.tool()
+    async def publish_tool_activity(
+        task_id: str,
+        tool_name: str,
+        call_id: str | None = None,
+        mcp_server: str = "octopus",
+        purpose: str = "",
+        input_summary: str = "",
+        output_summary: str = "",
+        status: ToolCallStatus = "running",
+        duration_ms: float | None = None,
+        error: str = "",
+        retry_count: int = 0,
+        session_id: str = "default",
+        sequence_number: int = 0,
+        source: str = "mcp_agent",
+        event_id: str | None = None,
+    ) -> dict[str, Any]:
+        """Report start, retry, completion, or failure of a real tool invocation (correlated by call_id)."""
+        return await _publish_intel(
+            task_id=task_id,
+            session_id=session_id,
+            event_type="tool_activity",
+            sequence_number=sequence_number,
+            source=source,
+            event_id=event_id,
+            payload={
+                "call_id": call_id,
+                "tool_name": tool_name,
+                "mcp_server": mcp_server,
+                "purpose": purpose,
+                "input_summary": input_summary,
+                "output_summary": output_summary,
+                "status": status,
+                "duration_ms": duration_ms,
+                "error": error,
+                "retry_count": retry_count,
+            },
+        )
+
+    @mcp.tool()
+    async def publish_agent_finding(
+        task_id: str,
+        title: str,
+        summary: str = "",
+        source_name: str = "",
+        source_url: str = "",
+        evidence: str = "",
+        verification_status: FindingVerificationState = "PRELIMINARY",
+        confidence: float | None = None,
+        finding_id: str | None = None,
+        session_id: str = "default",
+        sequence_number: int = 0,
+        source: str = "mcp_agent",
+        event_id: str | None = None,
+    ) -> dict[str, Any]:
+        """Publish an evidence-backed finding discovered during execution."""
+        return await _publish_intel(
+            task_id=task_id,
+            session_id=session_id,
+            event_type="finding",
+            sequence_number=sequence_number,
+            source=source,
+            event_id=event_id,
+            payload={
+                "finding_id": finding_id,
+                "title": title,
+                "summary": summary,
+                "source": source_name,
+                "source_url": source_url,
+                "evidence": evidence,
+                "verification_status": verification_status,
+                "confidence": confidence,
+            },
+        )
+
+    @mcp.tool()
+    async def publish_agent_progress(
+        task_id: str,
+        stage: str,
+        message: str,
+        step_id: str | None = None,
+        step_status: PlanStepStatus | None = None,
+        token_usage: dict[str, int] | None = None,
+        session_id: str = "default",
+        sequence_number: int = 0,
+        source: str = "mcp_agent",
+        event_id: str | None = None,
+    ) -> dict[str, Any]:
+        """Report a meaningful stage transition or step progress update."""
+        return await _publish_intel(
+            task_id=task_id,
+            session_id=session_id,
+            event_type="progress",
+            sequence_number=sequence_number,
+            source=source,
+            event_id=event_id,
+            payload={
+                "stage": stage,
+                "message": message,
+                "step_id": step_id,
+                "step_status": step_status,
+                "token_usage": token_usage,
+            },
+        )
+
+    @mcp.tool()
+    async def publish_agent_error(
+        task_id: str,
+        error: str,
+        recoverable: bool = True,
+        recovery_action: str = "",
+        session_id: str = "default",
+        sequence_number: int = 0,
+        source: str = "mcp_agent",
+        event_id: str | None = None,
+    ) -> dict[str, Any]:
+        """Report an execution error and any recovery action taken."""
+        return await _publish_intel(
+            task_id=task_id,
+            session_id=session_id,
+            event_type="error",
+            sequence_number=sequence_number,
+            source=source,
+            event_id=event_id,
+            payload={
+                "error": error,
+                "recoverable": recoverable,
+                "recovery_action": recovery_action,
+            },
+        )
+
+    @mcp.tool()
+    async def publish_agent_completion(
+        task_id: str,
+        final_summary: str,
+        status: Literal["completed", "partial", "failed"] = "completed",
+        completed_objectives: list[str] | None = None,
+        incomplete_objectives: list[str] | None = None,
+        sources: list[dict[str, str]] | None = None,
+        token_usage: dict[str, int] | None = None,
+        session_id: str = "default",
+        sequence_number: int = 0,
+        source: str = "mcp_agent",
+        event_id: str | None = None,
+    ) -> dict[str, Any]:
+        """Mark the task completed/partial/failed with final summary and source citations."""
+        return await _publish_intel(
+            task_id=task_id,
+            session_id=session_id,
+            event_type="completion",
+            sequence_number=sequence_number,
+            source=source,
+            event_id=event_id,
+            payload={
+                "final_summary": final_summary,
+                "status": status,
+                "completed_objectives": completed_objectives,
+                "incomplete_objectives": incomplete_objectives,
+                "sources": sources,
+                "token_usage": token_usage,
+            },
+        )
+
+    @mcp.tool()
+    async def get_agent_activity_state(task_id: str | None = None) -> dict[str, Any]:
+        """Return live agent intelligence state (intent, plan, tools, findings, status) for a task."""
+        return await _dispatch("intel.activity_state", {"task_id": task_id})
+
+    @mcp.tool()
+    async def get_agent_context_state(task_id: str | None = None) -> dict[str, Any]:
+        """Return selected and active/inactive context items for a task."""
+        return await _dispatch("intel.context_state", {"task_id": task_id})
+
+    @mcp.tool()
+    async def get_agent_execution_plan(task_id: str | None = None) -> dict[str, Any]:
+        """Return the user-facing execution plan and step statuses for a task."""
+        return await _dispatch("intel.execution_plan", {"task_id": task_id})
 
     return mcp

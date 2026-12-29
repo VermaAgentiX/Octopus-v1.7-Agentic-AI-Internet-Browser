@@ -7,7 +7,14 @@
         content="default-src 'self'; script-src 'self' 'unsafe-inline' 'unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' https: http: data: blob:; font-src 'self' data:; frame-src 'self' blob: data:;" />
   <title>Octopus J.A.R.V.I.S. Projection</title>
   <link rel="stylesheet" href="styles/hud.css" />
-  <link rel="stylesheet" href="vendor/highlight-atom-one-dark.min.css" />
+  <script>
+    (function () {
+      var t = new URLSearchParams(window.location.search).get("type") || "";
+      if (t === "code" || !t) {
+        document.write('<link rel="stylesheet" href="vendor/highlight-atom-one-dark.min.css" />');
+      }
+    })();
+  </script>
 </head>
 <body>
   <canvas id="hud-particles" class="hud-particles" aria-hidden="true"></canvas>
@@ -33,25 +40,54 @@
   </main>
 
   <script src="vendor/qwebchannel.js"></script>
-  <script src="vendor/purify.min.js"></script>
-  <script src="vendor/marked.min.js"></script>
-  <script src="vendor/plotly.min.js"></script>
-  <script src="vendor/mermaid.min.js"></script>
-  <script src="vendor/cytoscape.min.js"></script>
-  <script src="vendor/highlight.min.js"></script>
-
-  <script src="renderers/core.js"></script>
-  <script src="renderers/information.js"></script>
-  <script src="renderers/circular_scanner.js"></script>
-  <script src="renderers/comparison.js"></script>
-  <script src="renderers/chart.js"></script>
-  <script src="renderers/diagram.js"></script>
-  <script src="renderers/knowledge_graph.js"></script>
-  <script src="renderers/timeline.js"></script>
-  <script src="renderers/dashboard.js"></script>
-  <script src="renderers/research.js"></script>
-  <script src="renderers/code.js"></script>
-  <script src="renderers/image_gallery.js"></script>
-  <script src="renderers/custom_hud.js"></script>
+  <script>
+    (function () {
+      var t = new URLSearchParams(window.location.search).get("type") || "";
+      var vendorMap = {
+        information: ["vendor/purify.min.js", "vendor/marked.min.js"],
+        research: ["vendor/purify.min.js", "vendor/marked.min.js"],
+        comparison: ["vendor/purify.min.js", "vendor/marked.min.js", "vendor/plotly.min.js"],
+        chart: ["vendor/plotly.min.js"],
+        dashboard: ["vendor/purify.min.js", "vendor/marked.min.js", "vendor/plotly.min.js"],
+        diagram: ["vendor/mermaid.min.js"],
+        knowledge_graph: ["vendor/cytoscape.min.js"],
+        timeline: ["vendor/purify.min.js", "vendor/marked.min.js"],
+        code: ["vendor/purify.min.js", "vendor/marked.min.js", "vendor/highlight.min.js"],
+        image_gallery: [],
+        circular_scanner: [],
+        custom_hud: []
+      };
+      var allVendors = [
+        "vendor/purify.min.js",
+        "vendor/marked.min.js",
+        "vendor/plotly.min.js",
+        "vendor/mermaid.min.js",
+        "vendor/cytoscape.min.js",
+        "vendor/highlight.min.js"
+      ];
+      var allRenderers = [
+        "renderers/information.js",
+        "renderers/circular_scanner.js",
+        "renderers/comparison.js",
+        "renderers/chart.js",
+        "renderers/diagram.js",
+        "renderers/knowledge_graph.js",
+        "renderers/timeline.js",
+        "renderers/dashboard.js",
+        "renderers/research.js",
+        "renderers/code.js",
+        "renderers/image_gallery.js",
+        "renderers/custom_hud.js"
+      ];
+      var hasKnown = Object.prototype.hasOwnProperty.call(vendorMap, t);
+      var scripts = (hasKnown ? vendorMap[t] : allVendors).concat(
+        ["renderers/core.js"],
+        hasKnown ? ["renderers/" + t + ".js"] : allRenderers
+      );
+      for (var i = 0; i < scripts.length; i++) {
+        document.write('<script src="' + scripts[i] + '"><\/script>');
+      }
+    })();
+  </script>
 </body>
 </html>

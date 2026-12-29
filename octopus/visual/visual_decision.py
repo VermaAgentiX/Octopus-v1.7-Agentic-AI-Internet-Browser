@@ -72,6 +72,10 @@ _SCIENTIFIC_RE = re.compile(
     r"human\s+heart|brain\s+anatomy|volcano|tectonic|photosynthesis|molecule|periodic\s+table)\b",
     flags=re.IGNORECASE,
 )
+_TRIVIAL_CHAT_RE = re.compile(
+    r"^(?:hi+|hello+|hey+|yo+|sup|ok(?:ay)?|thanks?|thank\s+you|test(?:ing)?|ping)$",
+    flags=re.IGNORECASE,
+)
 _LEADING_FILLER_RE = re.compile(
     r"^(?:explain|tell\s+me\s+about|what\s+is|what\s+are|who\s+is|show\s+me|describe|how\s+does|how\s+do|find)\s+",
     flags=re.IGNORECASE,
@@ -174,7 +178,16 @@ class VisualDecisionEngine:
         pure_code_text = bool(_PURE_CODE_TEXT_RE.search(req))
         topic = _clean_query_phrase(req)
 
-        # Pure textual/programming comparisons without an explicit visual request
+        # Pure textual/programming comparisons or trivial greetings without an explicit visual request
+        if _TRIVIAL_CHAT_RE.match(req):
+            return VisualContext(
+                should_show_images=False,
+                visual_type="none",
+                reason="Trivial greeting or status ping does not need image search.",
+                search_queries=[],
+                max_images=0,
+            )
+
         if pure_code_text and not explicit_visual and not _PRODUCT_RE.search(req) and not _LANDMARK_RE.search(req):
             return VisualContext(
                 should_show_images=False,
@@ -248,6 +261,16 @@ class VisualDecisionEngine:
                 should_show_images=True,
                 visual_type="general",
                 reason="User explicitly requested visual reference material.",
+                search_queries=[topic],
+                max_images=max_images,
+            )
+
+        # 7. Default for general non-code topics so Octopus HUDs always include rich visual context
+        if topic and len(topic) >= 3:
+            return VisualContext(
+                should_show_images=True,
+                visual_type="general",
+                reason="Topic benefits from contextual visual reference imagery inside Octopus HUDs.",
                 search_queries=[topic],
                 max_images=max_images,
             )

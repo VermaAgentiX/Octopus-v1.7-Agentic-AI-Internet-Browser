@@ -79,6 +79,9 @@
   }
 
   function startParticles() {
+    if (document.body.classList.contains("circular-mode") || document.body.classList.contains("hud-no-particles")) {
+      return;
+    }
     const canvas = document.getElementById("hud-particles");
     if (!canvas || particleTimer) return;
     const ctx = canvas.getContext("2d");
@@ -91,17 +94,17 @@
     resize();
     window.addEventListener("resize", resize);
 
-    const dots = Array.from({ length: 22 }, (_, i) => ({
+    const dots = Array.from({ length: 16 }, (_, i) => ({
       x: Math.random() * canvas.width,
       y: Math.random() * canvas.height,
-      vx: (Math.random() - 0.5) * 0.45,
-      vy: (Math.random() - 0.5) * 0.35,
+      vx: (Math.random() - 0.5) * 0.4,
+      vy: (Math.random() - 0.5) * 0.3,
       r: i % 5 === 0 ? 1.8 : 1.1,
       c: i % 6 === 0 ? "rgba(255,157,53,0.35)" : "rgba(0,229,255,0.28)",
     }));
 
     particleTimer = window.setInterval(() => {
-      if (document.hidden || document.body.classList.contains("hud-no-particles")) return;
+      if (document.hidden || document.body.classList.contains("hud-no-particles") || document.body.classList.contains("circular-mode")) return;
       ctx.clearRect(0, 0, canvas.width, canvas.height);
       for (const d of dots) {
         d.x += d.vx;
@@ -115,7 +118,7 @@
         ctx.arc(d.x, d.y, d.r, 0, Math.PI * 2);
         ctx.fill();
       }
-    }, 45);
+    }, 66);
   }
 
   function stopParticles() {
@@ -216,6 +219,16 @@
         );
       }
     },
+    copyText(text) {
+      const str = String(text ?? "");
+      if (!str) return;
+      try {
+        if (navigator.clipboard && navigator.clipboard.writeText) {
+          navigator.clipboard.writeText(str).catch(() => {});
+        }
+      } catch (_) {}
+      this.emitUiEvent("copy_text", { text: str });
+    },
     dispatch(envelope) {
       if (!currentEnvelope || envelope.mode === "replace") {
         currentEnvelope = structuredClone(envelope);
@@ -229,6 +242,7 @@
         currentEnvelope.payload = deepMerge(currentEnvelope.payload, envelope.payload);
       }
 
+      document.body.dataset.vizType = String(currentEnvelope.viz_type || "");
       document.body.classList.toggle("circular-mode", currentEnvelope.viz_type === "circular_scanner");
       document.getElementById("hud-type-chip").textContent =
         String(currentEnvelope.viz_type || "").replace(/_/g, " ").toUpperCase();
@@ -242,6 +256,11 @@
         root.innerHTML = `<div class="hud-card"><h3>Unsupported visualization type: ${escapeHtml(currentEnvelope.viz_type)}</h3><pre>${escapeHtml(JSON.stringify(currentEnvelope.payload, null, 2))}</pre></div>`;
         return;
       }
+      if (!document.body.classList.contains("hud-no-anim")) {
+        root.classList.remove("hud-materialize");
+        void root.offsetWidth;
+        root.classList.add("hud-materialize");
+      }
       renderer.render(root, currentEnvelope.payload || {}, currentEnvelope);
     },
   };
@@ -250,6 +269,7 @@
     const params = new URLSearchParams(window.location.search);
     const vizId = params.get("id") || "";
     if (params.get("embedded") === "1") {
+      document.body.classList.add("embedded-mode");
       const hdr = document.querySelector(".hud-header");
       if (hdr) hdr.style.display = "none";
       const root = document.getElementById("hud-root");
@@ -268,5 +288,16 @@
     }
   }
 
-  window.addEventListener("DOMContentLoaded", connectQtBridge);
+  window.addEventListener("DOMContentLoaded", () => {
+    connectQtBridge();
+    document.addEventListener("pointerdown", (e) => {
+      if (document.body.classList.contains("hud-no-anim")) return;
+      const ring = document.createElement("span");
+      ring.className = "hud-ripple";
+      ring.style.left = `${e.clientX}px`;
+      ring.style.top = `${e.clientY}px`;
+      document.body.appendChild(ring);
+      window.setTimeout(() => ring.remove(), 400);
+    });
+  });
 })();

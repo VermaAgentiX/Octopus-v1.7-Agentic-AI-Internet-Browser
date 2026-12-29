@@ -11,18 +11,22 @@
       let startPanX = 0;
       let startPanY = 0;
 
+      let showGrid = true;
       root.innerHTML = `
-        <div style="display:flex;flex-direction:column;height:calc(100vh - 50px);min-height:220px;position:relative;user-select:none;">
-          <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:4px;gap:6px;">
-            <span class="hud-tag">${escapeHtml((payload.diagram_type || "diagram").toUpperCase())}</span>
-            <div style="display:flex;align-items:center;gap:4px;">
-              <span id="mmd-zoom-pct" style="font-family:var(--font-mono);font-size:10px;color:var(--text-muted);margin-right:4px;">100%</span>
+        <div style="display:flex;flex-direction:column;height:calc(100vh - 20px);min-height:220px;position:relative;user-select:none;">
+          <div class="hud-toolbar" style="margin-bottom:4px;padding:4px 8px;">
+            <div class="hud-toolbar-group">
+              <span class="hud-tag">${escapeHtml((payload.diagram_type || "diagram").toUpperCase())}</span>
+              <button class="hud-btn active" id="mmd-grid-toggle" style="padding:2px 7px;font-size:9.5px;" title="Toggle Blueprint Grid">GRID</button>
+            </div>
+            <div class="hud-toolbar-group">
+              <span id="mmd-zoom-pct" class="hud-pill-stat">100%</span>
               <button class="hud-btn" id="mmd-zoom-in" style="padding:2px 7px;" title="Zoom In">+</button>
               <button class="hud-btn" id="mmd-zoom-out" style="padding:2px 7px;" title="Zoom Out">-</button>
               <button class="hud-btn" id="mmd-zoom-reset" style="padding:2px 7px;" title="Reset View">Fit</button>
             </div>
           </div>
-          <div id="mmd-viewport" style="flex:1;overflow:hidden;background:transparent;padding:8px;display:flex;align-items:center;justify-content:center;cursor:grab;touch-action:none;position:relative;">
+          <div id="mmd-viewport" style="flex:1;overflow:hidden;background:radial-gradient(circle at center, rgba(0,229,255,0.04) 0%, transparent 72%), repeating-linear-gradient(0deg, rgba(0,229,255,0.04) 0 1px, transparent 1px 28px), repeating-linear-gradient(90deg, rgba(0,229,255,0.04) 0 1px, transparent 1px 28px);border:1px solid rgba(0,255,209,0.18);border-radius:5px;padding:8px;display:flex;align-items:center;justify-content:center;cursor:grab;touch-action:none;position:relative;">
             <div id="mmd-target" style="transform-origin:center center;width:100%;display:flex;justify-content:center;will-change:transform;"></div>
           </div>
           ${payload.caption ? `<div style="margin-top:4px;color:var(--text-muted);font-family:var(--font-mono);font-size:10.5px;">// ${escapeHtml(payload.caption)} · Drag to pan · Scroll to zoom</div>` : `<div style="margin-top:4px;color:var(--text-muted);font-family:var(--font-mono);font-size:10px;">Drag to pan · Scroll to zoom · Double-click to reset</div>`}
@@ -30,6 +34,16 @@
       `;
 
       const viewport = document.getElementById("mmd-viewport");
+      const gridBtn = document.getElementById("mmd-grid-toggle");
+      if (gridBtn && viewport) {
+        gridBtn.onclick = () => {
+          showGrid = !showGrid;
+          gridBtn.classList.toggle("active", showGrid);
+          viewport.style.background = showGrid
+            ? "radial-gradient(circle at center, rgba(0,229,255,0.04) 0%, transparent 72%), repeating-linear-gradient(0deg, rgba(0,229,255,0.04) 0 1px, transparent 1px 28px), repeating-linear-gradient(90deg, rgba(0,229,255,0.04) 0 1px, transparent 1px 28px)"
+            : "transparent";
+        };
+      }
       const target = document.getElementById("mmd-target");
       const zoomPct = document.getElementById("mmd-zoom-pct");
 

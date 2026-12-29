@@ -2,12 +2,14 @@
 
 from __future__ import annotations
 
+from contextlib import closing, contextmanager
 import csv
 import json
 import sqlite3
+import threading
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any
+from typing import Any, Iterator
 
 from octopus.config import (
     DATA_URL_JSON_PATH,
@@ -20,6 +22,7 @@ from octopus.config import (
 from octopus.core.models import (
     AgentSettings,
     HudSettings,
+    InformationPreferences,
     VisualSettings,
     VisualizationRecord,
     VoiceSettings,
@@ -37,15 +40,25 @@ class StateStore:
 
     def __init__(self, db_path: Path = DB_PATH) -> None:
         self.db_path = Path(db_path)
+        self._lock = threading.RLock()
         self._init_db()
 
-    def _connect(self) -> sqlite3.Connection:
-        conn = sqlite3.connect(self.db_path)
-        conn.row_factory = sqlite3.Row
-        return conn
+    @contextmanager
+    def _connect(self) -> Iterator[sqlite3.Connection]:
+        with self._lock:
+            conn = sqlite3.connect(self.db_path, timeout=5.0, check_same_thread=False)
+            conn.row_factory = sqlite3.Row
+            try:
+                with closing(conn):
+                    with conn:
+                        yield conn
+            finally:
+                pass
 
     def _init_db(self) -> None:
         with self._connect() as conn:
+            conn.execute("PRAGMA journal_mode=WAL")
+            conn.execute("PRAGMA synchronous=NORMAL")
             conn.executescript(
                 """
                 CREATE TABLE IF NOT EXISTS visualizations (
@@ -310,6 +323,18 @@ class StateStore:
 
     def save_agent_settings(self, settings: AgentSettings) -> None:
         self.set_setting("agent_settings_v1", settings.model_dump())
+
+    def load_info_preferences(self) -> InformationPreferences:
+        raw = self.get_setting("info_preferences_v1", {})
+        if isinstance(raw, dict):
+            try:
+                return InformationPreferences.model_validate(raw)
+            except Exception:
+                pass
+        return InformationPreferences()
+
+    def save_info_preferences(self, prefs: InformationPreferences) -> None:
+        self.set_setting("info_preferences_v1", prefs.model_dump())
 
     # --- Legacy JSON/CSV Layout Adapters ---
 

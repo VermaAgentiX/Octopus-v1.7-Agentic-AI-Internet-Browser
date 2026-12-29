@@ -9,7 +9,7 @@ from threading import Thread
 from types import SimpleNamespace
 from typing import TYPE_CHECKING
 
-from PySide6.QtCore import QEvent, QStringListModel, Qt, Slot
+from PySide6.QtCore import QEvent, QSize, QStringListModel, Qt, Slot
 from PySide6.QtGui import QAction, QIcon
 from PySide6.QtWidgets import (
     QApplication,
@@ -29,6 +29,7 @@ from octopus.config import IMAGES_DIR, ROOT_DIR, SCREENSHOTS_DIR
 from octopus.ui.about_window import AboutWindow
 from octopus.ui.browser_window import BrowserWindow
 from octopus.ui.history_window import HistoryWindow
+from octopus.ui.icons import make_hud_icon
 from octopus.ui.notes_window import NotesWindow
 
 if TYPE_CHECKING:
@@ -95,7 +96,7 @@ class CommanderWindow(QMainWindow):
             self.setWindowIcon(QIcon(str(icon_path)))
 
         self.setStyleSheet(
-            "QMainWindow { background-color: rgba(5, 20, 30, 232); border: 1px solid rgba(0, 229, 255, 0.55); border-radius: 10px; }"
+            "QMainWindow { background-color: rgba(4, 16, 26, 238); border: 1px solid rgba(0, 229, 255, 0.58); border-radius: 12px; }"
         )
 
         self._build_ui()
@@ -126,9 +127,14 @@ class CommanderWindow(QMainWindow):
         self.viz_manager.visualizations_changed.connect(self._refresh_viz_menu)
         self.bridge.mcp_status_changed.connect(self._on_mcp_status_changed)
         if self.workspace.agent_orchestrator is not None:
-            self.workspace.agent_orchestrator.query_started.connect(self._on_agent_started)
-            self.workspace.agent_orchestrator.query_finished.connect(self._on_agent_done)
-            self.workspace.agent_orchestrator.query_failed.connect(self._on_agent_failed)
+            ao = self.workspace.agent_orchestrator
+            ao.query_started.connect(self._on_agent_started)
+            ao.query_intent_ready.connect(self._on_agent_intent)
+            ao.query_finished.connect(self._on_agent_done)
+            ao.query_failed.connect(self._on_agent_failed)
+            ao.query_cancelled.connect(self._on_agent_cancelled)
+        self._active_req_id: str | None = None
+        self._perf_hud = None
 
         self.snap1 = 0
         self.txt3 = ""
@@ -231,6 +237,8 @@ class CommanderWindow(QMainWindow):
             lambda: self.viz_manager.close_visualization(close_all=True),
         )
         self._agent_menu.addAction("Open Control Console", self._show_console)
+        self._agent_menu.addAction("Open Performance Profiler HUD", self._show_perf_hud)
+        self._agent_menu.addAction("Cancel Active Request", self._cancel_active_request)
         self._agent_menu.addSeparator()
         self._agent_menu.addAction("Toggle Voice Mute", self._toggle_voice_mute)
         self._agent_menu.addAction("Stop Speaking", self._stop_voice)
@@ -273,61 +281,36 @@ class CommanderWindow(QMainWindow):
         row.addWidget(self._search_edit, 1)
 
         btn_css = (
-            "QPushButton { background-color: #0B1E2E; color: #00E5FF; border: 1px solid #13475E; "
-            "border-radius: 6px; padding: 6px 10px; font-family: 'Cascadia Mono', Consolas, monospace; "
-            "font-size: 10.5px; font-weight: bold; }"
-            "QPushButton:hover { border-color: #00FFD1; color: #00FFD1; }"
+            "QPushButton { background-color: rgba(11, 30, 46, 210); color: #00E5FF; border: 1px solid #13475E; "
+            "border-radius: 8px; padding: 0px; }"
+            "QPushButton:hover { background-color: rgba(0, 229, 255, 0.18); border-color: #00FFD1; }"
+            "QPushButton:pressed { background-color: rgba(0, 255, 209, 0.25); }"
         )
         ask_btn_css = (
-            "QPushButton { background-color: rgba(0, 229, 255, 0.16); color: #00FFD1; border: 1px solid #00E5FF; "
-            "border-radius: 6px; padding: 6px 11px; font-family: 'Cascadia Mono', Consolas, monospace; "
-            "font-size: 10.5px; font-weight: bold; }"
-            "QPushButton:hover { background-color: rgba(0, 255, 209, 0.24); color: #E8FCFF; }"
+            "QPushButton { background-color: rgba(0, 229, 255, 0.20); color: #00FFD1; border: 1px solid #00E5FF; "
+            "border-radius: 8px; padding: 0px; }"
+            "QPushButton:hover { background-color: rgba(0, 255, 209, 0.28); border-color: #E8FCFF; }"
+            "QPushButton:pressed { background-color: rgba(0, 255, 209, 0.36); }"
         )
 
-        btn_ask = QPushButton("ASK AI", central)
-        btn_ask.setToolTip("Ask J.A.R.V.I.S. Agent & project spatial HUDs")
-        btn_ask.setStyleSheet(ask_btn_css)
-        btn_ask.clicked.connect(self.ask_agent)
-        row.addWidget(btn_ask)
+        def _icon_btn(icon_kind: str, tip: str, slot, *, primary: bool = False, color: str = "#00E5FF") -> QPushButton:
+            b = QPushButton(central)
+            b.setFixedSize(34, 34)
+            b.setIcon(make_hud_icon(icon_kind, color=color, size=18))
+            b.setIconSize(QSize(18, 18))
+            b.setToolTip(tip)
+            b.setStyleSheet(ask_btn_css if primary else btn_css)
+            b.clicked.connect(slot)
+            return b
 
-        btn_mic = QPushButton("MIC", central)
-        btn_mic.setStyleSheet(btn_css)
-        btn_mic.clicked.connect(self.listener)
-        row.addWidget(btn_mic)
-
-        btn_web = QPushButton("WEB", central)
-        btn_web.setToolTip("Broadcast multi-browser web search")
-        btn_web.setStyleSheet(btn_css)
-        btn_web.clicked.connect(self.search)
-        row.addWidget(btn_web)
-
-        btn_explore = QPushButton("EXPLORE", central)
-        btn_explore.setStyleSheet(btn_css)
-        btn_explore.clicked.connect(self.google_connector)
-        row.addWidget(btn_explore)
-
-        btn_tile = QPushButton("TILE", central)
-        btn_tile.setStyleSheet(btn_css)
-        btn_tile.setToolTip("Auto-fit all windows to screen")
-        btn_tile.clicked.connect(lambda: self.viz_manager.arrange_workspace("grid"))
-        row.addWidget(btn_tile)
-
-        btn_console = QPushButton("CONSOLE", central)
-        btn_console.setStyleSheet(btn_css)
-        btn_console.clicked.connect(self._show_console)
-        row.addWidget(btn_console)
-
-        btn_stop_voice = QPushButton("SILENCE", central)
-        btn_stop_voice.setStyleSheet(btn_css)
-        btn_stop_voice.setToolTip("Stop active JARVIS speech")
-        btn_stop_voice.clicked.connect(self._stop_voice)
-        row.addWidget(btn_stop_voice)
-
-        btn_min = QPushButton("HIDE", central)
-        btn_min.setStyleSheet(btn_css)
-        btn_min.clicked.connect(self.minimiser)
-        row.addWidget(btn_min)
+        row.addWidget(_icon_btn("spark", "Ask J.A.R.V.I.S. Agent (Enter)", self.ask_agent, primary=True, color="#00FFD1"))
+        row.addWidget(_icon_btn("mic", "Voice Input (Microphone)", self.listener, color="#00E5FF"))
+        row.addWidget(_icon_btn("globe", "Web Multi-Search across browsers", self.search, color="#00E5FF"))
+        row.addWidget(_icon_btn("compass", "Google Explore across panes", self.google_connector, color="#00E5FF"))
+        row.addWidget(_icon_btn("grid", "Tile all windows to screen", lambda: self.viz_manager.arrange_workspace("grid"), color="#00E5FF"))
+        row.addWidget(_icon_btn("console", "Open Control Console", self._show_console, color="#00FFD1"))
+        row.addWidget(_icon_btn("mute", "Silence active J.A.R.V.I.S. voice", self._stop_voice, color="#FF9D35"))
+        row.addWidget(_icon_btn("hide", "Hide / Restore HUDs (Ctrl+M)", self.minimiser, color="#83BFCB"))
 
         root.addLayout(row)
         self.setCentralWidget(central)
@@ -351,10 +334,11 @@ class CommanderWindow(QMainWindow):
             vc.stop_speaking()
 
     def _show_console(self) -> None:
-        if self.workspace.console_window is not None:
-            self.workspace.console_window.showNormal()
-            self.workspace.console_window.raise_()
-            self.workspace.console_window.activateWindow()
+        console = self.workspace.ensure_console_window()
+        if console is not None:
+            console.showNormal()
+            console.raise_()
+            console.activateWindow()
 
     def ask_agent(self) -> None:
         """Send the searchbar prompt to the J.A.R.V.I.S. AgentOrchestrator."""
@@ -372,11 +356,34 @@ class CommanderWindow(QMainWindow):
         else:
             self.search()
 
+    def _show_perf_hud(self) -> None:
+        if self._perf_hud is None and self.workspace.performance_manager is not None:
+            from octopus.monitoring.performance_profiler import PerformanceProfilerHud
+
+            self._perf_hud = PerformanceProfilerHud(self.workspace.performance_manager)
+        if self._perf_hud is not None:
+            self._perf_hud.show()
+            self._perf_hud.raise_()
+
+    def _cancel_active_request(self) -> None:
+        if self._active_req_id and self.workspace.agent_orchestrator is not None:
+            self.workspace.agent_orchestrator.cancel(self._active_req_id)
+
     @Slot(str, str)
-    def _on_agent_started(self, _req_id: str, _query: str) -> None:
-        self._badge.setText("◈ THINKING...")
+    def _on_agent_started(self, req_id: str, _query: str) -> None:
+        self._active_req_id = req_id
+        self._badge.setText("◈ PROCESSING...")
         self._badge.setStyleSheet(
             "color: #FF9D35; font-family: 'Cascadia Mono', Consolas, monospace; "
+            "font-size: 10.5px; font-weight: bold; padding: 0 4px;"
+        )
+
+    @Slot(str, dict)
+    def _on_agent_intent(self, _req_id: str, intent: dict) -> None:
+        cat = str(intent.get("category") or "agent").upper()
+        self._badge.setText(f"◈ {cat[:11]}")
+        self._badge.setStyleSheet(
+            "color: #00E5FF; font-family: 'Cascadia Mono', Consolas, monospace; "
             "font-size: 10.5px; font-weight: bold; padding: 0 4px;"
         )
 
@@ -390,6 +397,14 @@ class CommanderWindow(QMainWindow):
 
     @Slot(str, str)
     def _on_agent_failed(self, _req_id: str, _err: str) -> None:
+        self._badge.setText("◈ ERROR")
+        self._badge.setStyleSheet(
+            "color: #FF5263; font-family: 'Cascadia Mono', Consolas, monospace; "
+            "font-size: 10.5px; font-weight: bold; padding: 0 4px;"
+        )
+
+    @Slot(str)
+    def _on_agent_cancelled(self, _req_id: str) -> None:
         self._badge.setText("◈ J.A.R.V.I.S.")
         self._badge.setStyleSheet(
             "color: #00FFD1; font-family: 'Cascadia Mono', Consolas, monospace; "
@@ -439,6 +454,7 @@ class CommanderWindow(QMainWindow):
     def listener(self) -> None:
         if self.workspace.voice_controller is not None:
             self.workspace.voice_controller.pause_for_microphone()
+            self.workspace.voice_controller.set_app_state("LISTENING", "Listening for voice input")
         self._search_edit.setText("Say something...")
         Thread(target=self._recognize_speech_worker, daemon=True).start()
 
@@ -478,14 +494,15 @@ class CommanderWindow(QMainWindow):
         self.border = not self.border
 
     def adjust_window_size(self) -> None:
-        self.setWindowOpacity(0.95)
         avail = QApplication.primaryScreen().availableGeometry() if QApplication.primaryScreen() else None
         max_w = (avail.width() - 40) if avail else 1280
         text_width = (
-            self._search_edit.fontMetrics().boundingRect(self._search_edit.text()).width() + 540
+            self._search_edit.fontMetrics().boundingRect(self._search_edit.text()).width() + 450
         )
-        new_width = min(max_w, max(880, text_width))
-        self.setFixedSize(new_width, 78)
+        new_width = min(max_w, max(820, text_width))
+        if abs(new_width - self.width()) < 16 and self.height() == 82:
+            return
+        self.setFixedSize(new_width, 82)
         self.center_window()
 
     def center_window(self) -> None:
@@ -497,10 +514,13 @@ class CommanderWindow(QMainWindow):
         self.move(x, y)
 
     def eventFilter(self, source, event) -> bool:
-        if event.type() == QEvent.Type.HoverMove:
-            self.setWindowOpacity(0.98)
-        elif event.type() == QEvent.Type.Leave:
-            self.setWindowOpacity(0.72)
+        et = event.type()
+        if et in (QEvent.Type.Enter, QEvent.Type.HoverEnter):
+            if self.windowOpacity() < 0.96:
+                self.setWindowOpacity(0.98)
+        elif et == QEvent.Type.Leave:
+            if self.windowOpacity() > 0.75:
+                self.setWindowOpacity(0.72)
         return super().eventFilter(source, event)
 
     def tester(self) -> None:

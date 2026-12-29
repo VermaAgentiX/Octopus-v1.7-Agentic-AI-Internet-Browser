@@ -277,3 +277,344 @@ def test_hud_hover_expands_area_15_percent_and_restores() -> None:
 
     win.close()
     _pump_qt(0.05)
+
+
+def test_system_stats_hud_top_right_and_circular_scanner_upgrade() -> None:
+    from pathlib import Path
+    from PySide6.QtCore import QPoint
+    from octopus.ui.system_stats_hud import JarvisSystemStatsHud
+
+    scanner_js = Path("octopus/assets/web/renderers/circular_scanner.js").read_text(encoding="utf-8")
+    assert "0 0 460 460" in scanner_js
+    assert 'rx="10"' in scanner_js
+    assert "metric_selected" in scanner_js
+
+    hud = JarvisSystemStatsHud(size=228, poll_interval_ms=5000)
+    hud.show()
+    hud.refresh_stats()
+    _pump_qt(0.05)
+
+    assert hud.isVisible()
+    assert hud.width() == 228
+    assert hud.height() == 228
+    screen = QApplication.primaryScreen()
+    if screen is not None:
+        avail = screen.availableGeometry()
+        expected_x = avail.x() + max(14, avail.width() - hud.width() - 14)
+        assert hud.x() == expected_x
+        assert hud.y() == avail.y() + 14
+    assert hud._stats.disk_percent >= 0.0
+
+    # Test pod hit-testing, metric cycling, and snap-back
+    assert hud._selected_metric == "RAM"
+    assert hud.cycle_selected_metric() == "CPU"
+    assert hud._hit_test_pod(QPoint(55, 55)) == "CPU"
+    hud.move(40, 40)
+    hud.snap_to_top_right()
+    if screen is not None:
+        avail = screen.availableGeometry()
+        assert hud.x() == avail.x() + max(14, avail.width() - hud.width() - 14)
+        assert hud.y() == avail.y() + 14
+
+    hud.close()
+    _pump_qt(0.05)
+
+
+def test_console_open_hides_huds_and_close_restores(tmp_path) -> None:
+    from octopus.ui.nexus_console import NexusConsoleWindow
+    from octopus.ui.system_stats_hud import JarvisSystemStatsHud
+
+    store = StateStore(db_path=tmp_path / "console_hide_test.db")
+    cfg = OctopusConfig()
+    ws = WorkspaceManager(config=cfg, store=store)
+    le = LayoutEngine(config=cfg)
+    vm = VisualizationManager(ws, le, store, "http://127.0.0.1:8766")
+    bridge = GuiCommandBridge()
+
+    cmd = CommanderWindow(ws, vm, bridge)
+    ws.commander_window = cmd
+    stats = JarvisSystemStatsHud(size=228, poll_interval_ms=5000)
+    ws.system_stats_hud = stats
+    stats.show()
+
+    res = vm.create_or_replace("information", "Test Info", {"summary": "hello"}, viz_id="hud-1")
+    win = vm._windows[res.viz_id]
+    assert win.isVisible()
+    assert stats.isVisible()
+
+    console = NexusConsoleWindow(ws, vm, bridge)
+    ws.console_window = console
+    console.show()
+    _pump_qt(0.05)
+
+    # Opening Console hides floating HUDs & top-left system telemetry HUD
+    assert not win.isVisible()
+    assert not stats.isVisible()
+
+    # Closing Console with active Commander hides Console (keeping it reusable) & restores HUDs
+    console.close()
+    _pump_qt(0.05)
+    assert not console.isVisible()
+    assert ws.console_window is console
+    assert win.isVisible()
+    assert stats.isVisible()
+
+    vm.close_visualization(close_all=True)
+    stats.close()
+    cmd.close()
+    ws.commander_window = None
+    console.close()
+    _pump_qt(0.05)
+
+
+def test_auto_images_for_general_topics_and_scifi_hud_animations() -> None:
+    from pathlib import Path
+    from octopus.visual.visual_decision import VisualDecisionEngine
+    from octopus.viz.viz_window import VisualizationWindow
+
+    vde = VisualDecisionEngine()
+    d_general = vde.decide("How to create a company", max_images=3)
+    assert d_general.should_show_images is True
+    assert d_general.search_queries == ["create a company"] or len(d_general.search_queries) >= 1
+
+    d_code = vde.decide("What is the difference between a list and tuple in Python?")
+    assert d_code.should_show_images is False
+
+    hud_css = Path("octopus/assets/web/styles/hud.css").read_text(encoding="utf-8")
+    core_js = Path("octopus/assets/web/renderers/core.js").read_text(encoding="utf-8")
+    assert "holoMaterialize" in hud_css
+    assert "hud-ripple" in core_js
+
+    win = VisualizationWindow(
+        viz_id="anim-test",
+        viz_type="information",
+        title="SciFi Anim Test",
+        web_base_url="http://127.0.0.1:8766",
+        initial_payload={"summary": "Testing sci-fi animations"},
+    )
+    win.animated_show()
+    _pump_qt(0.04)
+    assert win.isVisible()
+    win.animated_hide()
+    _pump_qt(0.04)
+    assert not win.isVisible()
+    win.close()
+    _pump_qt(0.04)
+
+
+def test_hud_styled_windows_and_vector_icons(tmp_path) -> None:
+    from pathlib import Path
+    from octopus.ui.about_window import AboutWindow
+    from octopus.ui.history_window import HistoryWindow
+    from octopus.ui.icons import make_hud_icon
+    from octopus.ui.notes_window import NotesWindow
+
+    hud_css = Path("octopus/assets/web/styles/hud.css").read_text(encoding="utf-8")
+    assert "height: 160px;" in hud_css
+    assert "14s linear infinite" in hud_css
+
+    for name in ("spark", "mic", "globe", "compass", "grid", "console", "mute", "hide"):
+        icon = make_hud_icon(name)
+        assert not icon.isNull()
+
+    notes = NotesWindow()
+    about = AboutWindow()
+    store = StateStore(db_path=tmp_path / "hist_ui.db")
+    ws = WorkspaceManager(config=OctopusConfig(), store=store)
+    hist = HistoryWindow(ws)
+
+    assert notes.windowTitle().startswith("OCTOPUS")
+    assert about.windowTitle().startswith("OCTOPUS")
+    assert hist.windowTitle().startswith("OCTOPUS")
+
+    notes.close()
+    about.close()
+    hist.close()
+    _pump_qt(0.05)
+
+
+def test_image_hover_focus_distinct_huds_and_futuristic_console(tmp_path) -> None:
+    from pathlib import Path
+    from PySide6.QtCore import QEvent, QPointF
+    from PySide6.QtGui import QEnterEvent, QColor, QImage
+    from octopus.ui.nexus_console import NexusConsoleWindow, _HoloConsoleCoreWidget
+    from octopus.visual.image_search import ImageMetadata
+    from octopus.visual.widgets.image_card import ImageCardWidget
+    from octopus.viz.viz_window import VisualizationWindow
+
+    # 1. ImageCardWidget HUD hover focus
+    card = ImageCardWidget(ImageMetadata(url="https://example.com/gpu.jpg", title="RTX 5090"))
+    img = QImage(200, 120, QImage.Format.Format_ARGB32)
+    img.fill(QColor(0, 229, 255))
+    card.set_image(img)
+    card.show()
+    card.enterEvent(QEnterEvent(QPointF(10, 10), QPointF(10, 10), QPointF(10, 10)))
+    assert card._hovered is True
+    assert card._zoom > 1.0
+    card.leaveEvent(QEvent(QEvent.Type.Leave))
+    assert card._hovered is False
+    assert card._zoom == 1.0
+    card.close()
+
+    # 2. Distinct HUD frame silhouettes & CSS rules
+    hud_css = Path("octopus/assets/web/styles/hud.css").read_text(encoding="utf-8")
+    assert 'data-viz-type="chart"' in hud_css
+    assert 'data-viz-type="comparison"' in hud_css
+    for vt in ("information", "chart", "diagram", "comparison", "timeline"):
+        win = VisualizationWindow(
+            viz_id=f"sil-{vt}",
+            viz_type=vt,  # type: ignore[arg-type]
+            title=vt,
+            web_base_url="http://127.0.0.1:8766",
+            initial_payload={"summary": "x"} if vt == "information" else {},
+        )
+        assert win._glass._viz_type == vt
+        win.close()
+
+    # 3. Futuristic NexusConsoleWindow with live HoloCoreWidget
+    store = StateStore(db_path=tmp_path / "futuristic_console.db")
+    ws = WorkspaceManager(config=OctopusConfig(), store=store)
+    le = LayoutEngine(config=OctopusConfig())
+    vm = VisualizationManager(ws, le, store, "http://127.0.0.1:8766")
+    bridge = GuiCommandBridge()
+    console = NexusConsoleWindow(ws, vm, bridge)
+    assert isinstance(console._hero_core, _HoloConsoleCoreWidget)
+    console.close()
+    _pump_qt(0.05)
+
+
+def test_hud_top_bar_always_visible_above_webview_and_hud_variety() -> None:
+    from pathlib import Path
+    from octopus.visual.visual_decision import VisualDecisionEngine
+    from octopus.viz.viz_window import VisualizationWindow
+
+    # 1. Top bar must sit strictly ABOVE _web_view (no overlap / never hidden behind WebEngine)
+    win = VisualizationWindow(
+        viz_id="topbar-layout-test",
+        viz_type="information",
+        title="J.A.R.V.I.S. // Agent Uplink Ready",
+        web_base_url="http://127.0.0.1:8766",
+        initial_payload={"summary": "Testing top bar placement"},
+    )
+    win.setGeometry(120, 120, 560, 420)
+    win.show()
+    _pump_qt(0.05)
+
+    assert win._top_bar.isVisible()
+    assert win._top_bar.geometry().bottom() < win._web_view.geometry().top()
+    assert not win._top_bar.geometry().intersects(win._web_view.geometry())
+    assert win._type_badge is not None and win._type_badge.text() == "INFORMATION"
+    assert win._version_badge is not None and win._version_badge.text() == "v1"
+
+    # Remains visible even after un-hovering
+    win._show_hover_controls()
+    _pump_qt(0.03)
+    win._hide_hover_controls()
+    _pump_qt(0.03)
+    assert win._top_bar.isVisible()
+    assert not win._top_bar.geometry().intersects(win._web_view.geometry())
+    win.close()
+
+    # Circular scanner also keeps its compact top pill above _web_view
+    circ = VisualizationWindow(
+        viz_id="circ-topbar-test",
+        viz_type="circular_scanner",
+        title="Core Scanner",
+        web_base_url="http://127.0.0.1:8766",
+        initial_payload={"core_title": "CORE", "core_value": "99%"},
+    )
+    circ.setGeometry(120, 120, 440, 470)
+    circ.show()
+    _pump_qt(0.05)
+    assert circ._top_bar.isVisible()
+    assert circ._top_bar.geometry().bottom() < circ._web_view.geometry().top()
+    circ.close()
+
+    # 2. Verify embedded-mode deduplication and upgraded HUD variety in web assets
+    hud_css = Path("octopus/assets/web/styles/hud.css").read_text(encoding="utf-8")
+    core_js = Path("octopus/assets/web/renderers/core.js").read_text(encoding="utf-8")
+    assert "embedded-mode" in core_js
+    assert "body.embedded-mode .holo-topline" in hud_css
+    assert "hud-duel-bar" in hud_css
+
+    assert "cmp-mode-radar" in Path("octopus/assets/web/renderers/comparison.js").read_text(encoding="utf-8")
+    assert "data-chart-mode" in Path("octopus/assets/web/renderers/chart.js").read_text(encoding="utf-8")
+    assert "kg-grp-btn" in Path("octopus/assets/web/renderers/knowledge_graph.js").read_text(encoding="utf-8")
+    assert "code-copy-btn" in Path("octopus/assets/web/renderers/code.js").read_text(encoding="utf-8")
+    assert "data-rf" in Path("octopus/assets/web/renderers/research.js").read_text(encoding="utf-8")
+    assert "tl-orient" in Path("octopus/assets/web/renderers/timeline.js").read_text(encoding="utf-8")
+    assert "data-cols" in Path("octopus/assets/web/renderers/image_gallery.js").read_text(encoding="utf-8")
+
+    # 3. Trivial greetings do not trigger unrelated image retrieval
+    vde = VisualDecisionEngine()
+    assert vde.decide("hi").should_show_images is False
+    _pump_qt(0.05)
+
+
+def test_console_improvements_and_hud_interactions(tmp_path) -> None:
+    from PySide6.QtCore import QPoint, Qt
+    from octopus.hud.command_hud import CommandHud
+    from octopus.ui.nexus_console import NexusConsoleWindow
+    from octopus.viz.viz_window import VisualizationWindow
+
+    store = StateStore(db_path=tmp_path / "console_interactions.db")
+    cfg = OctopusConfig()
+    ws = WorkspaceManager(config=cfg, store=store)
+    le = LayoutEngine(config=cfg)
+    vm = VisualizationManager(ws, le, store, "http://127.0.0.1:8766")
+    bridge = GuiCommandBridge()
+
+    console = NexusConsoleWindow(ws, vm, bridge)
+    # Sidebar fixes: collapse icon button and escaped && in 06 System && HUD
+    assert console._btn_collapse.property("nexusBtn") == "icon"
+    assert console._nav_buttons[5][0].text() == "06 System && HUD"
+    assert console._viz_table.columnCount() == 7
+
+    # Stream filtering works
+    console._append_stream("MCP", "tool_call_ok")
+    console._append_stream("VOICE", "speaking_ok")
+    console._set_stream_filter("MCP")
+    assert "tool_call_ok" in console._stream_log.toPlainText()
+    assert "speaking_ok" not in console._stream_log.toPlainText()
+
+    # MCP tools filter works
+    console._filter_mcp_tools("circular_scanner")
+    visible_rows = [
+        r for r in range(console._mcp_tools_table.rowCount())
+        if not console._mcp_tools_table.isRowHidden(r)
+    ]
+    assert len(visible_rows) == 1
+
+    # WebEngine HUD copy, opacity cycle, and JS UI event handling
+    win = VisualizationWindow(
+        viz_id="interact-viz",
+        viz_type="information",
+        title="Interactive Info HUD",
+        web_base_url="http://127.0.0.1:8766",
+        initial_payload={"summary": "Copyable summary text"},
+    )
+    assert win._copy_btn is not None
+    assert win._opacity_btn is not None
+    win.copy_content()
+    assert "Copyable summary text" in QApplication.clipboard().text()
+    win._on_js_ui_event({"event": "copy_text", "data": {"text": "Fact: 42"}})
+    assert QApplication.clipboard().text() == "Fact: 42"
+    old_op = win._hud_settings.glass_opacity
+    win._cycle_glass_opacity()
+    assert win._hud_settings.glass_opacity != old_op
+    win.close()
+
+    # Native BaseHoloHud resize edge hit-testing & maximize/restore
+    cmd_hud = CommandHud()
+    cmd_hud.resize(480, 320)
+    assert cmd_hud._hit_test_edges(QPoint(2, 2)) == (Qt.Edge.LeftEdge | Qt.Edge.TopEdge)
+    assert cmd_hud._hit_test_edges(QPoint(478, 318)) == (Qt.Edge.RightEdge | Qt.Edge.BottomEdge)
+    assert cmd_hud._hit_test_edges(QPoint(200, 150)) == Qt.Edge(0)
+    cmd_hud.toggle_maximized()
+    assert cmd_hud._is_maximized is True
+    cmd_hud.toggle_maximized()
+    assert cmd_hud._is_maximized is False
+    cmd_hud.close()
+
+    console.close()
+    _pump_qt(0.05)

@@ -5,6 +5,7 @@ from __future__ import annotations
 import csv
 import ctypes
 import json
+import math
 import os
 import platform
 import subprocess
@@ -14,9 +15,8 @@ from datetime import datetime
 from threading import Thread
 from typing import TYPE_CHECKING
 
-import pandas as pd
-from PySide6.QtCore import QTimer, QUrl, Qt, Slot
-from PySide6.QtGui import QIcon, QKeySequence, QShortcut
+from PySide6.QtCore import QEvent, QRectF, QSize, QTimer, QUrl, Qt, Slot
+from PySide6.QtGui import QColor, QFont, QIcon, QKeySequence, QPainter, QPen, QRadialGradient, QShortcut
 from PySide6.QtWidgets import (
     QApplication,
     QButtonGroup,
@@ -55,17 +55,21 @@ from octopus.core.models import (
     DiagramPayload,
     HudSettings,
     InformationPayload,
+    InformationPreferences,
     KnowledgeGraphPayload,
     ResearchPayload,
     TimelinePayload,
     VisualSettings,
     VoiceSettings,
 )
+from octopus.hud.neural_graph_hud import _NeuralGraphCanvas
 from octopus.ui.browser_window import BrowserWindow
 from octopus.ui.chatgpt_window import ChatGptWindow
 from octopus.ui.commander_window import CommanderWindow, create_pdf_from_images
 from octopus.ui.hud_toast import HolographicToast
+from octopus.ui.icons import make_hud_icon
 from octopus.ui.notes_window import NotesWindow
+from octopus.ui.system_stats_hud import _CpuSampler, _sample_ram
 from octopus.ui.theme import THEMES, ThemeSpec, build_nexus_stylesheet
 from octopus.visual.widgets.image_gallery import ImageGalleryWidget
 from octopus.voice.tts_engine import AVAILABLE_VOICES, HINDI_VOICES
@@ -96,6 +100,95 @@ def _make_btn(text: str, kind: str | None = None) -> QPushButton:
     return btn
 
 
+class _HoloBlueprintBackdrop(QWidget):
+    """Subtle futuristic coordinate grid & corner telemetry reticles for NexusConsoleWindow."""
+
+    def paintEvent(self, event) -> None:
+        super().paintEvent(event)
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+        w, h = self.width(), self.height()
+        painter.setPen(QPen(QColor(0, 229, 255, 11), 1.0))
+        for gx in range(40, w, 40):
+            painter.drawLine(gx, 0, gx, h)
+        for gy in range(40, h, 40):
+            painter.drawLine(0, gy, w, gy)
+
+        c = 16
+        painter.setPen(QPen(QColor(0, 255, 209, 90), 1.6))
+        painter.drawLine(4, 4, 4 + c, 4)
+        painter.drawLine(4, 4, 4, 4 + c)
+        painter.drawLine(w - 5, h - 5, w - 5 - c, h - 5)
+        painter.drawLine(w - 5, h - 5, w - 5, h - 5 - c)
+
+
+class _HoloConsoleCoreWidget(QWidget):
+    """Live 60 FPS rotating holographic Arc Reactor core inside the Command Deck Hero."""
+
+    def __init__(self, parent: QWidget | None = None) -> None:
+        super().__init__(parent)
+        self._phase = 0.0
+        self.setFixedSize(132, 132)
+        self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground, True)
+        self._timer = QTimer(self)
+        self._timer.timeout.connect(self._tick)
+        if os.environ.get("QT_QPA_PLATFORM") != "offscreen":
+            self._timer.start(30)
+
+    def _tick(self) -> None:
+        if self.isVisible():
+            self._phase += 0.045
+            self.update()
+
+    def paintEvent(self, event) -> None:
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+        cx, cy = self.width() / 2.0, self.height() / 2.0
+
+        grad = QRadialGradient(cx, cy, 62.0)
+        grad.setColorAt(0.0, QColor(0, 229, 255, 65))
+        grad.setColorAt(0.65, QColor(3, 20, 32, 180))
+        grad.setColorAt(1.0, QColor(0, 0, 0, 0))
+        painter.setPen(Qt.PenStyle.NoPen)
+        painter.setBrush(grad)
+        painter.drawEllipse(QRectF(cx - 62, cy - 62, 124, 124))
+
+        for i in range(24):
+            ang = math.radians(i * 15.0 + self._phase * 18.0)
+            r1 = 52.0 if i % 3 == 0 else 55.0
+            painter.setPen(QPen(QColor(0, 229, 255, 160 if i % 3 == 0 else 65), 1.2))
+            painter.drawLine(
+                int(cx + math.cos(ang) * r1),
+                int(cy + math.sin(ang) * r1),
+                int(cx + math.cos(ang) * 58.0),
+                int(cy + math.sin(ang) * 58.0),
+            )
+
+        for r, deg, spans, col in (
+            (47.0, self._phase * 32.0, [90, 70, 95], QColor("#00E5FF")),
+            (39.0, -self._phase * 48.0, [110, 80, 75], QColor("#00FFD1")),
+            (31.0, self._phase * 64.0, [75, 65, 85], QColor("#FF9D35")),
+        ):
+            rect = QRectF(cx - r, cy - r, r * 2, r * 2)
+            painter.setPen(QPen(col, 1.8, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap))
+            painter.setBrush(Qt.BrushStyle.NoBrush)
+            cur = deg
+            step = 360.0 / len(spans)
+            for sp in spans:
+                painter.drawArc(rect, int(cur * 16), int(sp * 16))
+                cur += step
+
+        painter.setPen(QPen(QColor("#00E5FF"), 1.4))
+        painter.setBrush(QColor(3, 18, 28, 230))
+        painter.drawEllipse(QRectF(cx - 24, cy - 24, 48, 48))
+        painter.setPen(QColor("#00FFD1"))
+        painter.setFont(QFont("Cascadia Mono", 6, QFont.Weight.Bold))
+        painter.drawText(QRectF(cx - 24, cy - 11, 48, 12), Qt.AlignmentFlag.AlignCenter, "CORE")
+        painter.setPen(QColor("#E8FCFF"))
+        painter.setFont(QFont("Segoe UI", 7, QFont.Weight.Bold))
+        painter.drawText(QRectF(cx - 24, cy + 1, 48, 12), Qt.AlignmentFlag.AlignCenter, "ONLINE")
+
+
 class NexusConsoleWindow(QMainWindow):
     """Main Octopus Command Console styled identically to Nexus OS & AgentFlow Studio."""
 
@@ -116,6 +209,14 @@ class NexusConsoleWindow(QMainWindow):
         self._sidebar_collapsed = False
         self._saved_layouts = self.workspace.store.load_layouts_list()
         self._active_toasts: list[HolographicToast] = []
+        self._console_hidden_viz_ids: set[str] = set()
+        self._console_hidden_native_huds: set[str] = set()
+        self._stats_hud_hidden_by_console: bool = False
+        self._stream_entries: list[tuple[str, str, str]] = []
+        self._stream_filter: str = "ALL"
+        self._cpu_sampler = _CpuSampler()
+        self._tele_tick: int = 0
+        self._clickable_cards: dict[QWidget, object] = {}
 
         self.setWindowTitle("OCTOPUS // J.A.R.V.I.S. Agentic Visual Intelligence")
         icon_path = IMAGES_DIR / "Designer 128.ico"
@@ -135,6 +236,9 @@ class NexusConsoleWindow(QMainWindow):
             else "MCP server offline",
         )
         self._append_stream("SYS", f"Web HUD assets serving at {self.workspace.web_assets_url}")
+        if hasattr(self.bridge, "recent_logs"):
+            for tag, msg in self.bridge.recent_logs()[-40:]:
+                self._append_stream(tag, msg)
 
         self._clock_timer = QTimer(self)
         self._clock_timer.timeout.connect(self._update_clock)
@@ -142,7 +246,7 @@ class NexusConsoleWindow(QMainWindow):
         self._update_clock()
 
     def _build_shell(self) -> None:
-        central = QWidget(self)
+        central = _HoloBlueprintBackdrop(self)
         self.setCentralWidget(central)
         outer = QHBoxLayout(central)
         outer.setContentsMargins(10, 10, 10, 10)
@@ -164,6 +268,7 @@ class NexusConsoleWindow(QMainWindow):
         self._stack.addWidget(self._build_research_history_page())
         self._stack.addWidget(self._build_mcp_uplink_page())
         self._stack.addWidget(self._build_system_settings_page())
+        self._stack.addWidget(self._build_agentops_live_page())
         center_col.addWidget(self._stack, 1)
         outer.addLayout(center_col, 1)
 
@@ -190,8 +295,9 @@ class NexusConsoleWindow(QMainWindow):
         brand_col.addWidget(self._lbl_brand_sub)
         head_row.addLayout(brand_col, 1)
 
-        self._btn_collapse = _make_btn("«", "accent")
+        self._btn_collapse = _make_btn("«", "icon")
         self._btn_collapse.setFixedSize(28, 28)
+        self._btn_collapse.setToolTip("Collapse / Expand Navigation Rail")
         self._btn_collapse.clicked.connect(self._toggle_sidebar)
         head_row.addWidget(self._btn_collapse)
         lay.addLayout(head_row)
@@ -207,7 +313,8 @@ class NexusConsoleWindow(QMainWindow):
             ("03 Multi-Search Grid", "03"),
             ("04 Research / History", "04"),
             ("05 MCP Uplink", "05"),
-            ("06 System & HUD", "06"),
+            ("06 System && HUD", "06"),
+            ("07 AgentOps Live", "07"),
         ]
         self._nav_buttons: list[tuple[QPushButton, str, str]] = []
         for idx, (full_txt, short_txt) in enumerate(nav_defs):
@@ -224,6 +331,20 @@ class NexusConsoleWindow(QMainWindow):
 
         self._lbl_side_tele = _make_label("LIVE TELEMETRY", "tag")
         lay.addWidget(self._lbl_side_tele)
+
+        self._lbl_side_cpu = _make_label("HOST CPU: --%", "muted")
+        self._bar_side_cpu = QProgressBar()
+        self._bar_side_cpu.setTextVisible(False)
+        self._bar_side_cpu.setRange(0, 100)
+        lay.addWidget(self._lbl_side_cpu)
+        lay.addWidget(self._bar_side_cpu)
+
+        self._lbl_side_ram = _make_label("HOST RAM: --%", "muted")
+        self._bar_side_ram = QProgressBar()
+        self._bar_side_ram.setTextVisible(False)
+        self._bar_side_ram.setRange(0, 100)
+        lay.addWidget(self._lbl_side_ram)
+        lay.addWidget(self._bar_side_ram)
 
         self._lbl_side_viz = _make_label("ACTIVE VIZ: 0", "muted")
         self._bar_viz = QProgressBar()
@@ -252,14 +373,14 @@ class NexusConsoleWindow(QMainWindow):
         bar = _make_frame("panel")
         bar.setFixedHeight(58)
         lay = QHBoxLayout(bar)
-        lay.setContentsMargins(14, 8, 14, 8)
-        lay.setSpacing(8)
+        lay.setContentsMargins(12, 8, 12, 8)
+        lay.setSpacing(6)
 
         left_col = QVBoxLayout()
         left_col.setSpacing(1)
-        self._lbl_sys_online = _make_label("◈ J.A.R.V.I.S. ONLINE // OCTOPUS v2.1", "online")
+        self._lbl_sys_online = _make_label("◈ J.A.R.V.I.S. ONLINE", "online")
         host_meta = (
-            f"HOST: {platform.node()}  ·  {self.workspace.screen_width}x"
+            f"{platform.node()} · {self.workspace.screen_width}x"
             f"{self.workspace.screen_height}"
         )
         self._lbl_host_meta = _make_label(host_meta, "muted")
@@ -270,25 +391,49 @@ class NexusConsoleWindow(QMainWindow):
         lay.addSpacing(4)
 
         self._quick_search_input = QLineEdit()
-        self._quick_search_input.setPlaceholderText("Ctrl+K: Multi-search...")
-        self._quick_search_input.setMinimumWidth(150)
+        self._quick_search_input.setPlaceholderText("Ctrl+K: Ask J.A.R.V.I.S. or multi-search workspace...")
+        self._quick_search_input.setMinimumWidth(180)
         self._quick_search_input.returnPressed.connect(self._on_quick_search)
-        lay.addWidget(self._quick_search_input, 1)
+        lay.addWidget(self._quick_search_input, 2)
 
-        btn_mic = _make_btn("MIC", "accent")
+        btn_ask = _make_btn("", "icon")
+        btn_ask.setFixedSize(32, 32)
+        btn_ask.setIcon(make_hud_icon("spark", "#00FFD1", 16))
+        btn_ask.setIconSize(QSize(16, 16))
+        btn_ask.setToolTip("Ask J.A.R.V.I.S. AI Agent")
+        btn_ask.clicked.connect(self._on_quick_ask_ai)
+        lay.addWidget(btn_ask)
+
+        btn_mic = _make_btn("", "icon")
+        btn_mic.setFixedSize(32, 32)
+        btn_mic.setIcon(make_hud_icon("mic", "#00E5FF", 16))
+        btn_mic.setIconSize(QSize(16, 16))
         btn_mic.setToolTip("Voice Search")
         btn_mic.clicked.connect(self._on_voice_search)
         lay.addWidget(btn_mic)
 
-        btn_explore = _make_btn("GO", "accent")
+        btn_web = _make_btn("", "icon")
+        btn_web.setFixedSize(32, 32)
+        btn_web.setIcon(make_hud_icon("globe", "#00E5FF", 16))
+        btn_web.setIconSize(QSize(16, 16))
+        btn_web.setToolTip("Run Multi-Search across selected engines")
+        btn_web.clicked.connect(self._on_quick_search)
+        lay.addWidget(btn_web)
+
+        btn_explore = _make_btn("", "icon")
+        btn_explore.setFixedSize(32, 32)
+        btn_explore.setIcon(make_hud_icon("compass", "#00FFD1", 16))
+        btn_explore.setIconSize(QSize(16, 16))
         btn_explore.setToolTip("Google Explore across panes")
         btn_explore.clicked.connect(self._on_google_explore)
         lay.addWidget(btn_explore)
 
         self._btn_mcp_pill = _make_btn(
-            f"● MCP :{self.workspace.config.mcp_port} | 0",
+            f"● :{self.workspace.config.mcp_port} · 0",
             "primary" if self.workspace.mcp_running else "danger",
         )
+        self._btn_mcp_pill.setProperty("nexusBtn", "pill")
+        self._btn_mcp_pill.setToolTip(f"FastMCP Uplink ({self.workspace.mcp_url})")
         self._btn_mcp_pill.setSizePolicy(QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Fixed)
         self._btn_mcp_pill.clicked.connect(lambda: self._switch_page(4))
         lay.addWidget(self._btn_mcp_pill)
@@ -298,11 +443,15 @@ class NexusConsoleWindow(QMainWindow):
             self._format_voice_pill_text(vs, speaking=False),
             "primary" if (vs.enabled and not vs.muted) else "danger",
         )
+        self._btn_voice_toggle.setProperty("nexusBtn", "pill")
         self._btn_voice_toggle.setToolTip("Toggle JARVIS voice mute (or open Voice Settings)")
         self._btn_voice_toggle.clicked.connect(self._on_quick_voice_toggle)
         lay.addWidget(self._btn_voice_toggle)
 
-        self._btn_voice_stop = _make_btn("STOP", "danger")
+        self._btn_voice_stop = _make_btn("", "icon")
+        self._btn_voice_stop.setFixedSize(32, 32)
+        self._btn_voice_stop.setIcon(make_hud_icon("mute", "#FF5263", 16))
+        self._btn_voice_stop.setIconSize(QSize(16, 16))
         self._btn_voice_stop.setToolTip("Stop active speech and clear speech queue")
         self._btn_voice_stop.clicked.connect(self._on_stop_speaking)
         lay.addWidget(self._btn_voice_stop)
@@ -312,13 +461,15 @@ class NexusConsoleWindow(QMainWindow):
         lay.addWidget(self._lbl_clock)
 
         self._theme_combo = QComboBox()
+        self._theme_combo.setMinimumWidth(168)
         self._theme_combo.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToContents)
         for key, spec in THEMES.items():
             self._theme_combo.addItem(spec.label, key)
         self._theme_combo.currentIndexChanged.connect(self._on_theme_combo_changed)
         lay.addWidget(self._theme_combo)
 
-        self._btn_toggle_stream = _make_btn("STREAM")
+        self._btn_toggle_stream = _make_btn("LOG", "pill")
+        self._btn_toggle_stream.setToolTip("Toggle Live HUD & MCP Stream dock")
         self._btn_toggle_stream.setCheckable(True)
         self._btn_toggle_stream.setChecked(True)
         self._btn_toggle_stream.clicked.connect(
@@ -336,11 +487,14 @@ class NexusConsoleWindow(QMainWindow):
         root.setContentsMargins(0, 0, 4, 0)
         root.setSpacing(12)
 
-        # Hero Card
+        # Hero Card with live holographic core
         hero = _make_frame("hero")
         hero_lay = QHBoxLayout(hero)
         hero_lay.setContentsMargins(22, 18, 22, 18)
-        hero_lay.setSpacing(16)
+        hero_lay.setSpacing(18)
+
+        self._hero_core = _HoloConsoleCoreWidget(hero)
+        hero_lay.addWidget(self._hero_core)
 
         hero_left = QVBoxLayout()
         hero_left.setSpacing(6)
@@ -377,20 +531,20 @@ class NexusConsoleWindow(QMainWindow):
         hero_lay.addLayout(hero_actions)
         root.addWidget(hero)
 
-        # 4 KPI Cards
+        # 4 Interactive KPI Cards (click to jump to relevant workspace tab)
         kpi_row = QHBoxLayout()
         kpi_row.setSpacing(10)
         self._kpi_viz_val, self._kpi_viz_sub, k1 = self._make_kpi_card(
-            "01 // ACTIVE VISUALIZATIONS", "0", "0 floating · 0 docked"
+            "01 // ACTIVE VISUALIZATIONS", "0", "0 floating · 0 docked", on_click=lambda: self._switch_page(1)
         )
         self._kpi_br_val, self._kpi_br_sub, k2 = self._make_kpi_card(
-            "02 // BROWSER PANES", "0", "0 frozen"
+            "02 // BROWSER PANES", "0", "0 frozen", on_click=lambda: self._switch_page(1)
         )
         self._kpi_hist_val, self._kpi_hist_sub, k3 = self._make_kpi_card(
-            "03 // SEARCH HISTORY", "0", "SQLite + CSV synced"
+            "03 // SEARCH HISTORY", "0", "SQLite + CSV synced", on_click=lambda: self._switch_page(3)
         )
         self._kpi_mcp_val, self._kpi_mcp_sub, k4 = self._make_kpi_card(
-            "04 // MCP TELEMETRY", "0 CALLS", "LAST: STANDBY"
+            "04 // MCP TELEMETRY", "0 CALLS", "LAST: STANDBY", on_click=lambda: self._switch_page(4)
         )
         for card in (k1, k2, k3, k4):
             kpi_row.addWidget(card)
@@ -442,6 +596,7 @@ class NexusConsoleWindow(QMainWindow):
         n1_btns.addWidget(b_new_br)
         n1_btns.addWidget(b_reset)
         n1_lay.addLayout(n1_btns)
+        n1_lay.addStretch(1)
         grid.addWidget(n1, 0, 0)
 
         # NODE 02 // WORKSPACE & DISPLAY
@@ -508,6 +663,7 @@ class NexusConsoleWindow(QMainWindow):
         )
         n2_form.addWidget(b_tile_now, 3, 2)
         n2_lay.addLayout(n2_form)
+        n2_lay.addStretch(1)
         grid.addWidget(n2, 0, 1)
 
         # NODE 03 // QUICK VISUALIZATION STUDIO
@@ -546,29 +702,53 @@ class NexusConsoleWindow(QMainWindow):
         n3_ctrl.addWidget(b_min)
         n3_ctrl.addWidget(b_cls)
         n3_lay.addLayout(n3_ctrl)
+        n3_lay.addStretch(1)
         grid.addWidget(n3, 1, 0)
 
-        # NODE 04 // RESEARCH & SYSTEM UTILITIES
+        # NODE 04 // RESEARCH, TELEMETRY & SYSTEM UTILITIES
         n4 = _make_frame("card")
         n4_lay = QVBoxLayout(n4)
         n4_lay.setContentsMargins(16, 14, 16, 14)
         n4_lay.setSpacing(10)
-        n4_lay.addWidget(_make_label("NODE 04 // RESEARCH & CAPTURE TOOLS", "tag"))
+        n4_lay.addWidget(_make_label("NODE 04 // RESEARCH, TELEMETRY & UTILITIES", "tag"))
 
         r_grid = QGridLayout()
         util_defs = [
             ("SCREENSHOT", self._take_screenshot, "accent"),
-            ("OPEN SHOTS", self._open_screenshots_dir, None),
-            ("EXPORT PDF", create_pdf_from_images, None),
+            ("OPEN SHOTS", self._open_screenshots_dir, "accent"),
+            ("EXPORT PDF", create_pdf_from_images, "accent"),
             ("NOTES MAKER", self._open_notes, "accent"),
-            ("PYTESTER", self._open_pytester, None),
-            ("CLEAR CACHE", self._clear_browser_cache, "danger"),
+            ("PERF PROFILER", self._open_perf_profiler_hud, "accent"),
+            ("STATS HUD", self._toggle_system_stats_hud, "accent"),
+            ("COPY MCP CFG", self._copy_stdio_config, "accent"),
+            ("PYTESTER", self._open_pytester, "accent"),
+            ("TEST AGENT", self._test_agent_query, "accent"),
         ]
         for idx, (label, fn, kind) in enumerate(util_defs):
             b = _make_btn(label, kind)
             b.clicked.connect(fn)
             r_grid.addWidget(b, idx // 3, idx % 3)
         n4_lay.addLayout(r_grid)
+
+        n4_ctrl = QHBoxLayout()
+        b_toast = _make_btn("TEST ALERT")
+        b_toast.clicked.connect(
+            lambda: self._show_toast(
+                "J.A.R.V.I.S. TELEMETRY",
+                "Holographic HUD diagnostics nominal. All subsystems online.",
+                "info",
+                3500,
+            )
+        )
+        b_holo_cfg = _make_btn("HUD SETTINGS")
+        b_holo_cfg.clicked.connect(lambda: self._switch_page(5))
+        b_clr_cache = _make_btn("CLEAR CACHE", "danger")
+        b_clr_cache.clicked.connect(self._clear_browser_cache)
+        n4_ctrl.addWidget(b_toast)
+        n4_ctrl.addWidget(b_holo_cfg)
+        n4_ctrl.addWidget(b_clr_cache)
+        n4_lay.addLayout(n4_ctrl)
+        n4_lay.addStretch(1)
         grid.addWidget(n4, 1, 1)
 
         root.addLayout(grid)
@@ -589,8 +769,20 @@ class NexusConsoleWindow(QMainWindow):
         scroll.setWidget(container)
         return scroll
 
-    def _make_kpi_card(self, tag: str, val: str, sub: str) -> tuple[QLabel, QLabel, QFrame]:
-        card = _make_frame("card")
+    def _make_kpi_card(
+        self,
+        tag: str,
+        val: str,
+        sub: str,
+        *,
+        on_click=None,
+    ) -> tuple[QLabel, QLabel, QFrame]:
+        card = _make_frame("kpiCard" if on_click is not None else "card")
+        if on_click is not None:
+            card.setCursor(Qt.CursorShape.PointingHandCursor)
+            card.setToolTip("Click to open section")
+            card.installEventFilter(self)
+            self._clickable_cards[card] = on_click
         lay = QVBoxLayout(card)
         lay.setContentsMargins(14, 12, 14, 12)
         lay.setSpacing(4)
@@ -608,11 +800,37 @@ class NexusConsoleWindow(QMainWindow):
         lay.setSpacing(10)
 
         bar = _make_frame("panel")
-        b_lay = QHBoxLayout(bar)
-        b_lay.setContentsMargins(12, 8, 12, 8)
-        b_lay.addWidget(_make_label("02 // ACTIVE HOLOGRAPHIC HUDS & EMBEDDED STAGE", "tag"))
-        b_lay.addStretch(1)
+        b_outer = QVBoxLayout(bar)
+        b_outer.setContentsMargins(12, 8, 12, 8)
+        b_outer.setSpacing(6)
 
+        row_top = QHBoxLayout()
+        row_top.setSpacing(6)
+        row_top.addWidget(_make_label("02 // ACTIVE HOLOGRAPHIC HUDS & EMBEDDED STAGE", "tag"))
+        row_top.addStretch(1)
+
+        b_spatial = _make_btn("SPATIAL ARRANGE", "primary")
+        b_spatial.clicked.connect(
+            lambda: self.viz_manager.arrange_workspace("spatial", include_browsers=False)
+        )
+        b_tile_float = _make_btn("TILE FLOATING", "accent")
+        b_tile_float.clicked.connect(
+            lambda: self.viz_manager.arrange_workspace("grid", include_browsers=False)
+        )
+        b_tile = _make_btn("TILE MDI")
+        b_tile.clicked.connect(lambda: self._mdi_area.tileSubWindows())
+        b_casc = _make_btn("CASCADE")
+        b_casc.clicked.connect(lambda: self._mdi_area.cascadeSubWindows())
+        b_close_all = _make_btn("CLOSE ALL", "danger")
+        b_close_all.clicked.connect(lambda: self.viz_manager.close_visualization(close_all=True))
+        for b in (b_spatial, b_tile_float, b_tile, b_casc, b_close_all):
+            b.setProperty("nexusBtn", "pill")
+            row_top.addWidget(b)
+        b_outer.addLayout(row_top)
+
+        row_sel = QHBoxLayout()
+        row_sel.setSpacing(6)
+        row_sel.addWidget(_make_label("SELECTED HUD:", "muted"))
         b_focus = _make_btn("FOCUS", "accent")
         b_focus.clicked.connect(self._focus_selected_viz)
         b_collapse = _make_btn("COLLAPSE")
@@ -621,30 +839,23 @@ class NexusConsoleWindow(QMainWindow):
         b_pin.clicked.connect(self._toggle_selected_pin)
         b_pass = _make_btn("CLICK-THROUGH")
         b_pass.clicked.connect(self._toggle_selected_click_through)
-        b_close_sel = _make_btn("CLOSE", "danger")
+        b_close_sel = _make_btn("CLOSE SELECTED", "danger")
         b_close_sel.clicked.connect(self._close_selected_viz)
-        b_tile_float = _make_btn("TILE FLOATING", "primary")
-        b_tile_float.clicked.connect(
-            lambda: self.viz_manager.arrange_workspace("grid", include_browsers=False)
-        )
-        b_tile = _make_btn("TILE MDI", "accent")
-        b_tile.clicked.connect(lambda: self._mdi_area.tileSubWindows())
-        b_casc = _make_btn("CASCADE")
-        b_casc.clicked.connect(lambda: self._mdi_area.cascadeSubWindows())
-        b_close_all = _make_btn("CLOSE ALL", "danger")
-        b_close_all.clicked.connect(lambda: self.viz_manager.close_visualization(close_all=True))
-        for b in (b_focus, b_collapse, b_pin, b_pass, b_close_sel, b_tile_float, b_tile, b_casc, b_close_all):
-            b_lay.addWidget(b)
+        for b in (b_focus, b_collapse, b_pin, b_pass, b_close_sel):
+            b.setProperty("nexusBtn", "pill")
+            row_sel.addWidget(b)
+        row_sel.addStretch(1)
+        b_outer.addLayout(row_sel)
         lay.addWidget(bar)
 
         # Active Registry Table
-        self._viz_table = QTableWidget(0, 6)
+        self._viz_table = QTableWidget(0, 7)
         self._viz_table.setHorizontalHeaderLabels(
-            ["VIZ ID", "TYPE", "TITLE", "MODE", "VER", "GEOMETRY"]
+            ["VIZ ID", "TYPE", "TITLE", "MODE", "STATE", "VER", "GEOMETRY"]
         )
         self._viz_table.horizontalHeader().setSectionResizeMode(2, QHeaderView.ResizeMode.Stretch)
         self._viz_table.setSelectionBehavior(QTableWidget.SelectionBehavior.SelectRows)
-        self._viz_table.setMaximumHeight(200)
+        self._viz_table.setMaximumHeight(210)
         self._viz_table.setAlternatingRowColors(True)
         self._viz_table.cellDoubleClicked.connect(self._on_viz_table_double_click)
         lay.addWidget(self._viz_table)
@@ -718,6 +929,11 @@ class NexusConsoleWindow(QMainWindow):
         h_head.addWidget(b_clr)
         h_lay.addLayout(h_head)
 
+        self._history_filter = QLineEdit()
+        self._history_filter.setPlaceholderText("Filter search history...")
+        self._history_filter.textChanged.connect(self._filter_history_list)
+        h_lay.addWidget(self._history_filter)
+
         self._history_list = QListWidget()
         self._history_list.itemDoubleClicked.connect(
             lambda item: self._run_query(item.text())
@@ -728,7 +944,7 @@ class NexusConsoleWindow(QMainWindow):
         # Bookmarks Card
         b_card = _make_frame("card")
         b_lay = QVBoxLayout(b_card)
-        b_lay.addWidget(_make_label("04B // SAVED BOOKMARKS", "tag"))
+        b_lay.addWidget(_make_label("04B // SAVED BOOKMARKS (DOUBLE-CLICK FOR HUD)", "tag"))
         add_row = QHBoxLayout()
         self._bm_title = QLineEdit()
         self._bm_title.setPlaceholderText("Title...")
@@ -740,6 +956,11 @@ class NexusConsoleWindow(QMainWindow):
         add_row.addWidget(self._bm_url, 1)
         add_row.addWidget(b_add_bm)
         b_lay.addLayout(add_row)
+
+        self._bm_filter = QLineEdit()
+        self._bm_filter.setPlaceholderText("Filter bookmarks...")
+        self._bm_filter.textChanged.connect(self._filter_bookmark_list)
+        b_lay.addWidget(self._bm_filter)
 
         self._bm_list = QListWidget()
         self._bm_list.itemDoubleClicked.connect(self._open_bookmark_item)
@@ -783,6 +1004,11 @@ class NexusConsoleWindow(QMainWindow):
         i_lay.addLayout(btn_row)
         lay.addWidget(info_card)
 
+        self._mcp_filter_edit = QLineEdit()
+        self._mcp_filter_edit.setPlaceholderText("Filter MCP tools by name, category, or capability...")
+        self._mcp_filter_edit.textChanged.connect(self._filter_mcp_tools)
+        lay.addWidget(self._mcp_filter_edit)
+
         tool_rows = [
             ("present_visualization", "Orchestrator", "Autonomous single- or multi-panel spatial HUD presentation"),
             ("show_circular_scanner", "HUD", "Frameless concentric rotating J.A.R.V.I.S. telemetry & classification ring"),
@@ -804,20 +1030,44 @@ class NexusConsoleWindow(QMainWindow):
             ("list_visualizations", "Lifecycle", "List active visualization IDs, states, and geometries"),
             ("get_visualization_status", "Lifecycle", "Inspect detailed state and geometry for a single viz_id"),
             ("arrange_workspace", "Layout", "Auto-tile or precisely position HUD and browser windows"),
+            ("get_application_status", "Telemetry", "Summary of running state, active visualizations, and workspace bounds"),
             ("get_octopus_status", "Telemetry", "Full Octopus status, active HUDs, screen bounds, and classic browsers"),
             ("get_active_windows", "Telemetry", "Return active floating/docked HUD and browser windows"),
             ("get_agent_connection_status", "Telemetry", "Inspect FastMCP server uptime, last tool call, and agent activity"),
             ("get_system_information", "Telemetry", "Host OS, CPU cores, memory load, display bounds, and HUD settings"),
             ("notify_user", "Alert", "Display an animated holographic J.A.R.V.I.S. toast notification"),
+            ("report_task_start", "Voice", "Initialize voice task tracking and announce task start"),
+            ("report_task_progress", "Voice", "Emit throttled context-aware progress narration"),
+            ("announce_task_summary", "Voice", "Speak intelligent final task completion summary"),
+            ("speak_update", "Voice", "Speak a custom status message via bilingual Edge TTS"),
+            ("stop_voice", "Voice", "Interrupt active speech and clear pending speech queue"),
+            ("get_voice_status", "Voice", "Inspect Edge TTS status, queue length, and voice preferences"),
+            ("evaluate_visual_context", "Visual", "Decide and retrieve contextual visual references for a topic"),
+            ("get_visual_status", "Visual", "Inspect VisualEngine settings and image cache statistics"),
+            ("get_pending_user_requests", "Agent", "Fetch pending user queries submitted from the Commander bar"),
+            ("ask_octopus_agent", "Agent", "Submit a query directly to the J.A.R.V.I.S. AgentOrchestrator"),
+            ("publish_agent_intent", "AgentIntel", "Publish or revise interpreted intent, objective, and deliverables"),
+            ("publish_execution_plan", "AgentIntel", "Publish or update user-facing execution plan steps and dependencies"),
+            ("publish_context_selected", "AgentIntel", "Report context items selected for the active task"),
+            ("publish_context_updated", "AgentIntel", "Add, update, or deactivate context items during execution"),
+            ("publish_tool_activity", "AgentIntel", "Report real MCP tool start, retry, completion, or failure by call_id"),
+            ("publish_agent_finding", "AgentIntel", "Publish evidence-backed findings with explicit verification status"),
+            ("publish_agent_progress", "AgentIntel", "Report stage transitions, step progress, and actual token usage"),
+            ("publish_agent_error", "AgentIntel", "Report execution errors and recovery actions"),
+            ("publish_agent_completion", "AgentIntel", "Publish task completion, final summary, and objective status"),
+            ("get_agent_activity_state", "AgentIntel", "Inspect live intent, plan, tools, findings, and task status"),
+            ("get_agent_context_state", "AgentIntel", "Inspect selected active/inactive context items for a task"),
+            ("get_agent_execution_plan", "AgentIntel", "Inspect current execution plan steps and notes for a task"),
         ]
-        tools_table = QTableWidget(len(tool_rows), 3)
-        tools_table.setHorizontalHeaderLabels(["MCP TOOL", "CATEGORY", "VISUAL PRESENTATION CAPABILITY"])
-        tools_table.horizontalHeader().setSectionResizeMode(2, QHeaderView.ResizeMode.Stretch)
+        self._mcp_tools_table = QTableWidget(len(tool_rows), 3)
+        self._mcp_tools_table.setHorizontalHeaderLabels(["MCP TOOL", "CATEGORY", "VISUAL PRESENTATION CAPABILITY"])
+        self._mcp_tools_table.horizontalHeader().setSectionResizeMode(2, QHeaderView.ResizeMode.Stretch)
+        self._mcp_tools_table.setAlternatingRowColors(True)
         for row_idx, (t_name, cat, desc) in enumerate(tool_rows):
-            tools_table.setItem(row_idx, 0, QTableWidgetItem(t_name))
-            tools_table.setItem(row_idx, 1, QTableWidgetItem(cat))
-            tools_table.setItem(row_idx, 2, QTableWidgetItem(desc))
-        lay.addWidget(tools_table, 1)
+            self._mcp_tools_table.setItem(row_idx, 0, QTableWidgetItem(t_name))
+            self._mcp_tools_table.setItem(row_idx, 1, QTableWidgetItem(cat))
+            self._mcp_tools_table.setItem(row_idx, 2, QTableWidgetItem(desc))
+        lay.addWidget(self._mcp_tools_table, 1)
         return page
 
     def _build_system_settings_page(self) -> QScrollArea:
@@ -909,6 +1159,10 @@ class NexusConsoleWindow(QMainWindow):
             )
         )
         m_lay.addWidget(b_toast_test)
+
+        b_perf_hud = _make_btn("OPEN DEV PERFORMANCE HUD", "primary")
+        b_perf_hud.clicked.connect(self._open_perf_profiler_hud)
+        m_lay.addWidget(b_perf_hud)
         m_lay.addStretch(1)
         left_col.addWidget(m_card)
 
@@ -926,8 +1180,9 @@ class NexusConsoleWindow(QMainWindow):
         ag_form.addWidget(_make_label("Provider", "muted"), 0, 0)
         self._combo_agent_provider = QComboBox()
         for pid, plabel in (
-            ("auto", "Auto (Env Keys / Local Ollama / MCP)"),
+            ("auto", "Auto (Env Keys / MCP)"),
             ("gemini", "Google Gemini API"),
+            ("antigravity", "Google Antigravity SDK"),
             ("openai", "OpenAI / Compatible API"),
             ("ollama", "Ollama (Local LLM)"),
             ("mcp_only", "MCP Prompt Queue Only"),
@@ -962,7 +1217,9 @@ class NexusConsoleWindow(QMainWindow):
         self._cb_agent_speak.setChecked(ags.auto_speak_reply)
         self._cb_startup_hud = QCheckBox("Show Circular J.A.R.V.I.S. Talking HUD on Startup")
         self._cb_startup_hud.setChecked(ags.show_startup_hud)
-        for cb in (self._cb_agent_hud, self._cb_agent_speak, self._cb_startup_hud):
+        self._cb_system_hud = QCheckBox("Show Top-Right Circular System Telemetry HUD (CPU/RAM/GPU)")
+        self._cb_system_hud.setChecked(ags.show_system_hud)
+        for cb in (self._cb_agent_hud, self._cb_agent_speak, self._cb_startup_hud, self._cb_system_hud):
             ag_lay.addWidget(cb)
 
         ag_btns = QHBoxLayout()
@@ -1170,27 +1427,211 @@ class NexusConsoleWindow(QMainWindow):
         vis_lay.addLayout(vis_btns)
 
         right_col.addWidget(vis_card)
+
+        # 06F // Information Preferences & Presentation Modes
+        pref_card = _make_frame("card")
+        pref_lay = QVBoxLayout(pref_card)
+        pref_lay.setContentsMargins(16, 14, 16, 14)
+        pref_lay.setSpacing(8)
+        pref_lay.addWidget(_make_label("06F // INFORMATION PREFERENCES & MODES", "tag"))
+
+        ip = self.workspace.info_preferences
+        mode_row = QHBoxLayout()
+        mode_row.setSpacing(6)
+        self._pref_mode_group = QButtonGroup(self)
+        self._pref_mode_group.setExclusive(True)
+        self._pref_mode_btns: dict[str, QPushButton] = {}
+        for m_key, m_label in (("focus", "FOCUS MODE"), ("balanced", "BALANCED MODE"), ("developer", "DEVELOPER MODE")):
+            mb = _make_btn(m_label, "chipFilter")
+            mb.setCheckable(True)
+            mb.setChecked(ip.presentation_mode == m_key)
+            mb.clicked.connect(lambda _chk=False, mk=m_key: self._apply_info_mode_preset(mk))
+            self._pref_mode_group.addButton(mb)
+            mode_row.addWidget(mb)
+            self._pref_mode_btns[m_key] = mb
+        pref_lay.addLayout(mode_row)
+
+        pref_grid = QGridLayout()
+        pref_grid.setSpacing(6)
+        self._pref_cbs: dict[str, QCheckBox] = {}
+        pref_defs = [
+            ("show_intent", "Show Agent Intent"),
+            ("show_execution_plan", "Show Execution Plan"),
+            ("show_context", "Show Selected Context"),
+            ("show_tool_activity", "Show MCP Tool Activity"),
+            ("show_tool_inputs", "Show Tool Input Summaries"),
+            ("show_tool_outputs", "Show Tool Output Summaries"),
+            ("show_findings", "Show Discovered Findings"),
+            ("show_sources", "Show Sources & Citations"),
+            ("show_performance_metrics", "Show Performance Metrics"),
+            ("show_terminal_logs", "Show Detailed Terminal Logs"),
+            ("auto_show_final_results", "Auto-Show Final Results"),
+            ("auto_open_huds", "Auto-Open Relevant HUDs"),
+            ("auto_arrange_spatial", "Auto-Arrange HUDs Spatially"),
+            ("animations_enabled", "Enable HUD Animations"),
+            ("compact_mode", "Compact Presentation"),
+        ]
+        for idx, (field_name, label) in enumerate(pref_defs):
+            cb = QCheckBox(label)
+            cb.setChecked(bool(getattr(ip, field_name, False)))
+            self._pref_cbs[field_name] = cb
+            pref_grid.addWidget(cb, idx // 2, idx % 2)
+        pref_lay.addLayout(pref_grid)
+
+        btn_save_prefs = _make_btn("APPLY & SAVE PREFERENCES", "primary")
+        btn_save_prefs.clicked.connect(self._save_info_preferences)
+        pref_lay.addWidget(btn_save_prefs)
+
+        right_col.addWidget(pref_card)
         right_col.addStretch(1)
         lay.addLayout(right_col, 1)
         scroll.setWidget(page)
         return scroll
 
+    def _build_agentops_live_page(self) -> QWidget:
+        """3-column AgentOps cockpit: Left metrics & status | Center live graph & intent | Right terminal & findings."""
+        page = QWidget()
+        lay = QHBoxLayout(page)
+        lay.setContentsMargins(0, 0, 0, 0)
+        lay.setSpacing(10)
+
+        # LEFT PANEL: Resource & Agent Metrics + Connected MCP Servers + HUD Launchers
+        left_card = _make_frame("card")
+        left_card.setFixedWidth(280)
+        ll = QVBoxLayout(left_card)
+        ll.setContentsMargins(12, 12, 12, 12)
+        ll.setSpacing(8)
+        ll.addWidget(_make_label("07A // AGENT & RESOURCE TELEMETRY", "tag"))
+
+        self._ao_lbl_task = _make_label("TASK: STANDBY", "online")
+        self._ao_lbl_task.setWordWrap(True)
+        ll.addWidget(self._ao_lbl_task)
+
+        self._ao_lbl_stage = _make_label("STAGE: IDLE · MODE: BALANCED", "muted")
+        self._ao_lbl_stage.setWordWrap(True)
+        ll.addWidget(self._ao_lbl_stage)
+
+        self._ao_lbl_metrics = _make_label("TOOLS: 0 (0 ok · 0 fail)\nFINDINGS: 0 · CONTEXT: 0", "muted")
+        self._ao_lbl_metrics.setWordWrap(True)
+        ll.addWidget(self._ao_lbl_metrics)
+
+        self._ao_lbl_servers = _make_label("MCP SERVERS: octopus (:8765)", "online")
+        self._ao_lbl_servers.setWordWrap(True)
+        ll.addWidget(self._ao_lbl_servers)
+
+        ctrl_row = QHBoxLayout()
+        self._ao_btn_pause = _make_btn("PAUSE UI", "accent")
+        self._ao_btn_pause.setCheckable(True)
+        self._ao_btn_pause.setProperty("nexusBtn", "pill")
+        self._ao_btn_pause.toggled.connect(self._toggle_agentops_pause)
+        self._ao_btn_cancel = _make_btn("STOP TASK", "danger")
+        self._ao_btn_cancel.setProperty("nexusBtn", "pill")
+        self._ao_btn_cancel.clicked.connect(self._cancel_active_agent_task)
+        ctrl_row.addWidget(self._ao_btn_pause)
+        ctrl_row.addWidget(self._ao_btn_cancel)
+        ll.addLayout(ctrl_row)
+
+        ll.addWidget(_make_label("FLOAT SPECIALIZED HUDS", "tag"))
+        for cat, lbl in (
+            ("intent", "OPEN INTENT HUD"),
+            ("execution", "OPEN EXECUTION HUD"),
+            ("context", "OPEN CONTEXT EXPLORER"),
+            ("neural_graph", "OPEN NEURAL GRAPH HUD"),
+            ("terminal", "OPEN TERMINAL HUD"),
+            ("agent_performance", "OPEN PERFORMANCE HUD"),
+        ):
+            b = _make_btn(lbl, "accent")
+            b.setProperty("nexusBtn", "pill")
+            b.clicked.connect(lambda _c=False, c=cat: self._open_intel_hud(c))
+            ll.addWidget(b)
+        ll.addStretch(1)
+        lay.addWidget(left_card)
+
+        # CENTER PANEL: Live Agent Orchestration Graph + Intent/Plan Summary
+        center_card = _make_frame("card")
+        cl = QVBoxLayout(center_card)
+        cl.setContentsMargins(12, 12, 12, 12)
+        cl.setSpacing(8)
+        ch = QHBoxLayout()
+        ch.addWidget(_make_label("07B // LIVE AGENT ORCHESTRATION GRAPH", "tag"))
+        ch.addStretch(1)
+        b_fit = _make_btn("FIT GRAPH", "accent")
+        b_fit.setProperty("nexusBtn", "pill")
+        ch.addWidget(b_fit)
+        cl.addLayout(ch)
+
+        self._ao_intent_box = _make_label("INTENT: Awaiting live agent task...", "muted")
+        self._ao_intent_box.setWordWrap(True)
+        cl.addWidget(self._ao_intent_box)
+
+        self._ao_graph = _NeuralGraphCanvas(center_card)
+        b_fit.clicked.connect(self._ao_graph.fit_to_view)
+        cl.addWidget(self._ao_graph, 1)
+
+        self._ao_node_detail = _make_label("Click any graph node to inspect its live state.", "muted")
+        self._ao_node_detail.setWordWrap(True)
+        cl.addWidget(self._ao_node_detail)
+        lay.addWidget(center_card, 1)
+
+        # RIGHT PANEL: Real-Time Execution Terminal + Findings Summary
+        right_card = _make_frame("card")
+        right_card.setFixedWidth(340)
+        rl = QVBoxLayout(right_card)
+        rl.setContentsMargins(12, 12, 12, 12)
+        rl.setSpacing(8)
+        rl.addWidget(_make_label("07C // REAL-TIME EXECUTION TERMINAL", "tag"))
+
+        self._ao_terminal = QPlainTextEdit()
+        self._ao_terminal.setReadOnly(True)
+        self._ao_terminal.setMaximumBlockCount(300)
+        rl.addWidget(self._ao_terminal, 2)
+
+        rl.addWidget(_make_label("DISCOVERED FINDINGS & CONTEXT", "tag"))
+        self._ao_findings_list = QListWidget()
+        rl.addWidget(self._ao_findings_list, 1)
+        lay.addWidget(right_card)
+
+        return page
+
     def _build_stream_dock(self) -> QFrame:
         dock = _make_frame("panel")
-        dock.setFixedWidth(250)
+        dock.setFixedWidth(275)
         lay = QVBoxLayout(dock)
         lay.setContentsMargins(12, 12, 12, 12)
         lay.setSpacing(8)
 
         lay.addWidget(_make_label("LIVE HUD & MCP STREAM", "tag"))
+
+        filter_row = QHBoxLayout()
+        filter_row.setSpacing(4)
+        self._stream_filter_group = QButtonGroup(self)
+        self._stream_filter_group.setExclusive(True)
+        for cat in ("ALL", "MCP", "HUD", "VOICE", "AGENT", "SYS"):
+            fb = _make_btn(cat, "chipFilter")
+            fb.setCheckable(True)
+            if cat == "ALL":
+                fb.setChecked(True)
+            fb.clicked.connect(lambda _chk=False, c=cat: self._set_stream_filter(c))
+            self._stream_filter_group.addButton(fb)
+            filter_row.addWidget(fb)
+        lay.addLayout(filter_row)
+
         self._stream_log = QPlainTextEdit()
         self._stream_log.setReadOnly(True)
         self._stream_log.setMaximumBlockCount(400)
         lay.addWidget(self._stream_log, 1)
 
+        btn_row = QHBoxLayout()
+        btn_row.setSpacing(6)
+        b_copy = _make_btn("COPY LOG", "accent")
+        b_copy.setProperty("nexusBtn", "pill")
+        b_copy.clicked.connect(self._copy_stream_log)
         b_clr = _make_btn("CLEAR STREAM")
-        b_clr.clicked.connect(self._stream_log.clear)
-        lay.addWidget(b_clr)
+        b_clr.setProperty("nexusBtn", "pill")
+        b_clr.clicked.connect(self._clear_stream_log)
+        btn_row.addWidget(b_copy)
+        btn_row.addWidget(b_clr)
+        lay.addLayout(btn_row)
         return dock
 
     # --- Signal Wiring & State Sync ---
@@ -1207,6 +1648,124 @@ class NexusConsoleWindow(QMainWindow):
             vc = self.workspace.voice_controller
             vc.speaking_state_changed.connect(self._on_voice_speaking_state)
             vc.voice_settings_changed.connect(self._on_voice_settings_synced)
+        ie = getattr(self.workspace, "agent_intelligence", None)
+        if ie is not None:
+            ie.task_state_updated.connect(self._on_ao_task_updated)
+            ie.terminal_entry_added.connect(self._on_ao_terminal_entry)
+            ie.neural_graph_updated.connect(self._on_ao_graph_updated)
+
+    def _apply_info_mode_preset(self, mode_key: str) -> None:
+        if mode_key in self._pref_mode_btns:
+            self._pref_mode_btns[mode_key].setChecked(True)
+        preset = InformationPreferences.for_mode(mode_key)  # type: ignore[arg-type]
+        for field_name, cb in self._pref_cbs.items():
+            cb.blockSignals(True)
+            cb.setChecked(bool(getattr(preset, field_name, False)))
+            cb.blockSignals(False)
+        self._save_info_preferences()
+
+    def _save_info_preferences(self) -> None:
+        mode_key = "balanced"
+        for k, b in self._pref_mode_btns.items():
+            if b.isChecked():
+                mode_key = k
+                break
+        data: dict[str, object] = {"presentation_mode": mode_key}
+        for field_name, cb in self._pref_cbs.items():
+            data[field_name] = cb.isChecked()
+        prefs = InformationPreferences.model_validate(data)
+        self.workspace.info_preferences = prefs
+        self.workspace.store.save_info_preferences(prefs)
+        hc = getattr(self.workspace, "hud_coordinator", None)
+        if hc is not None and hasattr(hc, "apply_preferences"):
+            hc.apply_preferences(prefs)
+        self._append_stream("HUD", f"Saved information preferences (mode={prefs.presentation_mode})")
+
+    def _toggle_agentops_pause(self, paused: bool) -> None:
+        self._ao_btn_pause.setText("RESUME UI" if paused else "PAUSE UI")
+        ie = getattr(self.workspace, "agent_intelligence", None)
+        if ie is not None:
+            ie.set_paused(paused)
+
+    def _cancel_active_agent_task(self) -> None:
+        ie = getattr(self.workspace, "agent_intelligence", None)
+        ao = self.workspace.agent_orchestrator
+        tid = ie.active_task_id if ie is not None else ""
+        if ao is not None and tid:
+            ao.cancel(tid)
+            self._append_stream("AGENT", f"Requested cancellation for {tid}")
+
+    def _open_intel_hud(self, category: str) -> None:
+        hc = getattr(self.workspace, "hud_coordinator", None)
+        if hc is None:
+            return
+        hud = hc.get_hud(category, create=True)
+        if hud is not None:
+            ie = getattr(self.workspace, "agent_intelligence", None)
+            if ie is not None:
+                snap = ie.get_task_snapshot()
+                if snap:
+                    if category == "intent" and snap.get("intent"):
+                        hud.update_intent(snap["intent"], task_status=str(snap.get("status") or "running"))
+                    elif category == "execution":
+                        hud.update_from_task(snap)
+                    elif category == "context":
+                        hud.set_context_items(snap.get("context_items") or [], task_id=snap["task_id"])
+                    elif category == "neural_graph":
+                        g = ie.build_neural_graph()
+                        if g:
+                            hud.update_graph(g, immediate=True)
+                    elif category == "terminal":
+                        hud.set_entries(ie.get_terminal_entries(), task_id=snap["task_id"])
+                    elif category == "agent_performance":
+                        hud.update_from_task(snap, include_gpu=True)
+            hud.animated_show()
+            hud.raise_()
+
+    @Slot(str, dict)
+    def _on_ao_task_updated(self, task_id: str, task: dict) -> None:
+        status = str(task.get("status") or "running").upper()
+        stage = str(task.get("stage") or "running").upper()
+        mode = self.workspace.info_preferences.presentation_mode.upper()
+        self._ao_lbl_task.setText(f"TASK: {task_id} [{status}]")
+        self._ao_lbl_stage.setText(f"STAGE: {stage} · MODE: {mode}")
+        tools = task.get("tool_calls") or []
+        ctx = [c for c in (task.get("context_items") or []) if c.get("active", True)]
+        finds = task.get("findings") or []
+        self._ao_lbl_metrics.setText(
+            f"TOOLS: {len(tools)} ({task.get('tool_success_count', 0)} ok · {task.get('tool_failure_count', 0)} fail)\n"
+            f"FINDINGS: {len(finds)} · ACTIVE CONTEXT: {len(ctx)}"
+        )
+        srvs = ", ".join(task.get("connected_servers") or ["octopus"])
+        self._ao_lbl_servers.setText(f"MCP SERVERS: {srvs}")
+
+        intent = task.get("intent") or {}
+        if intent:
+            self._ao_intent_box.setText(
+                f"INTENT [{str(intent.get('category', '')).upper()}]: {intent.get('interpreted_intent', '')} "
+                f"· OBJECTIVE: {intent.get('main_objective', '')}"
+            )
+        self._ao_findings_list.clear()
+        for f in finds[-10:]:
+            self._ao_findings_list.addItem(f"[{f.get('verification_status')}] {f.get('title')}")
+        for c in ctx[-6:]:
+            self._ao_findings_list.addItem(f"[CTX:{c.get('source_type')}] {c.get('source_name')}")
+
+    @Slot(str, dict)
+    def _on_ao_terminal_entry(self, _task_id: str, entry: dict) -> None:
+        self._ao_terminal.appendPlainText(
+            f"{entry.get('timestamp', '')}  {str(entry.get('level', 'INFO')):<7} {entry.get('message', '')}"
+        )
+
+    @Slot(str, dict)
+    def _on_ao_graph_updated(self, _task_id: str, graph: dict) -> None:
+        self._ao_graph.set_graph(
+            graph.get("nodes") or [],
+            graph.get("edges") or [],
+            on_select=lambda n: self._ao_node_detail.setText(
+                f"◈ {n.get('label')} [{str(n.get('status', '')).upper()}]: {n.get('detail', '')}"
+            ),
+        )
 
     def _switch_page(self, index: int) -> None:
         self._stack.setCurrentIndex(index)
@@ -1224,6 +1783,11 @@ class NexusConsoleWindow(QMainWindow):
             self._lbl_brand_sub.setVisible(False)
             self._lbl_nav_head.setVisible(False)
             self._lbl_side_tele.setVisible(False)
+            self._lbl_side_cpu.setVisible(False)
+            self._lbl_side_ram.setVisible(False)
+            self._lbl_side_viz.setVisible(False)
+            self._lbl_side_browsers.setVisible(False)
+            self._lbl_side_mcp.setVisible(False)
             for btn, _full, short in self._nav_buttons:
                 btn.setText(short)
         else:
@@ -1233,6 +1797,11 @@ class NexusConsoleWindow(QMainWindow):
             self._lbl_brand_sub.setVisible(True)
             self._lbl_nav_head.setVisible(True)
             self._lbl_side_tele.setVisible(True)
+            self._lbl_side_cpu.setVisible(True)
+            self._lbl_side_ram.setVisible(True)
+            self._lbl_side_viz.setVisible(True)
+            self._lbl_side_browsers.setVisible(True)
+            self._lbl_side_mcp.setVisible(True)
             for btn, full, _short in self._nav_buttons:
                 btn.setText(full)
 
@@ -1249,8 +1818,37 @@ class NexusConsoleWindow(QMainWindow):
 
     def _update_clock(self) -> None:
         self._lbl_clock.setText(datetime.now().strftime("%H:%M:%S"))
+        self._tele_tick += 1
+        if self._tele_tick % 2 == 1:
+            cpu = self._cpu_sampler.sample()
+            ram_pct, _used_gb, _total_gb = _sample_ram()
+            self._lbl_side_cpu.setText(f"HOST CPU: {int(round(cpu))}%")
+            self._bar_side_cpu.setValue(int(round(cpu)))
+            self._lbl_side_ram.setText(f"HOST RAM: {int(round(ram_pct))}%")
+            self._bar_side_ram.setValue(int(round(ram_pct)))
         if self._stack.currentIndex() == 5:
             self._refresh_system_monitor()
+
+    def _toggle_system_stats_hud(self) -> None:
+        sh = self.workspace.system_stats_hud
+        if sh is None:
+            return
+        if sh.isVisible():
+            sh.hide()
+            self._append_stream("HUD", "Hid top-right system telemetry HUD")
+        else:
+            sh.snap_to_top_right()
+            sh.show()
+            sh.raise_()
+            self._append_stream("HUD", "Shown top-right system telemetry HUD")
+
+    def eventFilter(self, watched, event) -> bool:
+        cb = self._clickable_cards.get(watched)
+        if cb is not None and event.type() == QEvent.Type.MouseButtonRelease:
+            if event.button() == Qt.MouseButton.LeftButton:
+                cb()
+                return True
+        return super().eventFilter(watched, event)
 
     def _refresh_system_monitor(self) -> None:
         mem_pct = 0
@@ -1289,6 +1887,16 @@ class NexusConsoleWindow(QMainWindow):
             f"{self.bridge.total_mcp_calls} CALLS · LAST: {self.bridge.last_mcp_tool}"
         )
 
+    def _open_perf_profiler_hud(self) -> None:
+        if getattr(self, "_dev_perf_hud", None) is None:
+            from octopus.core.performance_manager import PerformanceManager
+            from octopus.monitoring.performance_profiler import PerformanceProfilerHud
+
+            pm = self.workspace.performance_manager or PerformanceManager()
+            self._dev_perf_hud = PerformanceProfilerHud(pm)
+        self._dev_perf_hud.show()
+        self._dev_perf_hud.raise_()
+
     def _save_hud_settings(self) -> None:
         updated = HudSettings(
             theme=self._current_theme.name,
@@ -1299,6 +1907,8 @@ class NexusConsoleWindow(QMainWindow):
             always_on_top_default=self._cb_aot.isChecked(),
             low_gpu_mode=self._cb_low_gpu.isChecked(),
         )
+        if self.workspace.system_stats_hud is not None:
+            self.workspace.system_stats_hud.set_low_gpu_mode(updated.low_gpu_mode)
         self.viz_manager.apply_hud_settings(updated)
         self._append_stream("HUD", f"Saved holographic settings (opacity={updated.glass_opacity})")
 
@@ -1340,8 +1950,14 @@ class NexusConsoleWindow(QMainWindow):
             auto_project_hud=self._cb_agent_hud.isChecked(),
             auto_speak_reply=self._cb_agent_speak.isChecked(),
             show_startup_hud=self._cb_startup_hud.isChecked(),
+            show_system_hud=self._cb_system_hud.isChecked(),
         )
         self.workspace.agent_settings = settings
+        if self.workspace.system_stats_hud is not None:
+            if settings.show_system_hud:
+                self.workspace.system_stats_hud.show()
+            else:
+                self.workspace.system_stats_hud.hide()
         if self.workspace.agent_orchestrator is not None:
             self.workspace.agent_orchestrator.apply_settings(settings, persist=True)
         else:
@@ -1585,15 +2201,52 @@ class NexusConsoleWindow(QMainWindow):
         if vid:
             self.viz_manager.close_visualization(viz_id=vid)
 
+    @staticmethod
+    def _stream_matches_filter(tag: str, flt: str) -> bool:
+        if flt == "ALL":
+            return True
+        up = tag.upper()
+        if flt == "MCP":
+            return up in {"FASTMCP", "MCP", "PLAN"}
+        if flt == "HUD":
+            return up in {"HUD", "VISUAL", "SHOT"}
+        if flt == "VOICE":
+            return up == "VOICE"
+        if flt == "AGENT":
+            return up in {"AGENT", "SEARCH", "EXPLORE"}
+        if flt == "SYS":
+            return up in {"SYS", "WARN", "ERROR", "INFO"}
+        return up == flt
+
+    def _set_stream_filter(self, flt: str) -> None:
+        self._stream_filter = flt
+        self._stream_log.clear()
+        for ts, tag, message in self._stream_entries:
+            if self._stream_matches_filter(tag, flt):
+                self._stream_log.appendPlainText(f"[{ts}] [{tag}] {message}")
+
+    def _copy_stream_log(self) -> None:
+        cb = QApplication.clipboard()
+        if cb is not None:
+            cb.setText(self._stream_log.toPlainText())
+
+    def _clear_stream_log(self) -> None:
+        self._stream_entries.clear()
+        self._stream_log.clear()
+
     @Slot(str, str)
     def _append_stream(self, tag: str, message: str) -> None:
         ts = datetime.now().strftime("%H:%M:%S")
-        self._stream_log.appendPlainText(f"[{ts}] [{tag}] {message}")
+        self._stream_entries.append((ts, tag, message))
+        if len(self._stream_entries) > 400:
+            self._stream_entries = self._stream_entries[-400:]
+        if self._stream_matches_filter(tag, self._stream_filter):
+            self._stream_log.appendPlainText(f"[{ts}] [{tag}] {message}")
 
     @Slot(str, str, int)
     def _on_mcp_call_recorded(self, action: str, summary: str, total: int) -> None:
         self._btn_mcp_pill.setText(
-            f"● MCP :{self.workspace.config.mcp_port} | {total}"
+            f"● :{self.workspace.config.mcp_port} · {total}"
         )
         self._kpi_mcp_val.setText(f"{total} CALLS")
         self._kpi_mcp_sub.setText(f"LAST: {action.upper()}")
@@ -1603,11 +2256,11 @@ class NexusConsoleWindow(QMainWindow):
         if running:
             self._lbl_side_mcp.setText(f"● FASTMCP :{self.workspace.config.mcp_port} ONLINE")
             self._btn_mcp_pill.setText(
-                f"● MCP :{self.workspace.config.mcp_port} | {self.bridge.total_mcp_calls}"
+                f"● :{self.workspace.config.mcp_port} · {self.bridge.total_mcp_calls}"
             )
         else:
             self._lbl_side_mcp.setText("● FASTMCP OFFLINE")
-            self._btn_mcp_pill.setText("● MCP OFFLINE")
+            self._btn_mcp_pill.setText("● OFFLINE")
 
     def _refresh_all_metrics(self) -> None:
         records = self.viz_manager.list_records()
@@ -1632,12 +2285,21 @@ class NexusConsoleWindow(QMainWindow):
         self._viz_table.setRowCount(len(records))
         for row_idx, rec in enumerate(records):
             geo = f"{rec.geometry.x},{rec.geometry.y},{rec.geometry.width},{rec.geometry.height}"
+            flags = []
+            if rec.pinned:
+                flags.append("PIN")
+            if rec.click_through:
+                flags.append("PASS")
+            if getattr(self.viz_manager._windows.get(rec.viz_id), "is_collapsed", False):
+                flags.append("MIN")
+            state_str = " · ".join(flags) if flags else "ACTIVE"
             self._viz_table.setItem(row_idx, 0, QTableWidgetItem(rec.viz_id))
             self._viz_table.setItem(row_idx, 1, QTableWidgetItem(rec.viz_type))
             self._viz_table.setItem(row_idx, 2, QTableWidgetItem(rec.title))
             self._viz_table.setItem(row_idx, 3, QTableWidgetItem(rec.window_mode))
-            self._viz_table.setItem(row_idx, 4, QTableWidgetItem(f"v{rec.version}"))
-            self._viz_table.setItem(row_idx, 5, QTableWidgetItem(geo))
+            self._viz_table.setItem(row_idx, 4, QTableWidgetItem(state_str))
+            self._viz_table.setItem(row_idx, 5, QTableWidgetItem(f"v{rec.version}"))
+            self._viz_table.setItem(row_idx, 6, QTableWidgetItem(geo))
 
     def _on_viz_table_double_click(self, row: int, _col: int) -> None:
         item = self._viz_table.item(row, 0)
@@ -1678,6 +2340,8 @@ class NexusConsoleWindow(QMainWindow):
 
         use_custom_csv = self._layout_combo.currentIndex() > 0
         if use_custom_csv:
+            import pandas as pd
+
             csv_path = self.workspace.store.layout_csv_path(self._layout_combo.currentText())
             data1 = pd.read_csv(csv_path)
             has_explicit_csv_geo = True
@@ -1709,7 +2373,7 @@ class NexusConsoleWindow(QMainWindow):
                 defaults["name"].append("g-images")
                 defaults["url"].append("https://www.google.com/search?tbm=isch&q={query}")
                 defaults["geometry"].append("auto")
-            data1 = pd.DataFrame(defaults)
+            data1 = defaults
             has_explicit_csv_geo = False
 
         self.workspace.url_templates = [str(u).strip() for u in data1["url"]]
@@ -1759,7 +2423,6 @@ class NexusConsoleWindow(QMainWindow):
                 w.show()
                 w.raise_()
                 w.activateWindow()
-                time.sleep(0.01)
 
         self.ensure_commander_hud()
         self._refresh_all_metrics()
@@ -1772,6 +2435,44 @@ class NexusConsoleWindow(QMainWindow):
         query = self._quick_search_input.text().strip()
         if query:
             self._run_query(query)
+
+    def _on_quick_ask_ai(self) -> None:
+        query = self._quick_search_input.text().strip()
+        if not query:
+            self._quick_search_input.setFocus()
+            return
+        ao = self.workspace.agent_orchestrator
+        if ao is not None:
+            ao.ask(query, source="console")
+            self.workspace.store.add_search_query(query, mode="agent")
+            self._append_stream("AGENT", query)
+            self._refresh_all_metrics()
+        else:
+            self._run_query(query)
+
+    def _filter_history_list(self, text: str) -> None:
+        needle = text.strip().lower()
+        for i in range(self._history_list.count()):
+            item = self._history_list.item(i)
+            item.setHidden(bool(needle) and needle not in item.text().lower())
+
+    def _filter_bookmark_list(self, text: str) -> None:
+        needle = text.strip().lower()
+        for i in range(self._bm_list.count()):
+            item = self._bm_list.item(i)
+            item.setHidden(bool(needle) and needle not in item.text().lower())
+
+    def _filter_mcp_tools(self, text: str) -> None:
+        needle = text.strip().lower()
+        for row in range(self._mcp_tools_table.rowCount()):
+            match = not needle
+            if needle:
+                for col in range(3):
+                    it = self._mcp_tools_table.item(row, col)
+                    if it and needle in it.text().lower():
+                        match = True
+                        break
+            self._mcp_tools_table.setRowHidden(row, not match)
 
     def _run_query(self, query: str) -> None:
         if not self.workspace.primary_browsers:
@@ -2194,7 +2895,94 @@ class NexusConsoleWindow(QMainWindow):
                 {"viz_type": kind, "title": title, "payload": payload},
             )
 
+    def _hide_huds_for_console(self) -> None:
+        """Hide active floating HUDs and top-right system telemetry while Console is open."""
+        for vid, win in list(self.viz_manager._windows.items()):
+            rec = self.viz_manager._records.get(vid)
+            if rec is not None and rec.window_mode != "floating":
+                continue
+            try:
+                if win.isVisible():
+                    self._console_hidden_viz_ids.add(vid)
+                    if hasattr(win, "animated_hide"):
+                        win.animated_hide()
+                    else:
+                        win.hide()
+            except RuntimeError:
+                pass
+        hc = getattr(self.workspace, "hud_coordinator", None)
+        if hc is not None:
+            for cat, hud in list(getattr(hc, "_huds", {}).items()):
+                try:
+                    if hud.isVisible():
+                        self._console_hidden_native_huds.add(cat)
+                        hud.hide()
+                except RuntimeError:
+                    pass
+        stats_hud = self.workspace.system_stats_hud
+        if stats_hud is not None:
+            try:
+                if stats_hud.isVisible():
+                    self._stats_hud_hidden_by_console = True
+                    stats_hud.hide()
+            except RuntimeError:
+                pass
+
+    def _restore_huds_from_console(self) -> None:
+        """Restore floating HUDs that were hidden when the Console was opened."""
+        for vid in list(self._console_hidden_viz_ids):
+            win = self.viz_manager._windows.get(vid)
+            if win is not None:
+                try:
+                    if hasattr(win, "animated_show"):
+                        win.animated_show()
+                    else:
+                        win.show()
+                except RuntimeError:
+                    pass
+        self._console_hidden_viz_ids.clear()
+        hc = getattr(self.workspace, "hud_coordinator", None)
+        if hc is not None:
+            for cat in list(self._console_hidden_native_huds):
+                hud = getattr(hc, "_huds", {}).get(cat)
+                if hud is not None:
+                    try:
+                        hud.show()
+                    except RuntimeError:
+                        pass
+        self._console_hidden_native_huds.clear()
+        if self._stats_hud_hidden_by_console:
+            self._stats_hud_hidden_by_console = False
+            stats_hud = self.workspace.system_stats_hud
+            if stats_hud is not None and self.workspace.agent_settings.show_system_hud:
+                try:
+                    stats_hud.show()
+                except RuntimeError:
+                    pass
+
+    def showEvent(self, event) -> None:
+        super().showEvent(event)
+        self._hide_huds_for_console()
+
+    def hideEvent(self, event) -> None:
+        self._restore_huds_from_console()
+        super().hideEvent(event)
+
+    def changeEvent(self, event) -> None:
+        if event.type() == QEvent.Type.WindowStateChange:
+            if self.isMinimized():
+                self._restore_huds_from_console()
+            elif self.isVisible():
+                self._hide_huds_for_console()
+        super().changeEvent(event)
+
     def closeEvent(self, event) -> None:
+        if self.workspace.commander_window is not None:
+            # Keep Console reusable from Commander's CONSOLE button; hiding restores HUDs
+            event.ignore()
+            self.hide()
+            return
+        self._restore_huds_from_console()
         if self.workspace.visual_engine is not None and hasattr(self, "_console_visual_gallery"):
             self.workspace.visual_engine.unregister_gallery("*", self._console_visual_gallery)
         self.workspace.console_window = None

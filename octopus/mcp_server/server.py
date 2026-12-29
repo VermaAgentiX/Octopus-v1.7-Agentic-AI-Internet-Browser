@@ -26,7 +26,7 @@ class McpServerRunner:
         self._started_event = threading.Event()
         self.last_error: Optional[str] = None
 
-    def start(self) -> None:
+    def start(self, *, wait: bool = True) -> None:
         if self._thread is not None and self._thread.is_alive():
             return
         self._started_event.clear()
@@ -36,7 +36,8 @@ class McpServerRunner:
             daemon=True,
         )
         self._thread.start()
-        self._started_event.wait(timeout=3.0)
+        if wait:
+            self._started_event.wait(timeout=3.0)
 
     def _run_thread(self) -> None:
         self._loop = asyncio.new_event_loop()

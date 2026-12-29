@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import concurrent.futures
 import re
 from html.parser import HTMLParser
 from typing import Any, Callable, Iterable, Optional
@@ -11,6 +12,7 @@ import httpx
 from pydantic import BaseModel, Field
 
 from octopus.config import ALLOWED_WEB_SCHEMES
+from octopus.core.async_manager import AsyncManager
 
 SUPPORTED_IMAGE_CONTENT_TYPES = frozenset(
     {
@@ -258,12 +260,13 @@ HttpGetFn = Callable[[str, dict[str, Any], float], httpx.Response]
 
 
 def _default_http_get(url: str, params: dict[str, Any], timeout: float) -> httpx.Response:
-    with httpx.Client(
+    client = AsyncManager.global_instance().http_client(timeout_sec=timeout)
+    return client.get(
+        url,
+        params=params,
         timeout=timeout,
-        follow_redirects=True,
         headers={"User-Agent": _USER_AGENT, "Accept": "application/json,text/html,*/*"},
-    ) as client:
-        return client.get(url, params=params)
+    )
 
 
 class ImageSearchClient:
@@ -297,30 +300,34 @@ class ImageSearchClient:
         if existing_results:
             collected.extend(extract_images_from_search_results(existing_results))
 
-        # Priority 2: Images from relevant web pages (if provided & robots permit)
+        # Priority 2: Images from relevant web pages (fetched in parallel)
         if len(collected) < cap and page_urls:
-            for page_url in page_urls[:3]:
-                collected.extend(self._fetch_page_images(page_url))
+            urls_to_fetch = list(page_urls[:3])
+            if len(urls_to_fetch) == 1:
+                collected.extend(self._fetch_page_images(urls_to_fetch[0]))
                 collected = deduplicate_images(collected)
-                if len(collected) >= cap:
-                    break
+            else:
+                with concurrent.futures.ThreadPoolExecutor(max_workers=len(urls_to_fetch)) as pool:
+                    for imgs in pool.map(self._fetch_page_images, urls_to_fetch):
+                        collected.extend(imgs)
+                collected = deduplicate_images(collected)
 
-        # Priority 3: Reputable open image APIs (Wikipedia PageImages -> Wikimedia Commons -> Openverse)
+        # Priority 3: Reputable open image APIs in parallel (Wikipedia + Wikimedia + Openverse)
         for query in queries:
             q = " ".join((query or "").split())
             if not q:
                 continue
             if len(deduplicate_images(collected)) >= cap:
                 break
-            collected.extend(self._search_wikipedia(q, limit=cap))
-            collected = deduplicate_images(collected)
-            if len(collected) >= cap:
-                break
-            collected.extend(self._search_wikimedia_commons(q, limit=cap))
-            collected = deduplicate_images(collected)
-            if len(collected) >= cap:
-                break
-            collected.extend(self._search_openverse(q, limit=cap))
+            with concurrent.futures.ThreadPoolExecutor(max_workers=3) as pool:
+                f_wiki = pool.submit(self._search_wikipedia, q, cap)
+                f_commons = pool.submit(self._search_wikimedia_commons, q, cap)
+                f_open = pool.submit(self._search_openverse, q, cap)
+                for fut in (f_wiki, f_commons, f_open):
+                    try:
+                        collected.extend(fut.result())
+                    except Exception:
+                        pass
             collected = deduplicate_images(collected)
 
         return deduplicate_images(collected)[:cap]
