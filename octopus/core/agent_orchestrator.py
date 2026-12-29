@@ -1,7 +1,9 @@
-"""Autonomous AI Agent Orchestrator connecting Commander searchbar to Gemini, OpenAI, Ollama, and MCP."""
+"""Progressive streaming AI Agent Orchestrator with Antigravity SDK, Gemini, OpenAI, and MCP."""
 
 from __future__ import annotations
 
+import asyncio
+import concurrent.futures
 import json
 import os
 import re
@@ -10,17 +12,27 @@ import uuid
 from datetime import datetime, timezone
 from typing import Any, Callable, Optional
 
-import httpx
 from PySide6.QtCore import QObject, Signal
 
 from octopus.bridge.qt_bridge import GuiCommandBridge
+from octopus.core.async_manager import AsyncManager
+from octopus.core.context_manager import ContextManager
+from octopus.core.event_bus import EventBus
+from octopus.core.intent_router import IntentClassification, IntentRouter
 from octopus.core.models import AgentSettings, PresentVisualizationRequest
+from octopus.core.performance_manager import PerformanceManager
+from octopus.core.search_service import SearchService
 from octopus.core.storage import StateStore
-from octopus.voice.speech_queue import SpeechPriority
+from octopus.presentation.hud_router import HUDPresentationRouter
+from octopus.presentation.information_engine import InformationPresentationEngine
 
 LLMCallerFn = Callable[[str, str, AgentSettings], str]
 
 _JSON_FENCE_RE = re.compile(r"```(?:json)?\s*([\s\S]*?)\s*```", flags=re.IGNORECASE)
+_THINK_TAG_RE = re.compile(
+    r"<(?:think|thought|reasoning|scratchpad)\b[^>]*>[\s\S]*?</(?:think|thought|reasoning|scratchpad)>",
+    flags=re.IGNORECASE,
+)
 
 _SYSTEM_PROMPT = """You are J.A.R.V.I.S., the AI intelligence core of Octopus Spatial HUD.
 Respond to the user's question with a concise spoken summary AND structured spatial HUD panels.
@@ -62,10 +74,21 @@ Zones: "center", "top_left", "top_center", "top_right", "left", "right", "bottom
 Pick 1 to 4 complementary, visually diverse panels appropriate to the question (avoid returning only "information" when a diagram, comparison, chart, timeline, or knowledge_graph fits better).
 """
 
+_STREAM_TEXT_PROMPT = """You are J.A.R.V.I.S., the intelligent AI assistant for Octopus HUD.
+Provide a crisp, structured, factual Markdown answer directly to the user's request.
+- Lead immediately with the core answer or key findings (never expose internal reasoning).
+- Use concise headings, bullet points, comparison tables, or fenced code/mermaid blocks when helpful.
+- If verified search sources are supplied in context, cite them accurately without inventing URLs or numbers.
+"""
+
+
+def _strip_private_thoughts(text: str) -> str:
+    return _THINK_TAG_RE.sub("", text or "").strip()
+
 
 def _extract_json_object(raw_text: str) -> dict[str, Any] | None:
     """Extract a JSON object from raw LLM output, stripping optional code fences."""
-    cleaned = (raw_text or "").strip()
+    cleaned = _strip_private_thoughts(raw_text)
     if not cleaned:
         return None
     fence = _JSON_FENCE_RE.search(cleaned)
@@ -87,13 +110,20 @@ def _extract_json_object(raw_text: str) -> dict[str, Any] | None:
 
 
 class AgentOrchestrator(QObject):
-    """Handles searchbar agent queries via Gemini / OpenAI / Ollama or MCP prompt queue."""
+    """Handles progressive streaming agent queries via Antigravity, Gemini, OpenAI, or MCP."""
 
-    query_started = Signal(str, str)          # req_id, query
-    query_finished = Signal(str, dict)        # req_id, result
-    query_failed = Signal(str, str)           # req_id, error
-    agent_log = Signal(str, str)              # tag, message
-    settings_changed = Signal(object)         # AgentSettings
+    query_started = Signal(str, str)              # req_id, query
+    query_intent_ready = Signal(str, dict)        # req_id, IntentClassification dict
+    query_status_changed = Signal(str, str, str)  # req_id, status_msg, stage
+    partial_text_received = Signal(str, str, str) # req_id, chunk, accumulated
+    sources_received = Signal(str, list)          # req_id, sources
+    structured_data_received = Signal(str, dict)  # req_id, presentation bundle summary
+    tool_activity_received = Signal(str, dict)    # req_id, tool event dict
+    query_finished = Signal(str, dict)            # req_id, result
+    query_failed = Signal(str, str)               # req_id, error
+    query_cancelled = Signal(str)                 # req_id
+    agent_log = Signal(str, str)                  # tag, message
+    settings_changed = Signal(object)             # AgentSettings
 
     def __init__(
         self,
@@ -102,6 +132,12 @@ class AgentOrchestrator(QObject):
         *,
         voice_controller: Any = None,
         visual_engine: Any = None,
+        event_bus: Optional[EventBus] = None,
+        performance_manager: Optional[PerformanceManager] = None,
+        async_manager: Optional[AsyncManager] = None,
+        context_manager: Optional[ContextManager] = None,
+        intent_router: Optional[IntentRouter] = None,
+        search_service: Optional[SearchService] = None,
         llm_caller: Optional[LLMCallerFn] = None,
         parent: QObject | None = None,
     ) -> None:
@@ -110,11 +146,21 @@ class AgentOrchestrator(QObject):
         self.bridge = bridge
         self.voice_controller = voice_controller
         self.visual_engine = visual_engine
+        self.event_bus = event_bus or EventBus(self)
+        self.perf = performance_manager or PerformanceManager(self)
+        self.async_mgr = async_manager or AsyncManager.global_instance()
+        self.context_mgr = context_manager or ContextManager()
+        self.intent_router = intent_router or IntentRouter()
+        self.search_service = search_service or SearchService(async_manager=self.async_mgr)
+        self.presentation_engine = InformationPresentationEngine()
+        self.hud_router = HUDPresentationRouter()
         self._llm_caller = llm_caller
         self.settings: AgentSettings = store.load_agent_settings()
 
         self._queue_lock = threading.Lock()
         self._pending_requests: list[dict[str, Any]] = []
+        self._request_records: dict[str, dict[str, Any]] = {}
+        self._cancel_flags: dict[str, threading.Event] = {}
 
     def apply_settings(self, settings: AgentSettings, *, persist: bool = True) -> None:
         self.settings = settings
@@ -149,7 +195,7 @@ class AgentOrchestrator(QObject):
         return items
 
     def resolve_provider(self) -> tuple[str, str, str, str]:
-        """Return (provider, api_key, model, base_url) using settings + environment."""
+        """Return (provider, api_key, model, base_url) without slow network probes or Ollama fallback."""
         s = self.settings
         prov = s.provider
         key = (s.api_key or "").strip()
@@ -169,17 +215,16 @@ class AgentOrchestrator(QObject):
             elif key:
                 prov = "gemini"
             else:
-                # Check if local Ollama is reachable
-                ollama_url = (s.base_url or "http://127.0.0.1:11434").rstrip("/")
-                try:
-                    resp = httpx.get(f"{ollama_url}/api/tags", timeout=1.0)
-                    if resp.status_code == 200:
-                        prov = "ollama"
-                    else:
-                        prov = "mcp_only"
-                except Exception:
-                    prov = "mcp_only"
+                prov = "mcp_only"
 
+        if prov == "antigravity":
+            resolved_key = key or os.environ.get("GEMINI_API_KEY") or os.environ.get("GOOGLE_API_KEY") or ""
+            return (
+                "antigravity",
+                resolved_key,
+                (s.model or "").strip(),
+                (s.base_url or "").strip(),
+            )
         if prov == "gemini":
             resolved_key = key or os.environ.get("GEMINI_API_KEY") or os.environ.get("GOOGLE_API_KEY") or ""
             return (
@@ -205,60 +250,262 @@ class AgentOrchestrator(QObject):
             )
         return ("mcp_only", "", "", "")
 
-    def ask(self, query: str, *, source: str = "searchbar") -> str:
-        """Asynchronously answer a user question via configured LLM or MCP queue."""
+    def ask(
+        self,
+        query: str,
+        *,
+        source: str = "searchbar",
+        session_id: str | None = None,
+    ) -> str:
+        """Immediately classify intent, emit FUI status, and run progressive execution off the GUI thread."""
         cleaned = (query or "").strip()
         req_id = f"ask-{uuid.uuid4().hex[:8]}"
         if not cleaned:
             return req_id
 
-        self.store.add_search_query(cleaned, mode="agent_ask")
-        self.query_started.emit(req_id, cleaned)
-        self.agent_log.emit("AGENT", f"Query received: {cleaned}")
+        sid = session_id or self.context_mgr.active_session_id
+        self.perf.begin_query(req_id, cleaned)
+        cancel_flag = threading.Event()
 
-        thread = threading.Thread(
-            target=self._run_ask_worker,
-            args=(req_id, cleaned, source),
-            name=f"OctopusAgent-{req_id}",
-            daemon=True,
+        with self._queue_lock:
+            self._cancel_flags[req_id] = cancel_flag
+            self._request_records[req_id] = {
+                "query": cleaned,
+                "source": source,
+                "session_id": sid,
+            }
+
+        self.perf.mark_event(req_id, "submission_feedback_at")
+        self.query_started.emit(req_id, cleaned)
+        self.event_bus.publish(
+            "query.submitted",
+            {"query": cleaned, "source": source, "session_id": sid},
+            request_id=req_id,
         )
-        thread.start()
+
+        intent = self.intent_router.classify(cleaned)
+        intent_dict = {
+            "category": intent.category,
+            "execution_mode": intent.execution_mode,
+            "recommended_huds": list(intent.recommended_huds),
+            "needs_web_search": intent.needs_web_search,
+            "needs_images": intent.needs_images,
+            "compact_only": intent.compact_only,
+            "entities": list(intent.entities),
+            "confidence": intent.confidence,
+        }
+        self.perf.mark_event(req_id, "intent_classified_at")
+        self.perf.mark_event(req_id, "first_status_at")
+        self.query_intent_ready.emit(req_id, intent_dict)
+        self.event_bus.publish("query.intent", intent_dict, request_id=req_id)
+        self.query_status_changed.emit(
+            req_id,
+            f"Intent: {intent.category.upper()} · Mode: {intent.execution_mode}",
+            "intent",
+        )
+        self.event_bus.publish(
+            "agent.status",
+            {"stage": "intent", "message": f"Category: {intent.category} | Mode: {intent.execution_mode}"},
+            request_id=req_id,
+        )
+
+        self.context_mgr.add_turn(
+            "user",
+            cleaned,
+            session_id=sid,
+            intent_category=intent.category,
+            entities=intent.entities,
+        )
+        self.async_mgr.submit(
+            self.store.add_search_query, cleaned, mode="agent_ask", task_id=f"hist-{req_id}"
+        )
+        self.agent_log.emit("AGENT", f"[{intent.category}] {cleaned}")
+
+        self.async_mgr.submit(
+            self._run_ask_worker,
+            req_id,
+            cleaned,
+            source,
+            sid,
+            intent,
+            cancel_flag,
+            task_id=req_id,
+        )
         return req_id
 
-    def _run_ask_worker(self, req_id: str, query: str, source: str) -> None:
+    def cancel(self, req_id: str) -> bool:
+        """Cancel an active request cleanly."""
+        with self._queue_lock:
+            ev = self._cancel_flags.get(req_id)
+        if ev is None:
+            return False
+        ev.set()
+        self.async_mgr.cancel(req_id)
+        self.perf.mark_event(req_id, "final_response_at", status="cancelled")
+        self.query_cancelled.emit(req_id)
+        self.event_bus.publish("agent.cancelled", {"request_id": req_id}, request_id=req_id)
+        self.agent_log.emit("AGENT", f"Cancelled request {req_id}")
+        return True
+
+    def retry(self, req_id: str) -> str | None:
+        with self._queue_lock:
+            rec = self._request_records.get(req_id)
+        if not rec:
+            return None
+        return self.ask(rec["query"], source=rec["source"], session_id=rec["session_id"])
+
+    def continue_task(self, req_id: str, instruction: str = "Continue and expand with key details.") -> str | None:
+        with self._queue_lock:
+            rec = self._request_records.get(req_id)
+        if not rec:
+            return None
+        follow = f"Regarding '{rec['query']}': {instruction}"
+        return self.ask(follow, source="continue", session_id=rec["session_id"])
+
+    def _run_ask_worker(
+        self,
+        req_id: str,
+        query: str,
+        source: str,
+        session_id: str,
+        intent: IntentClassification,
+        cancel_flag: threading.Event,
+    ) -> None:
         try:
+            if cancel_flag.is_set():
+                return
+
+            if (
+                intent.category == "system_monitoring"
+                and self._llm_caller is None
+                and self.settings.provider in {"auto", "mcp_only"}
+                and not (
+                    os.environ.get("GEMINI_API_KEY")
+                    or os.environ.get("GOOGLE_API_KEY")
+                    or os.environ.get("OPENAI_API_KEY")
+                )
+            ):
+                result = self._handle_local_system_monitoring(req_id, query, intent)
+                self.query_finished.emit(req_id, result)
+                return
+
             if self._llm_caller is not None:
                 provider = self.settings.provider if self.settings.provider != "mcp_only" else "custom"
-                raw_reply = self._llm_caller(_SYSTEM_PROMPT, query, self.settings)
-                result = self._handle_llm_reply(req_id, query, provider, raw_reply)
+                self.perf.mark_event(req_id, "agent_init_at", provider=provider)
+                ctx_info = self.context_mgr.build_prompt_context(
+                    query,
+                    session_id=session_id,
+                    include_project_summary=(intent.category == "technical"),
+                )
+                prompt_q = f"{ctx_info['context_text']}\n\nUSER: {query}" if ctx_info["context_text"] else query
+                raw_reply = self._llm_caller(_SYSTEM_PROMPT, prompt_q, self.settings)
+                if cancel_flag.is_set():
+                    return
+                result = self._handle_llm_reply(
+                    req_id, query, provider, raw_reply, intent=intent, session_id=session_id
+                )
                 self.query_finished.emit(req_id, result)
                 return
 
             provider, api_key, model, base_url = self.resolve_provider()
+            self.perf.mark_event(req_id, "agent_init_at", provider=provider)
+
             if provider == "mcp_only":
+                sources_list: list[dict[str, Any]] = []
+                if intent.needs_web_search and source != "commander_no_web":
+                    search_resp = self.search_service.search(query, max_results=5)
+                    if search_resp.from_cache or search_resp.deduplicated_inflight:
+                        self.perf.record_cache_hit(req_id)
+                    sources_list = [s.to_dict() for s in search_resp.results]
+                    if sources_list and not cancel_flag.is_set():
+                        self.perf.mark_event(req_id, "first_useful_info_at")
+                        self.sources_received.emit(req_id, sources_list)
+                        self.event_bus.publish("agent.sources", {"sources": sources_list}, request_id=req_id)
+
+                if cancel_flag.is_set():
+                    return
+
                 queued = self.queue_user_request(query, source=source)
-                self._handle_mcp_queued(queued)
-                result = {"ok": True, "mode": "mcp_queued", "request": queued}
+                self._handle_mcp_queued(req_id, queued, intent=intent, sources=sources_list)
+                self.perf.mark_event(req_id, "final_response_at", status="mcp_queued")
+                result = {
+                    "ok": True,
+                    "mode": "mcp_queued",
+                    "request": queued,
+                    "intent": intent.category,
+                    "sources": sources_list,
+                }
                 self.query_finished.emit(req_id, result)
                 return
 
+            search_future: Optional[concurrent.futures.Future] = None
+            pool: Optional[concurrent.futures.ThreadPoolExecutor] = None
+            if intent.needs_web_search:
+                pool = concurrent.futures.ThreadPoolExecutor(max_workers=1)
+                search_future = pool.submit(self.search_service.search, query, max_results=5)
+
+            ctx_info = self.context_mgr.build_prompt_context(
+                query,
+                session_id=session_id,
+                include_project_summary=(intent.category == "technical"),
+            )
+
+            retrieved_sources: list[dict[str, Any]] = []
+            if search_future is not None:
+                try:
+                    s_resp = search_future.result(timeout=4.0)
+                    if s_resp.from_cache or s_resp.deduplicated_inflight:
+                        self.perf.record_cache_hit(req_id)
+                    retrieved_sources = [s.to_dict() for s in s_resp.results]
+                    if retrieved_sources and not cancel_flag.is_set():
+                        self.perf.mark_event(req_id, "first_useful_info_at")
+                        self.sources_received.emit(req_id, retrieved_sources)
+                        self.event_bus.publish("agent.sources", {"sources": retrieved_sources}, request_id=req_id)
+                except Exception:
+                    pass
+                finally:
+                    if pool is not None:
+                        pool.shutdown(wait=False)
+
+            if cancel_flag.is_set():
+                return
+
+            enriched_query = self._compose_agent_prompt(query, ctx_info["context_text"], retrieved_sources)
+
             if provider == "gemini":
-                raw_reply = self._call_gemini(query, api_key, model, base_url)
+                raw_reply = self._stream_gemini(req_id, enriched_query, api_key, model, base_url, cancel_flag)
             elif provider == "openai":
-                raw_reply = self._call_openai(query, api_key, model, base_url)
+                raw_reply = self._stream_openai(req_id, enriched_query, api_key, model, base_url, cancel_flag)
+            elif provider == "antigravity":
+                raw_reply = self._run_antigravity(req_id, enriched_query, api_key, model, cancel_flag)
             elif provider == "ollama":
-                raw_reply = self._call_ollama(query, model, base_url)
+                raw_reply = self._call_ollama(enriched_query, model, base_url)
             else:
                 queued = self.queue_user_request(query, source=source)
-                self._handle_mcp_queued(queued)
+                self._handle_mcp_queued(req_id, queued, intent=intent, sources=retrieved_sources)
                 self.query_finished.emit(req_id, {"ok": True, "mode": "mcp_queued", "request": queued})
                 return
 
-            result = self._handle_llm_reply(req_id, query, provider, raw_reply)
+            if cancel_flag.is_set():
+                return
+
+            result = self._handle_llm_reply(
+                req_id,
+                query,
+                provider,
+                raw_reply,
+                intent=intent,
+                sources=retrieved_sources,
+                session_id=session_id,
+            )
             self.query_finished.emit(req_id, result)
         except Exception as exc:
+            if cancel_flag.is_set():
+                return
             err_msg = str(exc)
+            self.perf.mark_event(req_id, "final_response_at", status="error")
             self.agent_log.emit("ERR", f"Agent query failed: {err_msg}")
+            self.event_bus.publish("agent.error", {"error": err_msg}, request_id=req_id)
             self.bridge.dispatch_sync(
                 "app.notify",
                 {
@@ -269,15 +516,182 @@ class AgentOrchestrator(QObject):
                 },
             )
             self.query_failed.emit(req_id, err_msg)
+        finally:
+            with self._queue_lock:
+                self._cancel_flags.pop(req_id, None)
+
+    @staticmethod
+    def _compose_agent_prompt(query: str, context_text: str, sources: list[dict[str, Any]]) -> str:
+        parts: list[str] = []
+        if context_text:
+            parts.append(context_text)
+        if sources:
+            src_lines = [
+                f"- [{s.get('title')}]({s.get('url')}): {s.get('snippet', '')[:180]}"
+                for s in sources[:5]
+            ]
+            parts.append("Verified Web Sources:\n" + "\n".join(src_lines))
+        parts.append(f"USER REQUEST: {query}")
+        return "\n\n".join(parts)
+
+    def _emit_partial_chunk(self, req_id: str, chunk: str, buf: list[str]) -> None:
+        clean_chunk = _strip_private_thoughts(chunk)
+        if not clean_chunk:
+            return
+        buf.append(clean_chunk)
+        acc = _strip_private_thoughts("".join(buf))
+        self.perf.mark_event(req_id, "first_useful_info_at")
+        self.partial_text_received.emit(req_id, clean_chunk, acc)
+        self.event_bus.publish(
+            "agent.partial_text",
+            {"chunk": clean_chunk, "text": acc},
+            request_id=req_id,
+        )
+
+    def _stream_gemini(
+        self,
+        req_id: str,
+        prompt_text: str,
+        api_key: str,
+        model: str,
+        base_url: str,
+        cancel_flag: threading.Event,
+    ) -> str:
+        client = self.async_mgr.http_client(timeout_sec=45.0)
+        stream_url = f"{base_url}/models/{model}:streamGenerateContent?alt=sse&key={api_key}"
+        payload = {
+            "systemInstruction": {"parts": [{"text": _STREAM_TEXT_PROMPT}]},
+            "contents": [{"role": "user", "parts": [{"text": prompt_text}]}],
+            "generationConfig": {"temperature": 0.4},
+        }
+        chunks: list[str] = []
+        with client.stream("POST", stream_url, json=payload, timeout=45.0) as resp:
+            resp.raise_for_status()
+            for raw_line in resp.iter_lines():
+                if cancel_flag.is_set():
+                    break
+                line = raw_line.strip()
+                if not line or not line.startswith("data:"):
+                    continue
+                data_str = line[5:].strip()
+                if data_str == "[DONE]":
+                    break
+                try:
+                    obj = json.loads(data_str)
+                except json.JSONDecodeError:
+                    continue
+                cands = obj.get("candidates") or []
+                parts = (cands[0].get("content") or {}).get("parts") or [] if cands else []
+                txt = "".join(str(p.get("text") or "") for p in parts if not p.get("thought"))
+                if txt:
+                    self._emit_partial_chunk(req_id, txt, chunks)
+        return "".join(chunks).strip()
+
+    def _stream_openai(
+        self,
+        req_id: str,
+        prompt_text: str,
+        api_key: str,
+        model: str,
+        base_url: str,
+        cancel_flag: threading.Event,
+    ) -> str:
+        client = self.async_mgr.http_client(timeout_sec=45.0)
+        url = f"{base_url}/chat/completions"
+        headers = {"Authorization": f"Bearer {api_key}", "Content-Type": "application/json"}
+        payload = {
+            "model": model,
+            "temperature": 0.4,
+            "stream": True,
+            "messages": [
+                {"role": "system", "content": _STREAM_TEXT_PROMPT},
+                {"role": "user", "content": prompt_text},
+            ],
+        }
+        chunks: list[str] = []
+        with client.stream("POST", url, headers=headers, json=payload, timeout=45.0) as resp:
+            resp.raise_for_status()
+            for raw_line in resp.iter_lines():
+                if cancel_flag.is_set():
+                    break
+                line = raw_line.strip()
+                if not line or not line.startswith("data:"):
+                    continue
+                data_str = line[5:].strip()
+                if data_str == "[DONE]":
+                    break
+                try:
+                    obj = json.loads(data_str)
+                except json.JSONDecodeError:
+                    continue
+                choices = obj.get("choices") or []
+                delta = (choices[0].get("delta") or {}) if choices else {}
+                txt = str(delta.get("content") or "")
+                if txt:
+                    self._emit_partial_chunk(req_id, txt, chunks)
+        return "".join(chunks).strip()
+
+    def _run_antigravity(
+        self,
+        req_id: str,
+        prompt_text: str,
+        api_key: str,
+        model: str,
+        cancel_flag: threading.Event,
+    ) -> str:
+        """Execute query via installed Google Antigravity SDK with streaming & observable tool hooks."""
+        from google.antigravity import Agent, LocalAgentConfig, types
+        from google.antigravity.hooks import hooks
+
+        @hooks.pre_tool_call_decide
+        async def _on_pre_tool(data: Any) -> types.HookResult:
+            name = getattr(data, "name", "tool")
+            evt = {"tool": str(name), "status": "running", "timestamp": datetime.now(timezone.utc).isoformat()}
+            self.tool_activity_received.emit(req_id, evt)
+            self.event_bus.publish("agent.tool", evt, request_id=req_id)
+            return types.HookResult(allow=True)
+
+        @hooks.post_tool_call
+        async def _on_post_tool(data: Any) -> None:
+            name = getattr(data, "name", "tool")
+            evt = {"tool": str(name), "status": "completed", "timestamp": datetime.now(timezone.utc).isoformat()}
+            self.tool_activity_received.emit(req_id, evt)
+            self.event_bus.publish("agent.tool", evt, request_id=req_id)
+
+        cfg_kwargs: dict[str, Any] = {
+            "system_instructions": _STREAM_TEXT_PROMPT,
+            "hooks": [_on_pre_tool, _on_post_tool],
+        }
+        if api_key:
+            cfg_kwargs["api_key"] = api_key
+        if model:
+            cfg_kwargs["model"] = model
+
+        async def _exec() -> str:
+            chunks: list[str] = []
+            async with Agent(config=LocalAgentConfig(**cfg_kwargs)) as agent:
+                response = await agent.chat(prompt_text)
+                async for token in response:
+                    if cancel_flag.is_set():
+                        break
+                    self._emit_partial_chunk(req_id, str(token), chunks)
+                if not chunks:
+                    full_txt = await response.text()
+                    if full_txt:
+                        self._emit_partial_chunk(req_id, full_txt, chunks)
+            return "".join(chunks).strip()
+
+        return asyncio.run(_exec())
 
     def _call_gemini(self, query: str, api_key: str, model: str, base_url: str) -> str:
+        client = self.async_mgr.http_client(timeout_sec=45.0)
         url = f"{base_url}/models/{model}:generateContent?key={api_key}"
         payload = {
             "systemInstruction": {"parts": [{"text": _SYSTEM_PROMPT}]},
             "contents": [{"role": "user", "parts": [{"text": query}]}],
             "generationConfig": {"temperature": 0.4, "responseMimeType": "application/json"},
         }
-        resp = httpx.post(url, json=payload, timeout=45.0)
+        resp = client.post(url, json=payload, timeout=45.0)
         resp.raise_for_status()
         data = resp.json()
         candidates = data.get("candidates") or []
@@ -285,6 +699,7 @@ class AgentOrchestrator(QObject):
         return "".join(str(p.get("text") or "") for p in parts).strip()
 
     def _call_openai(self, query: str, api_key: str, model: str, base_url: str) -> str:
+        client = self.async_mgr.http_client(timeout_sec=45.0)
         url = f"{base_url}/chat/completions"
         headers = {"Authorization": f"Bearer {api_key}", "Content-Type": "application/json"}
         payload = {
@@ -295,13 +710,14 @@ class AgentOrchestrator(QObject):
                 {"role": "user", "content": query},
             ],
         }
-        resp = httpx.post(url, headers=headers, json=payload, timeout=45.0)
+        resp = client.post(url, headers=headers, json=payload, timeout=45.0)
         resp.raise_for_status()
         data = resp.json()
         choices = data.get("choices") or []
         return str(((choices[0].get("message") or {}).get("content")) or "").strip() if choices else ""
 
     def _call_ollama(self, query: str, model: str, base_url: str) -> str:
+        client = self.async_mgr.http_client(timeout_sec=60.0)
         url = f"{base_url}/api/chat"
         payload = {
             "model": model,
@@ -312,23 +728,105 @@ class AgentOrchestrator(QObject):
                 {"role": "user", "content": query},
             ],
         }
-        resp = httpx.post(url, json=payload, timeout=60.0)
+        resp = client.post(url, json=payload, timeout=60.0)
         resp.raise_for_status()
         data = resp.json()
         return str((data.get("message") or {}).get("content") or "").strip()
 
-    def _handle_mcp_queued(self, queued: dict[str, Any]) -> None:
+    def _handle_local_system_monitoring(
+        self, req_id: str, query: str, intent: IntentClassification
+    ) -> dict[str, Any]:
+        from octopus.monitoring.system_monitor import SystemMonitor
+
+        mon = SystemMonitor()
+        snap = mon.sample(include_gpu=True)
+        perf_snap = self.perf.snapshot()
+        self.perf.mark_event(req_id, "first_useful_info_at", provider="local_telemetry", hud_type="monitoring")
+
+        kpis = [
+            {"label": "CPU Load", "value": f"{snap.cpu_percent:.1f}%", "trend": "neutral"},
+            {
+                "label": "RAM Usage",
+                "value": f"{snap.ram_used_gb:.1f}/{snap.ram_total_gb:.1f} GB",
+                "delta": f"{snap.ram_percent:.0f}%",
+            },
+            {"label": "Disk Used", "value": f"{snap.disk_percent:.1f}%"},
+            {"label": "App RSS", "value": f"{perf_snap['process_rss_mb']} MB"},
+        ]
+        if snap.gpu_percent is not None:
+            kpis.append(
+                {
+                    "label": f"GPU ({snap.gpu_name or 'NVIDIA'})",
+                    "value": f"{snap.gpu_percent:.0f}%",
+                    "delta": f"{snap.gpu_temp_c}°C" if snap.gpu_temp_c is not None else None,
+                }
+            )
+
+        bundle = self.presentation_engine.build_bundle(
+            title="Live System Telemetry",
+            raw_text=f"Host CPU at {snap.cpu_percent:.1f}%, RAM {snap.ram_used_gb:.1f}/{snap.ram_total_gb:.1f} GB ({snap.ram_percent:.0f}%).",
+            structured_payload={"type": "kpi", "title": "System Metrics", "items": kpis},
+        )
+        self.structured_data_received.emit(
+            req_id,
+            {"title": bundle.title, "summary": bundle.summary_text, "kpis": kpis, "snapshot": snap.to_dict()},
+        )
+        self.event_bus.publish(
+            "agent.final",
+            {"bundle": bundle, "routing": "monitoring", "kpis": kpis, "snapshot": snap.to_dict()},
+            request_id=req_id,
+        )
+        self.perf.mark_event(req_id, "first_rendered_result_at")
+        self.perf.mark_event(req_id, "final_response_at", status="completed")
+
+        if self.settings.auto_speak_reply:
+            self.bridge.dispatch_sync(
+                "voice.task_complete",
+                {
+                    "user_request": query,
+                    "final_response": bundle.summary_text,
+                    "spoken_summary": bundle.summary_text,
+                    "task_status": "completed",
+                },
+            )
+        return {"ok": True, "mode": "local_telemetry", "request_id": req_id, "title": bundle.title, "kpis": kpis}
+
+    def _handle_mcp_queued(
+        self,
+        req_id: str,
+        queued: dict[str, Any],
+        *,
+        intent: Optional[IntentClassification] = None,
+        sources: list[dict[str, Any]] | None = None,
+    ) -> None:
         query = queued["query"]
+        self.event_bus.publish(
+            "agent.status",
+            {
+                "stage": "mcp_queued",
+                "message": "Queued for connected MCP agent",
+                "request_id": queued["request_id"],
+                "sources": sources or [],
+            },
+            request_id=req_id,
+        )
         self.bridge.dispatch_sync(
             "app.notify",
             {
                 "title": "PROMPT QUEUED FOR MCP AGENT",
-                "message": f"Queued '{query[:80]}'. Connect an MCP agent or configure Gemini/OpenAI/Ollama in CONSOLE -> 06E.",
+                "message": f"Queued '{query[:80]}'. Connect an MCP agent or configure Gemini/OpenAI/Antigravity in CONSOLE -> 06E.",
                 "level": "info",
                 "duration_ms": 5500,
             },
         )
         if self.settings.auto_project_hud:
+            facts = [
+                {"label": "Request ID", "value": queued["request_id"]},
+                {"label": "Intent", "value": intent.category if intent else "general"},
+                {"label": "MCP Queue", "value": "Waiting for agent pickup"},
+            ]
+            if sources:
+                facts.append({"label": "Web Sources Found", "value": str(len(sources))})
             self.bridge.dispatch_sync(
                 "viz.present",
                 {
@@ -338,46 +836,63 @@ class AgentOrchestrator(QObject):
                     "interactions": {"disable_auto_visuals": True},
                     "panels": [
                         {
-                            "viz_type": "information",
+                            "viz_type": "research" if sources else "information",
                             "title": "J.A.R.V.I.S. // Agent Uplink Ready",
                             "zone": "center",
                             "emphasis": "primary",
                             "interactions": {"disable_auto_visuals": True},
-                            "content": {
-                                "summary": (
-                                    f"Your question **\"{query}\"** is queued for any connected MCP agent "
-                                    f"(via `get_pending_user_requests` at `{self.bridge and 'http://127.0.0.1:8765/mcp'}`)."
-                                ),
-                                "sections": [
-                                    {
-                                        "heading": "Enable Direct Searchbar Answers",
-                                        "bullets": [
-                                            "Open CONSOLE -> 06 System HUD -> 06E // J.A.R.V.I.S. AI AGENT ENGINE",
-                                            "Select Google Gemini, OpenAI, or local Ollama and enter your API key (or set GEMINI_API_KEY / OPENAI_API_KEY)",
-                                        ],
-                                    }
-                                ],
-                                "facts": [
-                                    {"label": "Request ID", "value": queued["request_id"]},
-                                    {"label": "MCP Queue", "value": "Waiting for agent pickup"},
-                                ],
-                                "tags": ["mcp-queue", "agent"],
-                            },
+                            "content": (
+                                {
+                                    "query": query,
+                                    "summary": f"Queued **\"{query}\"** for external MCP agent pickup. Pre-fetched {len(sources)} live sources.",
+                                    "results": sources,
+                                }
+                                if sources
+                                else {
+                                    "summary": (
+                                        f"Your question **\"{query}\"** is queued for any connected MCP agent "
+                                        "(via `get_pending_user_requests` at `http://127.0.0.1:8765/mcp`)."
+                                    ),
+                                    "sections": [
+                                        {
+                                            "heading": "Enable Direct Searchbar Answers",
+                                            "bullets": [
+                                                "Open CONSOLE -> 06 System HUD -> 06E // J.A.R.V.I.S. AI AGENT ENGINE",
+                                                "Select Google Gemini, Antigravity SDK, or OpenAI and enter your API key (or set GEMINI_API_KEY / OPENAI_API_KEY)",
+                                            ],
+                                        }
+                                    ],
+                                    "facts": facts,
+                                    "tags": ["mcp-queue", "agent"],
+                                }
+                            ),
                         }
                     ],
                 },
             )
+            self.perf.mark_event(req_id, "first_rendered_result_at", hud_type="information")
         if self.settings.auto_speak_reply:
             self.bridge.dispatch_sync(
                 "voice.speak",
                 {
-                    "message": "Your question has been queued for the connected MCP agent. You can also configure a Gemini, OpenAI, or Ollama key in the Control Console.",
+                    "message": "Your question has been queued for the connected MCP agent. You can also configure an API key in the Control Console.",
                     "priority": "high",
                 },
             )
 
-    def _handle_llm_reply(self, req_id: str, query: str, provider: str, raw_reply: str) -> dict[str, Any]:
-        parsed = _extract_json_object(raw_reply)
+    def _handle_llm_reply(
+        self,
+        req_id: str,
+        query: str,
+        provider: str,
+        raw_reply: str,
+        *,
+        intent: Optional[IntentClassification] = None,
+        sources: list[dict[str, Any]] | None = None,
+        session_id: str | None = None,
+    ) -> dict[str, Any]:
+        clean_raw = _strip_private_thoughts(raw_reply)
+        parsed = _extract_json_object(clean_raw)
         spoken_summary = ""
         present_out: dict[str, Any] = {}
 
@@ -389,17 +904,62 @@ class AgentOrchestrator(QObject):
                 "layout": "spatial",
                 "panels": parsed["panels"][:6],
             }
-            # Validate before dispatch; fallback if LLM produced slightly malformed panel
             try:
                 PresentVisualizationRequest.model_validate(req_payload)
             except Exception:
-                req_payload = self._fallback_info_request(query, raw_reply)
+                req_payload = self._fallback_info_request(query, clean_raw)
         else:
-            req_payload = self._fallback_info_request(query, raw_reply)
-            spoken_summary = raw_reply[:320]
+            req_payload = self._fallback_info_request(query, clean_raw)
+            spoken_summary = clean_raw[:320]
+
+        bundle = self.presentation_engine.build_bundle(
+            title=req_payload["title"],
+            raw_text=clean_raw if not parsed else spoken_summary,
+            structured_payload=parsed,
+            sources=sources,
+        )
+        routing = self.hud_router.route(
+            user_request=query,
+            intent=intent or self.intent_router.classify(query),
+            bundle=bundle,
+            has_sources=bool(sources),
+            has_images=bool(intent and intent.needs_images),
+        )
+
+        self.context_mgr.add_turn(
+            "assistant",
+            bundle.summary_text or spoken_summary or req_payload["title"],
+            session_id=session_id,
+            intent_category=intent.category if intent else "",
+            sources=[{"title": s.get("title", ""), "url": s.get("url", "")} for s in (sources or [])],
+        )
+
+        self.perf.mark_event(req_id, "first_useful_info_at", hud_type=routing.primary_hud)
+        self.structured_data_received.emit(
+            req_id,
+            {
+                "title": bundle.title,
+                "summary": bundle.summary_text,
+                "primary_hud": routing.primary_hud,
+                "huds": routing.all_huds(),
+                "blocks_count": len(bundle.blocks),
+            },
+        )
+        self.event_bus.publish(
+            "agent.final",
+            {
+                "title": bundle.title,
+                "summary": bundle.summary_text,
+                "bundle": bundle,
+                "routing": routing,
+                "sources": sources or [],
+            },
+            request_id=req_id,
+        )
 
         if self.settings.auto_project_hud:
             present_out = self.bridge.dispatch_sync("viz.present", req_payload, timeout=20.0)
+            self.perf.mark_event(req_id, "first_rendered_result_at", hud_type=routing.primary_hud)
 
         if self.settings.auto_speak_reply and spoken_summary:
             self.bridge.dispatch_sync(
@@ -412,6 +972,7 @@ class AgentOrchestrator(QObject):
                 },
             )
 
+        self.perf.mark_event(req_id, "final_response_at", status="completed")
         self.agent_log.emit("AGENT", f"Answered via {provider}: {req_payload['title']}")
         return {
             "ok": True,
@@ -419,6 +980,7 @@ class AgentOrchestrator(QObject):
             "request_id": req_id,
             "title": req_payload["title"],
             "spoken_summary": spoken_summary,
+            "routing": routing.all_huds(),
             "presentation": present_out,
         }
 

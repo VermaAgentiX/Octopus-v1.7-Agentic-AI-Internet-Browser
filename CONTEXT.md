@@ -73,7 +73,7 @@ VisualizationManager / AgentOrchestrator / VoiceController / VisualEngine
 ### `octopus/bridge/` & `octopus/mcp_server/` — Cross-Thread & FastMCP
 - `bridge/qt_bridge.py`: `GuiCommandBridge` (`dispatch_sync`, `dispatch_async`, signal tracking for MCP call telemetry).
 - `mcp_server/server.py`: `McpServerRunner` hosting `FastMCP` via `uvicorn` on a daemon thread.
-- `mcp_server/tools.py`: Registers **36 MCP tools**, **1 resource** (`octopus://presentation-capabilities`), and **1 prompt** (`autonomous_presentation_guide`):
+- `mcp_server/tools.py`: Registers **48 MCP tools**, **1 resource** (`octopus://presentation-capabilities`), and **1 prompt** (`autonomous_presentation_guide`):
   - **Orchestrator (1)**: `present_visualization`
   - **Projections (13)**: `show_information`, `show_circular_scanner` (supports `auto_close_ms`), `show_dashboard`, `show_chart`, `show_comparison`, `show_diagram`, `show_knowledge_graph`, `show_timeline`, `show_code`, `show_image_gallery`, `show_webpage`, `show_research`, `show_custom_hud`
   - **Lifecycle & Layout (6)**: `update_visualization`, `close_visualization`, `close_all_visualizations`, `list_visualizations`, `get_visualization_status`, `arrange_workspace`
@@ -81,6 +81,7 @@ VisualizationManager / AgentOrchestrator / VoiceController / VisualEngine
   - **Voice Intelligence (6)**: `report_task_start`, `report_task_progress`, `announce_task_summary`, `speak_update`, `stop_voice`, `get_voice_status`
   - **Visual Engine (2)**: `evaluate_visual_context`, `get_visual_status`
   - **Agent Searchbar Queue (2)**: `get_pending_user_requests`, `ask_octopus_agent`
+  - **Agent Intelligence & Inspection (12)**: `publish_agent_intent`, `publish_execution_plan`, `publish_context_selected`, `publish_context_updated`, `publish_tool_activity`, `publish_agent_finding`, `publish_agent_progress`, `publish_agent_error`, `publish_agent_completion`, `get_agent_activity_state`, `get_agent_context_state`, `get_agent_execution_plan`
 
 ### `octopus/viz/` & `octopus/assets/web/` — Holographic HUD Layer
 - `viz/viz_window.py`:
@@ -118,9 +119,9 @@ VisualizationManager / AgentOrchestrator / VoiceController / VisualEngine
 - `jarvis_startup_hud.py`:
   - `JarvisStartupHud` (`420×420`): Animated circular splash with 36-bar voice-reactive radial equalizer synced to startup speech; emits `finished` to reveal `CommanderWindow` + `JarvisSystemStatsHud`.
   - `JarvisVoiceHud` (`176×176`): Compact bottom-right circular HUD (`WA_ShowWithoutActivating`) that fades in whenever `VoiceController` speaks (suppressed during startup splash) and hides `450ms` after speech ends.
-- `system_stats_hud.py`: `JarvisSystemStatsHud` (`228×228`) anchored top-left `(14, 14)`, draggable, polling live **CPU %** (`GetSystemTimes`), **RAM % & GB** (`GlobalMemoryStatusEx`), **GPU % & °C** (`nvidia-smi` async with `CREATE_NO_WINDOW`), and **Disk %** (`shutil.disk_usage`).
+- `system_stats_hud.py`: `JarvisSystemStatsHud` (`228×228`) anchored top-right, draggable, interactive CPU/RAM/GPU/DSK orbital pods, polling live **CPU %** (`GetSystemTimes`), **RAM % & GB** (`GlobalMemoryStatusEx`), **GPU % & °C** (`nvidia-smi` async with `CREATE_NO_WINDOW`), and **Disk %** (`shutil.disk_usage`).
 - `commander_window.py`: Bottom floating searchbar dock with `icons.py` vector icon buttons (`spark` Ask AI, `mic`, `globe` Web, `compass` Explore, `grid` Tile, `console`, `mute` Silence, `hide`). Pressing `Enter` calls `ask_agent()`.
-- `nexus_console.py`: Futuristic `NexusConsoleWindow` with `_HoloBlueprintBackdrop`, live 60 FPS `_HoloConsoleCoreWidget` in the Command Deck hero, 6 workspace tabs (including `06 System & HUD` with `06E // J.A.R.V.I.S. AI AGENT ENGINE`), and live stream dock. **Opening the Console automatically hides active floating HUDs & `JarvisSystemStatsHud`; closing (`×`) or minimizing restores them** (and hides rather than destroying Console when `CommanderWindow` is active).
+- `nexus_console.py`: Futuristic `NexusConsoleWindow` with `_HoloBlueprintBackdrop`, live 60 FPS `_HoloConsoleCoreWidget` in the Command Deck hero, 7 workspace tabs (including `06 System && HUD` with `06E // J.A.R.V.I.S. AI AGENT ENGINE` & `06F // INFORMATION PREFERENCES & MODES`, and `07 AgentOps Live` 3-column cockpit), and filterable live stream dock. **Opening the Console automatically hides active floating HUDs & `JarvisSystemStatsHud`; closing (`×`) or minimizing restores them** (and hides rather than destroying Console when `CommanderWindow` is active).
 - `icons.py`: Pure `QPainter` vector HUD icon generator (`make_hud_icon`).
 - `theme.py`: `THEMES` (`jarvis_hud` default, `obsidian_neural`, `cyber_cyan`, `crimson_kernel`, `amber_breaker`) + `build_nexus_stylesheet()`.
 - `notes_window.py`, `history_window.py`, `about_window.py`, `mdi_host_window.py`, `browser_window.py`, `chatgpt_window.py`, `hud_toast.py`, `intro_window.py`: All unified to `jarvis_hud` styling.

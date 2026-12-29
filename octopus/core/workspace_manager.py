@@ -2,13 +2,14 @@
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, Callable
 
 from octopus.config import OctopusConfig
 from octopus.core.models import (
     AgentSettings,
     ClassicBrowserInfo,
     HudSettings,
+    InformationPreferences,
     VisualSettings,
     VoiceSettings,
     WindowMode,
@@ -17,6 +18,14 @@ from octopus.core.storage import StateStore
 
 if TYPE_CHECKING:
     from octopus.core.agent_orchestrator import AgentOrchestrator
+    from octopus.core.async_manager import AsyncManager
+    from octopus.core.context_manager import ContextManager
+    from octopus.core.event_bus import EventBus
+    from octopus.core.intent_router import IntentRouter
+    from octopus.core.performance_manager import PerformanceManager
+    from octopus.core.search_service import SearchService
+    from octopus.presentation.hud_router import HUDPresentationRouter
+    from octopus.presentation.information_engine import InformationPresentationEngine
     from octopus.ui.browser_window import BrowserWindow
     from octopus.ui.chatgpt_window import ChatGptWindow
     from octopus.ui.commander_window import CommanderWindow
@@ -46,9 +55,22 @@ class WorkspaceManager:
         self.voice_settings: VoiceSettings = store.load_voice_settings()
         self.visual_settings: VisualSettings = store.load_visual_settings()
         self.agent_settings: AgentSettings = store.load_agent_settings()
+        self.info_preferences: InformationPreferences = store.load_info_preferences()
         self.voice_controller: VoiceController | None = None
         self.visual_engine: VisualEngine | None = None
         self.agent_orchestrator: AgentOrchestrator | None = None
+        self.agent_intelligence: Any = None
+        self.preference_engine: Any = None
+        self.event_bus: EventBus | None = None
+        self.async_manager: AsyncManager | None = None
+        self.performance_manager: PerformanceManager | None = None
+        self.context_manager: ContextManager | None = None
+        self.intent_router: IntentRouter | None = None
+        self.search_service: SearchService | None = None
+        self.presentation_engine: InformationPresentationEngine | None = None
+        self.hud_router: HUDPresentationRouter | None = None
+        self.hud_coordinator: Any = None
+        self._console_factory: Callable[[], NexusConsoleWindow] | None = None
 
         self.screen_width: int = 1920
         self.screen_height: int = 1080
@@ -74,6 +96,16 @@ class WorkspaceManager:
         self.mcp_running: bool = False
         self.mcp_url: str = f"http://{config.mcp_host}:{config.mcp_port}/mcp"
         self.web_assets_url: str = f"http://{config.web_host}:{config.web_port}"
+
+    def set_console_factory(self, factory: Callable[[], NexusConsoleWindow]) -> None:
+        """Register a lazy factory for instantiating NexusConsoleWindow on demand."""
+        self._console_factory = factory
+
+    def ensure_console_window(self) -> NexusConsoleWindow | None:
+        """Return existing NexusConsoleWindow or lazily instantiate it on first open."""
+        if self.console_window is None and self._console_factory is not None:
+            self.console_window = self._console_factory()
+        return self.console_window
 
     def ensure_mdi_host(self) -> MdiHostWindow:
         """Lazily create and display the QMdiArea host window when needed."""

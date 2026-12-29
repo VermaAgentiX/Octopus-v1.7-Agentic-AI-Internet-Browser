@@ -11,13 +11,13 @@
     render(root, payload) {
       const { escapeHtml, renderMarkdown, safeHref, renderIndicators } = window.OctopusViz;
       const tags = (payload.tags || [])
-        .map((t) => `<span class="hud-tag">${escapeHtml(t)}</span>`)
+        .map((t) => `<span class="hud-tag hud-interactive-tag" data-tag="${escapeHtml(t)}" title="Click to copy tag">${escapeHtml(t)}</span>`)
         .join("");
 
       const facts = (payload.facts || [])
         .map(
           (f, idx) => `
-          <div class="fact-box" style="border-top:2px solid ${idx % 2 === 0 ? "var(--accent-cyan)" : "var(--accent-mint)"};">
+          <div class="fact-box hud-copy-fact" data-fact="${escapeHtml(`${f.label}: ${f.value}`)}" title="Click to copy" style="cursor:pointer;border-top:2px solid ${idx % 2 === 0 ? "var(--accent-cyan)" : "var(--accent-mint)"};">
             <div class="fact-label">◈ ${escapeHtml(f.label)}</div>
             <div class="fact-value">${escapeHtml(f.value)}</div>
           </div>`
@@ -112,6 +112,25 @@
           allBtn.textContent = expanded ? "COLLAPSE ALL" : "EXPAND ALL";
         };
       }
+
+      root.querySelectorAll(".hud-copy-fact").forEach((box) => {
+        box.onclick = () => {
+          const val = box.getAttribute("data-fact") || "";
+          if (window.OctopusViz.copyText) window.OctopusViz.copyText(val);
+          box.classList.add("hud-copied");
+          window.setTimeout(() => box.classList.remove("hud-copied"), 650);
+        };
+      });
+
+      root.querySelectorAll(".hud-interactive-tag").forEach((tag) => {
+        tag.onclick = () => {
+          const val = tag.getAttribute("data-tag") || "";
+          if (window.OctopusViz.copyText) window.OctopusViz.copyText(val);
+          if (window.OctopusViz.emitUiEvent) window.OctopusViz.emitUiEvent("tag_click", { tag: val });
+          tag.classList.add("hud-copied");
+          window.setTimeout(() => tag.classList.remove("hud-copied"), 650);
+        };
+      });
     },
   });
 })();

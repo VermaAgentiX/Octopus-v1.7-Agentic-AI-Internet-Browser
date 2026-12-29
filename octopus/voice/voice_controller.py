@@ -23,6 +23,7 @@ class VoiceController(QObject):
     """Coordinates SpeechQueue, EdgeTTSEngine, TaskContextTracker, and Octopus HUD/UI events."""
 
     speaking_state_changed = Signal(bool, str)
+    voice_state_changed = Signal(str, str)  # IDLE | LISTENING | PROCESSING | AGENT_ACTIVE | TOOL_EXECUTION | RESULT_AVAILABLE | SPEAKING | ERROR
     voice_settings_changed = Signal(object)
     voice_log = Signal(str, str)
 
@@ -54,6 +55,8 @@ class VoiceController(QObject):
 
         self._current_item: Optional[SpeechItem] = None
         self._current_request_id: Optional[int] = None
+        self._app_state: str = "IDLE"
+        self._bus_unsubs: list[Callable[[], None]] = []
         self._llm_summarizer: Optional[Callable[[dict[str, Any]], Optional[str]]] = None
 
         self._progress_throttle_sec = max(0.0, float(progress_throttle_sec))
@@ -655,6 +658,39 @@ class VoiceController(QObject):
 
     # --- Engine Queue Pumping ---
 
+    @property
+    def app_state(self) -> str:
+        return self._app_state
+
+    def set_app_state(self, state: str, caption: str = "") -> None:
+        self._app_state = state
+        self.voice_state_changed.emit(state, caption)
+
+    def bind_event_bus(self, event_bus: Any) -> None:
+        """Synchronize voice state transitions with progressive EventBus events."""
+        self._bus_unsubs.extend(
+            [
+                event_bus.subscribe("query.submitted", lambda _e: self.set_app_state("PROCESSING", "Analyzing request")),
+                event_bus.subscribe("query.intent", lambda e: self.set_app_state("AGENT_ACTIVE", f"Mode: {e.payload.get('category', 'agent')}")),
+                event_bus.subscribe("agent.tool", lambda e: self.set_app_state("TOOL_EXECUTION", f"Tool: {e.payload.get('tool', 'active')}")),
+                event_bus.subscribe("agent.sources", lambda e: self._on_bus_sources(e.payload.get("sources") or [])),
+                event_bus.subscribe("agent.final", lambda _e: self.set_app_state("RESULT_AVAILABLE", "Results ready")),
+                event_bus.subscribe("agent.error", lambda e: self.set_app_state("ERROR", str(e.payload.get("error") or "Error"))),
+                event_bus.subscribe("agent.cancelled", lambda _e: self.set_app_state("IDLE", "Cancelled")),
+            ]
+        )
+
+    def _on_bus_sources(self, sources: list[dict[str, Any]]) -> None:
+        if not sources or not self.settings.enabled or not self.settings.announce_progress:
+            return
+        if not self.engine.is_busy():
+            count = len(sources)
+            self.speak_text(
+                f"I've found {count} relevant source{'s' if count != 1 else ''}.",
+                priority=SpeechPriority.LOW,
+                category="progress",
+            )
+
     def _dispatch_next(self) -> None:
         if not self.settings.enabled:
             self.queue.clear()
@@ -664,6 +700,8 @@ class VoiceController(QObject):
             self._current_item = None
             self._current_request_id = None
             self.speaking_state_changed.emit(False, "")
+            if self._app_state == "SPEAKING":
+                self.set_app_state("IDLE", "")
             return
 
         self._current_item = next_item
@@ -680,6 +718,7 @@ class VoiceController(QObject):
     def _on_engine_speech_started(self, request_id: int, text: str) -> None:
         if request_id != self._current_request_id:
             return
+        self.set_app_state("SPEAKING", text[:48])
         self.speaking_state_changed.emit(True, text)
 
     @Slot(int)
@@ -697,14 +736,22 @@ class VoiceController(QObject):
             return
         self._current_item = None
         self._current_request_id = None
+        self.set_app_state("ERROR", error_msg[:48])
         self._dispatch_next()
 
     @Slot()
     def _on_engine_stopped(self) -> None:
         self.speaking_state_changed.emit(False, "")
+        self.set_app_state("IDLE", "")
 
     def shutdown(self) -> None:
         """Stop timers, clear queued speech, and cleanly tear down TTS engine."""
+        for unsub in self._bus_unsubs:
+            try:
+                unsub()
+            except Exception:
+                pass
+        self._bus_unsubs.clear()
         self._final_settle_timer.stop()
         self._pending_final_context = None
         self.queue.clear()

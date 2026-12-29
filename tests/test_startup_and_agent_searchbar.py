@@ -279,13 +279,15 @@ def test_hud_hover_expands_area_15_percent_and_restores() -> None:
     _pump_qt(0.05)
 
 
-def test_system_stats_hud_top_left_and_circular_scanner_upgrade() -> None:
+def test_system_stats_hud_top_right_and_circular_scanner_upgrade() -> None:
     from pathlib import Path
+    from PySide6.QtCore import QPoint
     from octopus.ui.system_stats_hud import JarvisSystemStatsHud
 
     scanner_js = Path("octopus/assets/web/renderers/circular_scanner.js").read_text(encoding="utf-8")
     assert "0 0 460 460" in scanner_js
     assert 'rx="10"' in scanner_js
+    assert "metric_selected" in scanner_js
 
     hud = JarvisSystemStatsHud(size=228, poll_interval_ms=5000)
     hud.show()
@@ -298,9 +300,22 @@ def test_system_stats_hud_top_left_and_circular_scanner_upgrade() -> None:
     screen = QApplication.primaryScreen()
     if screen is not None:
         avail = screen.availableGeometry()
-        assert hud.x() == avail.x() + 14
+        expected_x = avail.x() + max(14, avail.width() - hud.width() - 14)
+        assert hud.x() == expected_x
         assert hud.y() == avail.y() + 14
     assert hud._stats.disk_percent >= 0.0
+
+    # Test pod hit-testing, metric cycling, and snap-back
+    assert hud._selected_metric == "RAM"
+    assert hud.cycle_selected_metric() == "CPU"
+    assert hud._hit_test_pod(QPoint(55, 55)) == "CPU"
+    hud.move(40, 40)
+    hud.snap_to_top_right()
+    if screen is not None:
+        avail = screen.availableGeometry()
+        assert hud.x() == avail.x() + max(14, avail.width() - hud.width() - 14)
+        assert hud.y() == avail.y() + 14
+
     hud.close()
     _pump_qt(0.05)
 
@@ -533,4 +548,73 @@ def test_hud_top_bar_always_visible_above_webview_and_hud_variety() -> None:
     # 3. Trivial greetings do not trigger unrelated image retrieval
     vde = VisualDecisionEngine()
     assert vde.decide("hi").should_show_images is False
+    _pump_qt(0.05)
+
+
+def test_console_improvements_and_hud_interactions(tmp_path) -> None:
+    from PySide6.QtCore import QPoint, Qt
+    from octopus.hud.command_hud import CommandHud
+    from octopus.ui.nexus_console import NexusConsoleWindow
+    from octopus.viz.viz_window import VisualizationWindow
+
+    store = StateStore(db_path=tmp_path / "console_interactions.db")
+    cfg = OctopusConfig()
+    ws = WorkspaceManager(config=cfg, store=store)
+    le = LayoutEngine(config=cfg)
+    vm = VisualizationManager(ws, le, store, "http://127.0.0.1:8766")
+    bridge = GuiCommandBridge()
+
+    console = NexusConsoleWindow(ws, vm, bridge)
+    # Sidebar fixes: collapse icon button and escaped && in 06 System && HUD
+    assert console._btn_collapse.property("nexusBtn") == "icon"
+    assert console._nav_buttons[5][0].text() == "06 System && HUD"
+    assert console._viz_table.columnCount() == 7
+
+    # Stream filtering works
+    console._append_stream("MCP", "tool_call_ok")
+    console._append_stream("VOICE", "speaking_ok")
+    console._set_stream_filter("MCP")
+    assert "tool_call_ok" in console._stream_log.toPlainText()
+    assert "speaking_ok" not in console._stream_log.toPlainText()
+
+    # MCP tools filter works
+    console._filter_mcp_tools("circular_scanner")
+    visible_rows = [
+        r for r in range(console._mcp_tools_table.rowCount())
+        if not console._mcp_tools_table.isRowHidden(r)
+    ]
+    assert len(visible_rows) == 1
+
+    # WebEngine HUD copy, opacity cycle, and JS UI event handling
+    win = VisualizationWindow(
+        viz_id="interact-viz",
+        viz_type="information",
+        title="Interactive Info HUD",
+        web_base_url="http://127.0.0.1:8766",
+        initial_payload={"summary": "Copyable summary text"},
+    )
+    assert win._copy_btn is not None
+    assert win._opacity_btn is not None
+    win.copy_content()
+    assert "Copyable summary text" in QApplication.clipboard().text()
+    win._on_js_ui_event({"event": "copy_text", "data": {"text": "Fact: 42"}})
+    assert QApplication.clipboard().text() == "Fact: 42"
+    old_op = win._hud_settings.glass_opacity
+    win._cycle_glass_opacity()
+    assert win._hud_settings.glass_opacity != old_op
+    win.close()
+
+    # Native BaseHoloHud resize edge hit-testing & maximize/restore
+    cmd_hud = CommandHud()
+    cmd_hud.resize(480, 320)
+    assert cmd_hud._hit_test_edges(QPoint(2, 2)) == (Qt.Edge.LeftEdge | Qt.Edge.TopEdge)
+    assert cmd_hud._hit_test_edges(QPoint(478, 318)) == (Qt.Edge.RightEdge | Qt.Edge.BottomEdge)
+    assert cmd_hud._hit_test_edges(QPoint(200, 150)) == Qt.Edge(0)
+    cmd_hud.toggle_maximized()
+    assert cmd_hud._is_maximized is True
+    cmd_hud.toggle_maximized()
+    assert cmd_hud._is_maximized is False
+    cmd_hud.close()
+
+    console.close()
     _pump_qt(0.05)

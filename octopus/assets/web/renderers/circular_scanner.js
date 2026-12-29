@@ -151,11 +151,14 @@
         el.onclick = () => {
           root.querySelectorAll(".scanner-pod-bg").forEach((r) => r.setAttribute("stroke-width", "1.25"));
           const pod = el.querySelector(".scanner-pod-bg");
-          if (pod) pod.setAttribute("stroke-width", "2.4");
+          if (pod) pod.setAttribute("stroke-width", "2.6");
           const m = metrics[Number(el.getAttribute("data-idx"))];
           if (!m || !detail) return;
           const pct = typeof m.percent === "number" ? ` · ${m.percent}%` : "";
           detail.textContent = `◈ ${m.label}: ${m.value}${m.unit ? " " + m.unit : ""}${pct} [${String(m.status || "nominal").toUpperCase()}]`;
+          if (window.OctopusViz && window.OctopusViz.emitUiEvent) {
+            window.OctopusViz.emitUiEvent("metric_selected", m);
+          }
         };
       });
     },

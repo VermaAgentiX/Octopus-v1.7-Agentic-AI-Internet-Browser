@@ -4,18 +4,19 @@ from __future__ import annotations
 
 import argparse
 import ctypes
+import importlib
 import os
 import platform
 import sys
+from typing import TYPE_CHECKING, Any
 
-from typing import TYPE_CHECKING
-
-from PySide6.QtCore import Qt
+from PySide6.QtCore import QTimer, Qt
 from PySide6.QtWidgets import QApplication
 
 from octopus.bridge.qt_bridge import GuiCommandBridge
 from octopus.config import OctopusConfig
-from octopus.core.agent_orchestrator import AgentOrchestrator
+from octopus.core.async_manager import AsyncManager
+from octopus.core.event_bus import EventBus
 from octopus.core.layout_engine import LayoutEngine
 from octopus.core.models import (
     NotificationPayload,
@@ -25,20 +26,37 @@ from octopus.core.models import (
     WindowGeometry,
     WindowMode,
 )
+from octopus.core.performance_manager import PerformanceManager
 from octopus.core.storage import StateStore
 from octopus.core.viz_manager import VisualizationManager
 from octopus.core.workspace_manager import WorkspaceManager
-from octopus.mcp_server.server import McpServerRunner
-from octopus.ui.commander_window import CommanderWindow
-from octopus.ui.hud_toast import HolographicToast
-from octopus.ui.intro_window import IntroWindow
-from octopus.ui.jarvis_startup_hud import JarvisStartupHud, JarvisVoiceHud
-from octopus.ui.nexus_console import NexusConsoleWindow
-from octopus.ui.system_stats_hud import JarvisSystemStatsHud
-from octopus.viz.web_server import LocalWebAssetServer
-from octopus.visual.visual_engine import VisualEngine
-from octopus.voice.speech_queue import SpeechPriority
-from octopus.voice.voice_controller import VoiceController
+
+if TYPE_CHECKING:
+    from octopus.voice.voice_controller import VoiceController
+
+_LAZY_EXPORTS: dict[str, tuple[str, str]] = {
+    "AgentOrchestrator": ("octopus.core.agent_orchestrator", "AgentOrchestrator"),
+    "McpServerRunner": ("octopus.mcp_server.server", "McpServerRunner"),
+    "CommanderWindow": ("octopus.ui.commander_window", "CommanderWindow"),
+    "HolographicToast": ("octopus.ui.hud_toast", "HolographicToast"),
+    "IntroWindow": ("octopus.ui.intro_window", "IntroWindow"),
+    "JarvisStartupHud": ("octopus.ui.jarvis_startup_hud", "JarvisStartupHud"),
+    "JarvisVoiceHud": ("octopus.ui.jarvis_startup_hud", "JarvisVoiceHud"),
+    "NexusConsoleWindow": ("octopus.ui.nexus_console", "NexusConsoleWindow"),
+    "JarvisSystemStatsHud": ("octopus.ui.system_stats_hud", "JarvisSystemStatsHud"),
+    "LocalWebAssetServer": ("octopus.viz.web_server", "LocalWebAssetServer"),
+    "VisualEngine": ("octopus.visual.visual_engine", "VisualEngine"),
+    "SpeechPriority": ("octopus.voice.speech_queue", "SpeechPriority"),
+    "VoiceController": ("octopus.voice.voice_controller", "VoiceController"),
+}
+
+
+def __getattr__(name: str) -> Any:
+    spec = _LAZY_EXPORTS.get(name)
+    if spec is not None:
+        mod = importlib.import_module(spec[0])
+        return getattr(mod, spec[1])
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
 
 
 def get_system_telemetry(workspace: WorkspaceManager, viz_manager: VisualizationManager) -> dict:
@@ -192,6 +210,8 @@ def _register_bridge_handlers(
         note = NotificationPayload.model_validate(data)
         bridge.notification_requested.emit(note.title, note.message, note.level, note.duration_ms)
         if viz_manager.workspace.console_window is None and os.environ.get("QT_QPA_PLATFORM") != "offscreen":
+            from octopus.ui.hud_toast import HolographicToast
+
             toast = HolographicToast(note.title, note.message, note.level, note.duration_ms)
             toast.show()
         if voice_controller is not None:
@@ -256,6 +276,8 @@ def _register_bridge_handlers(
     def handle_voice_speak(data: dict) -> dict:
         if voice_controller is None:
             return {"ok": True, "spoken": False}
+        from octopus.voice.speech_queue import SpeechPriority
+
         prio_map = {
             "low": SpeechPriority.LOW,
             "medium": SpeechPriority.MEDIUM,
@@ -358,6 +380,41 @@ def _register_bridge_handlers(
         req_id = ao.ask(query, source=str(data.get("source") or "mcp"))
         return {"ok": True, "request_id": req_id, "query": query}
 
+    def _intel_or_err():
+        ie = viz_manager.workspace.agent_intelligence
+        return ie
+
+    def handle_intel_envelope(data: dict) -> dict:
+        ie = _intel_or_err()
+        if ie is None:
+            return {"ok": False, "error": "AgentIntelligenceEngine unavailable"}
+        return ie.process_envelope(data)
+
+    def handle_intel_activity_state(data: dict) -> dict:
+        ie = _intel_or_err()
+        if ie is None:
+            return {"ok": True, "active_task": None, "tasks": []}
+        tid = data.get("task_id")
+        snap = ie.get_task_snapshot(tid)
+        return {
+            "ok": True,
+            "active_task_id": ie.active_task_id,
+            "task": snap,
+            "tasks": ie.list_tasks(),
+        }
+
+    def handle_intel_context_state(data: dict) -> dict:
+        ie = _intel_or_err()
+        if ie is None:
+            return {"ok": True, "items": []}
+        return ie.get_context_state(data.get("task_id"))
+
+    def handle_intel_execution_plan(data: dict) -> dict:
+        ie = _intel_or_err()
+        if ie is None:
+            return {"ok": True, "steps": []}
+        return ie.get_execution_plan(data.get("task_id"))
+
     if voice_controller is not None:
         bridge.tool_error_recorded.connect(
             lambda action, err: voice_controller.on_hud_event(
@@ -388,10 +445,14 @@ def _register_bridge_handlers(
     bridge.register_handler("visual.clear_cache", handle_visual_clear_cache)
     bridge.register_handler("agent.pending_requests", handle_agent_pending)
     bridge.register_handler("agent.ask", handle_agent_ask)
+    bridge.register_handler("intel.envelope", handle_intel_envelope)
+    bridge.register_handler("intel.activity_state", handle_intel_activity_state)
+    bridge.register_handler("intel.context_state", handle_intel_context_state)
+    bridge.register_handler("intel.execution_plan", handle_intel_execution_plan)
 
 
 def run_app(ui_mode: str = "nexus", argv: list[str] | None = None) -> int:
-    """Launch the Octopus Agentic Visual Intelligence Platform."""
+    """Launch the Octopus Agentic Visual Intelligence Platform with non-blocking lazy bootstrap."""
     parser = argparse.ArgumentParser(add_help=False)
     parser.add_argument("--hud", action="store_true", help="Launch directly into Floating Commander HUD")
     parser.add_argument("--console", action="store_true", help="Launch directly into Control Console Dashboard")
@@ -403,12 +464,19 @@ def run_app(ui_mode: str = "nexus", argv: list[str] | None = None) -> int:
     )
     app = QApplication([sys.argv[0], *qt_args])
 
+    perf = PerformanceManager()
+    perf.mark_startup_milestone("qt_ready_ms")
+    event_bus = EventBus()
+    async_manager = AsyncManager.global_instance()
+
     config = OctopusConfig()
     store = StateStore()
-    store.ensure_legacy_files()
 
     workspace = WorkspaceManager(config=config, store=store)
     workspace.ui_mode = ui_mode
+    workspace.event_bus = event_bus
+    workspace.async_manager = async_manager
+    workspace.performance_manager = perf
 
     screen = app.primaryScreen()
     if screen is not None:
@@ -416,59 +484,174 @@ def run_app(ui_mode: str = "nexus", argv: list[str] | None = None) -> int:
         workspace.screen_width = geom.width()
         workspace.screen_height = geom.height()
 
-    web_server = LocalWebAssetServer(host=config.web_host, port=config.web_port)
-    web_base_url = web_server.start()
-    workspace.web_assets_url = web_base_url
-
     layout_engine = LayoutEngine(config=config)
     viz_manager = VisualizationManager(
         workspace=workspace,
         layout_engine=layout_engine,
         store=store,
-        web_base_url=web_base_url,
+        web_base_url=workspace.web_assets_url,
     )
     bridge = GuiCommandBridge()
 
-    voice_controller = VoiceController(store=store)
-    workspace.voice_controller = voice_controller
-    voice_controller.voice_log.connect(bridge.log_event)
+    def _create_console():
+        from octopus.ui.nexus_console import NexusConsoleWindow
 
-    visual_engine = VisualEngine(store=store, voice_controller=voice_controller)
-    workspace.visual_engine = visual_engine
-    visual_engine.visual_log.connect(bridge.log_event)
+        c = NexusConsoleWindow(
+            workspace=workspace,
+            viz_manager=viz_manager,
+            bridge=bridge,
+        )
+        workspace.console_window = c
+        return c
 
-    agent_orchestrator = AgentOrchestrator(
-        store=store,
-        bridge=bridge,
-        voice_controller=voice_controller,
-        visual_engine=visual_engine,
-    )
-    workspace.agent_orchestrator = agent_orchestrator
-    agent_orchestrator.agent_log.connect(bridge.log_event)
+    workspace.set_console_factory(_create_console)
 
-    _register_bridge_handlers(bridge, viz_manager, voice_controller=voice_controller)
+    runtime: dict[str, Any] = {
+        "initialized": False,
+        "web_server": None,
+        "mcp_runner": None,
+        "voice_controller": None,
+        "visual_engine": None,
+        "agent_orchestrator": None,
+        "hud_coordinator": None,
+        "voice_hud": None,
+        "system_stats_hud": None,
+    }
 
-    mcp_runner = McpServerRunner(config=config, bridge=bridge)
-    mcp_runner.start()
-    workspace.mcp_running = mcp_runner.last_error is None
+    def _init_subsystems(*, start_mcp_wait: bool = False) -> None:
+        if runtime["initialized"]:
+            return
+        runtime["initialized"] = True
 
-    voice_hud = JarvisVoiceHud(on_stop_requested=voice_controller.stop_speaking)
-    voice_controller.speaking_state_changed.connect(voice_hud.on_speaking_state_changed)
+        from octopus.animations.animation_manager import AnimationManager
+        from octopus.core.agent_intelligence import AgentIntelligenceEngine
+        from octopus.core.agent_orchestrator import AgentOrchestrator
+        from octopus.hud.hud_coordinator import HudCoordinator
+        from octopus.mcp_server.server import McpServerRunner
+        from octopus.ui.jarvis_startup_hud import JarvisVoiceHud
+        from octopus.ui.system_stats_hud import JarvisSystemStatsHud
+        from octopus.visual.visual_engine import VisualEngine
+        from octopus.viz.web_server import LocalWebAssetServer
+        from octopus.voice.voice_controller import VoiceController
 
-    system_stats_hud = JarvisSystemStatsHud()
-    workspace.system_stats_hud = system_stats_hud
+        async_manager.submit(store.ensure_legacy_files, task_id="init-legacy-files")
+
+        web_server = LocalWebAssetServer(host=config.web_host, port=config.web_port)
+        web_base_url = web_server.start()
+        workspace.web_assets_url = web_base_url
+        viz_manager.web_base_url = web_base_url.rstrip("/")
+
+        voice_controller = VoiceController(store=store)
+        workspace.voice_controller = voice_controller
+        voice_controller.voice_log.connect(bridge.log_event)
+        voice_controller.bind_event_bus(event_bus)
+
+        visual_engine = VisualEngine(store=store, voice_controller=voice_controller)
+        workspace.visual_engine = visual_engine
+        visual_engine.visual_log.connect(bridge.log_event)
+
+        agent_orchestrator = AgentOrchestrator(
+            store=store,
+            bridge=bridge,
+            voice_controller=voice_controller,
+            visual_engine=visual_engine,
+            event_bus=event_bus,
+            performance_manager=perf,
+            async_manager=async_manager,
+        )
+        agent_intelligence = AgentIntelligenceEngine(
+            event_bus=event_bus,
+            performance_manager=perf,
+        )
+        workspace.agent_orchestrator = agent_orchestrator
+        workspace.agent_intelligence = agent_intelligence
+        workspace.context_manager = agent_orchestrator.context_mgr
+        workspace.intent_router = agent_orchestrator.intent_router
+        workspace.search_service = agent_orchestrator.search_service
+        workspace.presentation_engine = agent_orchestrator.presentation_engine
+        workspace.hud_router = agent_orchestrator.hud_router
+        workspace.preference_engine = agent_orchestrator.hud_router.preference_engine
+        agent_orchestrator.agent_log.connect(bridge.log_event)
+
+        anim_mgr = AnimationManager(
+            low_gpu_mode=workspace.hud_settings.low_gpu_mode,
+            animations_enabled=workspace.hud_settings.animations_enabled and workspace.info_preferences.animations_enabled,
+        )
+        hud_coordinator = HudCoordinator(
+            event_bus=event_bus,
+            layout_engine=layout_engine,
+            agent_orchestrator=agent_orchestrator,
+            agent_intelligence=agent_intelligence,
+            info_preferences=workspace.info_preferences,
+            preference_engine=workspace.preference_engine,
+            voice_controller=voice_controller,
+            visual_engine=visual_engine,
+            animation_manager=anim_mgr,
+        )
+        workspace.hud_coordinator = hud_coordinator
+
+        _register_bridge_handlers(bridge, viz_manager, voice_controller=voice_controller)
+
+        mcp_runner = McpServerRunner(config=config, bridge=bridge)
+        mcp_runner.start(wait=start_mcp_wait)
+        workspace.mcp_running = mcp_runner.last_error is None
+
+        voice_hud = JarvisVoiceHud(on_stop_requested=voice_controller.stop_speaking)
+        voice_controller.speaking_state_changed.connect(voice_hud.on_speaking_state_changed)
+
+        system_stats_hud = JarvisSystemStatsHud()
+        system_stats_hud.set_low_gpu_mode(workspace.hud_settings.low_gpu_mode)
+        workspace.system_stats_hud = system_stats_hud
+
+        def _open_profiler_from_stats() -> None:
+            from octopus.monitoring.performance_profiler import PerformanceProfilerHud
+
+            prof = runtime.get("perf_hud")
+            if prof is None:
+                prof = PerformanceProfilerHud(perf)
+                runtime["perf_hud"] = prof
+            prof.show()
+            prof.raise_()
+
+        system_stats_hud.profiler_requested.connect(_open_profiler_from_stats)
+
+        runtime.update(
+            {
+                "web_server": web_server,
+                "mcp_runner": mcp_runner,
+                "voice_controller": voice_controller,
+                "visual_engine": visual_engine,
+                "agent_orchestrator": agent_orchestrator,
+                "hud_coordinator": hud_coordinator,
+                "voice_hud": voice_hud,
+                "system_stats_hud": system_stats_hud,
+            }
+        )
+        perf.mark_startup_milestone("subsystems_ready_ms")
 
     def _shutdown() -> None:
-        system_stats_hud.close()
-        voice_hud.close()
-        visual_engine.shutdown()
-        voice_controller.shutdown()
-        mcp_runner.stop()
-        web_server.stop()
+        if runtime["hud_coordinator"] is not None:
+            runtime["hud_coordinator"].shutdown()
+        if runtime["system_stats_hud"] is not None:
+            runtime["system_stats_hud"].close()
+        if runtime["voice_hud"] is not None:
+            runtime["voice_hud"].close()
+        if runtime["visual_engine"] is not None:
+            runtime["visual_engine"].shutdown()
+        if runtime["voice_controller"] is not None:
+            runtime["voice_controller"].shutdown()
+        if runtime["mcp_runner"] is not None:
+            runtime["mcp_runner"].stop()
+        if runtime["web_server"] is not None:
+            runtime["web_server"].stop()
+        async_manager.shutdown()
 
     app.aboutToQuit.connect(_shutdown)
 
     if args.hud:
+        _init_subsystems()
+        from octopus.ui.commander_window import CommanderWindow
+
         workspace.editor_active = False
         commander = CommanderWindow(
             workspace=workspace,
@@ -478,7 +661,11 @@ def run_app(ui_mode: str = "nexus", argv: list[str] | None = None) -> int:
         )
         workspace.commander_window = commander
         commander.show()
+        perf.mark_startup_milestone("first_window_ms")
     elif args.legacy or ui_mode in {"classic", "responsive"}:
+        _init_subsystems()
+        from octopus.ui.intro_window import IntroWindow
+
         intro = IntroWindow(
             workspace=workspace,
             viz_manager=viz_manager,
@@ -487,50 +674,73 @@ def run_app(ui_mode: str = "nexus", argv: list[str] | None = None) -> int:
         )
         workspace.intro_window = intro
         intro.show()
+        perf.mark_startup_milestone("first_window_ms")
+    elif args.console:
+        _init_subsystems()
+        console = _create_console()
+        console.show()
+        perf.mark_startup_milestone("first_window_ms")
     else:
-        console = NexusConsoleWindow(
-            workspace=workspace,
-            viz_manager=viz_manager,
-            bridge=bridge,
-        )
-        workspace.console_window = console
-        if args.console:
-            console.show()
+        workspace.editor_active = False
+
+        def _ensure_commander():
+            _init_subsystems()
+            if workspace.commander_window is None:
+                from octopus.ui.commander_window import CommanderWindow
+
+                workspace.commander_window = CommanderWindow(
+                    workspace=workspace,
+                    viz_manager=viz_manager,
+                    bridge=bridge,
+                    restore_last_urls=False,
+                )
+            return workspace.commander_window
+
+        def _reveal_commander() -> None:
+            cmd = _ensure_commander()
+            vh = runtime["voice_hud"]
+            sh = runtime["system_stats_hud"]
+            if vh is not None:
+                vh.set_suppressed(False)
+            if sh is not None and workspace.agent_settings.show_system_hud:
+                sh.show()
+            cmd.show()
+            cmd.raise_()
+            cmd.activateWindow()
+            cmd.form7.lineEdit.setFocus()
+
+        if workspace.agent_settings.show_startup_hud:
+            from octopus.ui.jarvis_startup_hud import JarvisStartupHud
+
+            startup_hud = JarvisStartupHud()
+            startup_hud.finished.connect(_reveal_commander)
+            startup_hud.show()
+            perf.mark_startup_milestone("first_window_ms")
+
+            def _deferred_boot() -> None:
+                _init_subsystems()
+                vc = runtime["voice_controller"]
+                vh = runtime["voice_hud"]
+                if vh is not None:
+                    vh.set_suppressed(True)
+                if vc is not None:
+                    vc.speaking_state_changed.connect(startup_hud.set_speaking)
+                    if (
+                        vc.settings.enabled
+                        and not vc.settings.muted
+                        and os.environ.get("QT_QPA_PLATFORM") != "offscreen"
+                    ):
+                        from octopus.voice.speech_queue import SpeechPriority
+
+                        vc.speak_text(
+                            "J.A.R.V.I.S. online. Holographic interface ready.",
+                            priority=SpeechPriority.HIGH,
+                        )
+                _ensure_commander()
+
+            QTimer.singleShot(0, _deferred_boot)
         else:
-            workspace.editor_active = False
-            commander = CommanderWindow(
-                workspace=workspace,
-                viz_manager=viz_manager,
-                bridge=bridge,
-                restore_last_urls=False,
-            )
-            workspace.commander_window = commander
-
-            def _reveal_commander() -> None:
-                voice_hud.set_suppressed(False)
-                if workspace.agent_settings.show_system_hud:
-                    system_stats_hud.show()
-                commander.show()
-                commander.raise_()
-                commander.activateWindow()
-                commander.form7.lineEdit.setFocus()
-
-            if workspace.agent_settings.show_startup_hud:
-                voice_hud.set_suppressed(True)
-                startup_hud = JarvisStartupHud()
-                voice_controller.speaking_state_changed.connect(startup_hud.set_speaking)
-                startup_hud.finished.connect(_reveal_commander)
-                startup_hud.show()
-                if (
-                    voice_controller.settings.enabled
-                    and not voice_controller.settings.muted
-                    and os.environ.get("QT_QPA_PLATFORM") != "offscreen"
-                ):
-                    voice_controller.speak_text(
-                        "J.A.R.V.I.S. online. Holographic interface ready.",
-                        priority=SpeechPriority.HIGH,
-                    )
-            else:
-                _reveal_commander()
+            _reveal_commander()
+            perf.mark_startup_milestone("first_window_ms")
 
     return app.exec()

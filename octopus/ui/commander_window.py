@@ -127,9 +127,14 @@ class CommanderWindow(QMainWindow):
         self.viz_manager.visualizations_changed.connect(self._refresh_viz_menu)
         self.bridge.mcp_status_changed.connect(self._on_mcp_status_changed)
         if self.workspace.agent_orchestrator is not None:
-            self.workspace.agent_orchestrator.query_started.connect(self._on_agent_started)
-            self.workspace.agent_orchestrator.query_finished.connect(self._on_agent_done)
-            self.workspace.agent_orchestrator.query_failed.connect(self._on_agent_failed)
+            ao = self.workspace.agent_orchestrator
+            ao.query_started.connect(self._on_agent_started)
+            ao.query_intent_ready.connect(self._on_agent_intent)
+            ao.query_finished.connect(self._on_agent_done)
+            ao.query_failed.connect(self._on_agent_failed)
+            ao.query_cancelled.connect(self._on_agent_cancelled)
+        self._active_req_id: str | None = None
+        self._perf_hud = None
 
         self.snap1 = 0
         self.txt3 = ""
@@ -232,6 +237,8 @@ class CommanderWindow(QMainWindow):
             lambda: self.viz_manager.close_visualization(close_all=True),
         )
         self._agent_menu.addAction("Open Control Console", self._show_console)
+        self._agent_menu.addAction("Open Performance Profiler HUD", self._show_perf_hud)
+        self._agent_menu.addAction("Cancel Active Request", self._cancel_active_request)
         self._agent_menu.addSeparator()
         self._agent_menu.addAction("Toggle Voice Mute", self._toggle_voice_mute)
         self._agent_menu.addAction("Stop Speaking", self._stop_voice)
@@ -327,10 +334,11 @@ class CommanderWindow(QMainWindow):
             vc.stop_speaking()
 
     def _show_console(self) -> None:
-        if self.workspace.console_window is not None:
-            self.workspace.console_window.showNormal()
-            self.workspace.console_window.raise_()
-            self.workspace.console_window.activateWindow()
+        console = self.workspace.ensure_console_window()
+        if console is not None:
+            console.showNormal()
+            console.raise_()
+            console.activateWindow()
 
     def ask_agent(self) -> None:
         """Send the searchbar prompt to the J.A.R.V.I.S. AgentOrchestrator."""
@@ -348,11 +356,34 @@ class CommanderWindow(QMainWindow):
         else:
             self.search()
 
+    def _show_perf_hud(self) -> None:
+        if self._perf_hud is None and self.workspace.performance_manager is not None:
+            from octopus.monitoring.performance_profiler import PerformanceProfilerHud
+
+            self._perf_hud = PerformanceProfilerHud(self.workspace.performance_manager)
+        if self._perf_hud is not None:
+            self._perf_hud.show()
+            self._perf_hud.raise_()
+
+    def _cancel_active_request(self) -> None:
+        if self._active_req_id and self.workspace.agent_orchestrator is not None:
+            self.workspace.agent_orchestrator.cancel(self._active_req_id)
+
     @Slot(str, str)
-    def _on_agent_started(self, _req_id: str, _query: str) -> None:
-        self._badge.setText("◈ THINKING...")
+    def _on_agent_started(self, req_id: str, _query: str) -> None:
+        self._active_req_id = req_id
+        self._badge.setText("◈ PROCESSING...")
         self._badge.setStyleSheet(
             "color: #FF9D35; font-family: 'Cascadia Mono', Consolas, monospace; "
+            "font-size: 10.5px; font-weight: bold; padding: 0 4px;"
+        )
+
+    @Slot(str, dict)
+    def _on_agent_intent(self, _req_id: str, intent: dict) -> None:
+        cat = str(intent.get("category") or "agent").upper()
+        self._badge.setText(f"◈ {cat[:11]}")
+        self._badge.setStyleSheet(
+            "color: #00E5FF; font-family: 'Cascadia Mono', Consolas, monospace; "
             "font-size: 10.5px; font-weight: bold; padding: 0 4px;"
         )
 
@@ -366,6 +397,14 @@ class CommanderWindow(QMainWindow):
 
     @Slot(str, str)
     def _on_agent_failed(self, _req_id: str, _err: str) -> None:
+        self._badge.setText("◈ ERROR")
+        self._badge.setStyleSheet(
+            "color: #FF5263; font-family: 'Cascadia Mono', Consolas, monospace; "
+            "font-size: 10.5px; font-weight: bold; padding: 0 4px;"
+        )
+
+    @Slot(str)
+    def _on_agent_cancelled(self, _req_id: str) -> None:
         self._badge.setText("◈ J.A.R.V.I.S.")
         self._badge.setStyleSheet(
             "color: #00FFD1; font-family: 'Cascadia Mono', Consolas, monospace; "
@@ -415,6 +454,7 @@ class CommanderWindow(QMainWindow):
     def listener(self) -> None:
         if self.workspace.voice_controller is not None:
             self.workspace.voice_controller.pause_for_microphone()
+            self.workspace.voice_controller.set_app_state("LISTENING", "Listening for voice input")
         self._search_edit.setText("Say something...")
         Thread(target=self._recognize_speech_worker, daemon=True).start()
 
@@ -454,13 +494,14 @@ class CommanderWindow(QMainWindow):
         self.border = not self.border
 
     def adjust_window_size(self) -> None:
-        self.setWindowOpacity(0.95)
         avail = QApplication.primaryScreen().availableGeometry() if QApplication.primaryScreen() else None
         max_w = (avail.width() - 40) if avail else 1280
         text_width = (
             self._search_edit.fontMetrics().boundingRect(self._search_edit.text()).width() + 450
         )
         new_width = min(max_w, max(820, text_width))
+        if abs(new_width - self.width()) < 16 and self.height() == 82:
+            return
         self.setFixedSize(new_width, 82)
         self.center_window()
 
@@ -473,10 +514,13 @@ class CommanderWindow(QMainWindow):
         self.move(x, y)
 
     def eventFilter(self, source, event) -> bool:
-        if event.type() == QEvent.Type.HoverMove:
-            self.setWindowOpacity(0.98)
-        elif event.type() == QEvent.Type.Leave:
-            self.setWindowOpacity(0.72)
+        et = event.type()
+        if et in (QEvent.Type.Enter, QEvent.Type.HoverEnter):
+            if self.windowOpacity() < 0.96:
+                self.setWindowOpacity(0.98)
+        elif et == QEvent.Type.Leave:
+            if self.windowOpacity() > 0.75:
+                self.setWindowOpacity(0.72)
         return super().eventFilter(source, event)
 
     def tester(self) -> None:

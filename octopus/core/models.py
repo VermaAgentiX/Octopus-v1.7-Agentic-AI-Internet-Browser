@@ -454,7 +454,7 @@ class VisualSettings(BaseModel):
 class AgentSettings(BaseModel):
     """Persistent configuration for direct LLM & MCP agent queries from the searchbar."""
 
-    provider: Literal["auto", "gemini", "openai", "ollama", "mcp_only"] = "auto"
+    provider: Literal["auto", "gemini", "openai", "antigravity", "ollama", "mcp_only"] = "auto"
     api_key: str = ""
     model: str = ""
     base_url: str = ""
@@ -462,6 +462,93 @@ class AgentSettings(BaseModel):
     auto_speak_reply: bool = True
     show_startup_hud: bool = True
     show_system_hud: bool = True
+
+
+PresentationMode = Literal["focus", "balanced", "developer"]
+
+
+class InformationPreferences(BaseModel):
+    """User-controlled preferences governing what agent intelligence and HUDs appear."""
+
+    presentation_mode: PresentationMode = "balanced"
+    show_intent: bool = True
+    show_execution_plan: bool = True
+    show_context: bool = True
+    show_tool_activity: bool = True
+    show_tool_inputs: bool = False
+    show_tool_outputs: bool = False
+    show_findings: bool = True
+    show_sources: bool = True
+    show_performance_metrics: bool = False
+    show_terminal_logs: bool = False
+    auto_show_final_results: bool = True
+    auto_open_huds: bool = True
+    auto_arrange_spatial: bool = True
+    animations_enabled: bool = True
+    compact_mode: bool = False
+
+    @classmethod
+    def for_mode(cls, mode: PresentationMode, **overrides: Any) -> "InformationPreferences":
+        """Build a clean preset for 'focus', 'balanced', or 'developer' mode."""
+        presets: dict[str, dict[str, Any]] = {
+            "focus": {
+                "presentation_mode": "focus",
+                "show_intent": False,
+                "show_execution_plan": False,
+                "show_context": False,
+                "show_tool_activity": False,
+                "show_tool_inputs": False,
+                "show_tool_outputs": False,
+                "show_findings": True,
+                "show_sources": True,
+                "show_performance_metrics": False,
+                "show_terminal_logs": False,
+                "auto_show_final_results": True,
+                "auto_open_huds": True,
+                "auto_arrange_spatial": True,
+                "animations_enabled": True,
+                "compact_mode": True,
+            },
+            "balanced": {
+                "presentation_mode": "balanced",
+                "show_intent": True,
+                "show_execution_plan": True,
+                "show_context": True,
+                "show_tool_activity": True,
+                "show_tool_inputs": False,
+                "show_tool_outputs": False,
+                "show_findings": True,
+                "show_sources": True,
+                "show_performance_metrics": False,
+                "show_terminal_logs": False,
+                "auto_show_final_results": True,
+                "auto_open_huds": True,
+                "auto_arrange_spatial": True,
+                "animations_enabled": True,
+                "compact_mode": False,
+            },
+            "developer": {
+                "presentation_mode": "developer",
+                "show_intent": True,
+                "show_execution_plan": True,
+                "show_context": True,
+                "show_tool_activity": True,
+                "show_tool_inputs": True,
+                "show_tool_outputs": True,
+                "show_findings": True,
+                "show_sources": True,
+                "show_performance_metrics": True,
+                "show_terminal_logs": True,
+                "auto_show_final_results": True,
+                "auto_open_huds": True,
+                "auto_arrange_spatial": True,
+                "animations_enabled": True,
+                "compact_mode": False,
+            },
+        }
+        data = dict(presets.get(mode, presets["balanced"]))
+        data.update(overrides)
+        return cls.model_validate(data)
 
 
 class StatusIndicatorItem(BaseModel):

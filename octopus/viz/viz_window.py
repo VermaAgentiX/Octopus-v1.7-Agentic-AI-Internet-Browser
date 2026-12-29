@@ -10,7 +10,7 @@ from typing import Any
 from urllib.parse import quote
 
 from PySide6.QtCore import QEasingCurve, QElapsedTimer, QEvent, QPoint, QPropertyAnimation, QRect, QTimer, Qt, QUrl, Signal
-from PySide6.QtGui import QColor, QCursor, QIcon, QLinearGradient, QMouseEvent, QPainter, QPainterPath, QPen
+from PySide6.QtGui import QColor, QCursor, QIcon, QKeySequence, QLinearGradient, QMouseEvent, QPainter, QPainterPath, QPen, QShortcut
 from PySide6.QtWebChannel import QWebChannel
 from PySide6.QtWebEngineCore import QWebEnginePage, QWebEngineProfile, QWebEngineSettings
 from PySide6.QtWebEngineWidgets import QWebEngineView
@@ -20,6 +20,7 @@ from PySide6.QtWidgets import (
     QHBoxLayout,
     QLabel,
     QMainWindow,
+    QMenu,
     QPushButton,
     QToolButton,
     QVBoxLayout,
@@ -303,6 +304,12 @@ class _HoloGlassCanvas(QWidget):
         painter.drawLine(x2, y1, x2 - c, y1)
         painter.drawLine(x2, y1, x2, y1 + c)
 
+        # Subtle bottom-right resize grip hint on hover
+        if self._hovered:
+            painter.setPen(QPen(QColor(0, 229, 255, 150), 1.2))
+            painter.drawLine(x2 - 9, y2 - 3, x2 - 3, y2 - 9)
+            painter.drawLine(x2 - 5, y2 - 3, x2 - 3, y2 - 5)
+
         # Soft, wide, lightly faded holographic laser scan-beam sweep
         if self._scan_pos is not None:
             sy = outer.top() + int(outer.height() * self._scan_pos)
@@ -323,6 +330,7 @@ class VisualizationWindow(QMainWindow):
     """Chromeless translucent floating J.A.R.V.I.S. holographic projection."""
 
     closed_with_id = Signal(str)
+    ui_event_received = Signal(str, dict)
 
     _RESIZE_MARGIN = 8
 
@@ -406,9 +414,14 @@ class VisualizationWindow(QMainWindow):
         self._auto_close_timer.setSingleShot(True)
         self._auto_close_timer.timeout.connect(self._animated_close)
 
+        self._latest_payload: dict[str, Any] = dict(initial_payload)
+
         self._build_ui()
         self._load_shell()
         self._schedule_auto_close(initial_payload)
+
+        QShortcut(QKeySequence("Ctrl+W"), self, activated=self._animated_close)
+        QShortcut(QKeySequence("Ctrl+M"), self, activated=self.toggle_collapsed)
 
     def _schedule_auto_close(self, payload: dict[str, Any]) -> None:
         raw_ms = payload.get("auto_close_ms")
@@ -528,6 +541,23 @@ class VisualizationWindow(QMainWindow):
             controls_parent = self._top_bar
             controls_layout = hb
 
+        self._copy_btn: QToolButton | None = None
+        self._opacity_btn: QToolButton | None = None
+        if not is_circular:
+            self._copy_btn = QToolButton(controls_parent)
+            self._copy_btn.setText("⧉")
+            self._copy_btn.setToolTip("Copy HUD Content to Clipboard")
+            self._copy_btn.setStyleSheet(pill_btn)
+            self._copy_btn.clicked.connect(self.copy_content)
+            controls_layout.addWidget(self._copy_btn)
+
+            self._opacity_btn = QToolButton(controls_parent)
+            self._opacity_btn.setText("◐")
+            self._opacity_btn.setToolTip("Cycle Glass Opacity (or scroll wheel on header)")
+            self._opacity_btn.setStyleSheet(pill_btn)
+            self._opacity_btn.clicked.connect(self._cycle_glass_opacity)
+            controls_layout.addWidget(self._opacity_btn)
+
         self._collapse_btn = QToolButton(controls_parent)
         self._collapse_btn.setText("▾")
         self._collapse_btn.setToolTip("Collapse / Expand")
@@ -576,6 +606,7 @@ class VisualizationWindow(QMainWindow):
         self._channel = QWebChannel(self._page)
         self._adapter = VizChannelAdapter(self)
         self._adapter.ready.connect(self._on_js_ready)
+        self._adapter.ui_event.connect(self._on_js_ui_event)
         self._channel.registerObject("octopusBridge", self._adapter)
         self._page.setWebChannel(self._channel)
 
@@ -721,6 +752,10 @@ class VisualizationWindow(QMainWindow):
         """Push an incremental or full update to the live holographic projection."""
         self._title = title
         self._version = version
+        if mode == "replace":
+            self._latest_payload = dict(payload)
+        else:
+            self._latest_payload = {**self._latest_payload, **payload}
         self.setWindowTitle(f"{title} [{self.viz_id}]")
         if self.viz_type == "circular_scanner":
             self._drag_grip.setText(f"⋮⋮ {title[:18]}")
@@ -792,6 +827,10 @@ class VisualizationWindow(QMainWindow):
         self.set_collapsed(not self.is_collapsed)
 
     def _toggle_maximize(self) -> None:
+        if self._is_hover_expanded and self._base_geo is not None:
+            self.setGeometry(self._base_geo)
+            self._is_hover_expanded = False
+            self._base_geo = None
         if self._is_maximized:
             self.showNormal()
             self._is_maximized = False
@@ -800,6 +839,51 @@ class VisualizationWindow(QMainWindow):
             self.showMaximized()
             self._is_maximized = True
             self._full_btn.setText("⤡")
+
+    def copy_content(self) -> None:
+        """Copy readable HUD summary/content (or payload JSON) to the system clipboard."""
+        p = self._latest_payload or {}
+        text = (
+            p.get("summary")
+            or p.get("verdict")
+            or p.get("caption")
+            or p.get("mermaid_code")
+            or json.dumps(p, indent=2, ensure_ascii=False)
+        )
+        cb = QApplication.clipboard()
+        if cb is not None:
+            cb.setText(f"{self._title}\n\n{text}")
+        if self._copy_btn is not None:
+            self._copy_btn.setText("✓")
+            QTimer.singleShot(1200, lambda: self._copy_btn and self._copy_btn.setText("⧉"))
+
+    def _cycle_glass_opacity(self) -> None:
+        presets = (0.38, 0.58, 0.78, 0.94)
+        cur = float(self._hud_settings.glass_opacity)
+        nxt = next((p for p in presets if p > cur + 0.04), presets[0])
+        self._hud_settings = self._hud_settings.model_copy(update={"glass_opacity": nxt})
+        self._glass.set_glass_opacity(nxt)
+        if getattr(self, "_version_badge", None) is not None:
+            self._version_badge.setText(f"{int(round(nxt * 100))}%")
+            QTimer.singleShot(
+                1000,
+                lambda: self._version_badge and self._version_badge.setText(f"v{self._version}"),
+            )
+
+    def _on_js_ui_event(self, data: dict[str, Any]) -> None:
+        evt = str(data.get("event") or "")
+        payload = data.get("data") if isinstance(data.get("data"), dict) else {}
+        if evt == "copy_text":
+            txt = str(payload.get("text") or "")
+            cb = QApplication.clipboard()
+            if cb is not None and txt:
+                cb.setText(txt)
+        elif evt == "open_url":
+            raw_url = str(payload.get("url") or "")
+            qurl = QUrl(raw_url)
+            if qurl.scheme().lower() in {"http", "https"}:
+                webbrowser.open_new_tab(raw_url)
+        self.ui_event_received.emit(self.viz_id, data)
 
     def _toggle_fullscreen(self) -> None:
         if self._is_fullscreen:
@@ -935,6 +1019,23 @@ class VisualizationWindow(QMainWindow):
                 self._show_hover_controls()
             elif event.type() == QEvent.Type.Leave:
                 self._hover_hide_timer.start(240)
+            if watched in (top_bar, drag_grip) and event.type() == QEvent.Type.MouseButtonDblClick:
+                if event.button() == Qt.MouseButton.LeftButton and self.isWindow():
+                    self._toggle_maximize()
+                    return True
+            if watched in (top_bar, drag_grip) and event.type() == QEvent.Type.Wheel:
+                delta = event.angleDelta().y()
+                if delta != 0:
+                    cur = float(self._hud_settings.glass_opacity)
+                    nxt = round(max(0.20, min(1.0, cur + (0.06 if delta > 0 else -0.06))), 2)
+                    self._hud_settings = self._hud_settings.model_copy(update={"glass_opacity": nxt})
+                    self._glass.set_glass_opacity(nxt)
+                    if getattr(self, "_version_badge", None) is not None:
+                        self._version_badge.setText(f"{int(round(nxt * 100))}%")
+                    return True
+            if watched in (top_bar, drag_grip) and event.type() == QEvent.Type.ContextMenu:
+                self._show_header_context_menu(event.globalPos())
+                return True
             if watched in (top_bar, drag_grip) and event.type() == QEvent.Type.MouseButtonPress:
                 if event.button() == Qt.MouseButton.LeftButton and self.isWindow():
                     self._is_hover_expanded = False
@@ -951,6 +1052,27 @@ class VisualizationWindow(QMainWindow):
             if watched in (top_bar, drag_grip) and event.type() == QEvent.Type.MouseButtonRelease:
                 self._drag_offset = None
         return super().eventFilter(watched, event)
+
+    def _show_header_context_menu(self, global_pos: QPoint) -> None:
+        menu = QMenu(self)
+        menu.setStyleSheet(
+            "QMenu { background: #071622; color: #E8FCFF; border: 1px solid #00E5FF; "
+            "font-family: 'Cascadia Mono', Consolas, monospace; font-size: 11px; }"
+            "QMenu::item { padding: 5px 14px; }"
+            "QMenu::item:selected { background: #0B1E2E; color: #00FFD1; }"
+        )
+        menu.addAction("⧉ Copy HUD Content", self.copy_content)
+        menu.addAction("◐ Cycle Glass Opacity", self._cycle_glass_opacity)
+        menu.addAction(
+            f"{'✓ ' if self._is_pinned else ''}Always on Top",
+            lambda: self.set_pinned(not self._is_pinned),
+        )
+        menu.addAction("▾ Collapse / Expand", self.toggle_collapsed)
+        menu.addAction("⤢ Maximize / Restore", self._toggle_maximize)
+        menu.addAction("Save HTML Snapshot...", self._save_html)
+        menu.addSeparator()
+        menu.addAction("× Dismiss Projection", self._animated_close)
+        menu.exec(global_pos)
 
     def _hit_test_edges(self, pos: QPoint) -> Qt.Edge:
         if self._is_maximized or self._is_fullscreen or not self.isWindow():

@@ -132,6 +132,24 @@ def build_nexus_stylesheet(t: ThemeSpec) -> str:
     QFrame[nexusRole="card"]:hover {{
         border: 1px solid {t.accent};
     }}
+    QFrame[nexusRole="kpiCard"] {{
+        background-color: {t.bg_card};
+        border: 1px solid {t.border};
+        border-top: 2px solid {t.accent};
+        border-radius: 10px;
+    }}
+    QFrame[nexusRole="kpiCard"]:hover {{
+        border: 1px solid {t.emerald};
+        border-top: 2px solid {t.emerald};
+        background-color: {t.bg_panel};
+    }}
+    QToolTip {{
+        background-color: {t.bg_panel};
+        color: {t.text_primary};
+        border: 1px solid {t.accent};
+        padding: 4px 8px;
+        font-size: 11px;
+    }}
     QTabWidget::pane {{
         border: 1px solid {t.border};
         border-radius: 8px;
@@ -253,6 +271,41 @@ def build_nexus_stylesheet(t: ThemeSpec) -> str:
         background-color: {t.danger};
         color: #FFFFFF;
     }}
+    QPushButton[nexusBtn="icon"] {{
+        padding: 0px;
+        text-align: center;
+        font-size: 13px;
+        font-weight: 700;
+        border-radius: 7px;
+        background-color: {t.bg_card};
+        color: {t.accent};
+        border: 1px solid {t.border};
+    }}
+    QPushButton[nexusBtn="icon"]:hover {{
+        border: 1px solid {t.emerald};
+        color: {t.emerald};
+        background-color: {t.bg_panel};
+    }}
+    QPushButton[nexusBtn="pill"] {{
+        padding: 4px 10px;
+        font-size: 10.5px;
+        font-weight: 700;
+        border-radius: 6px;
+    }}
+    QPushButton[nexusBtn="chipFilter"] {{
+        padding: 2px 7px;
+        font-size: 9.5px;
+        font-weight: 700;
+        border-radius: 4px;
+        background-color: {t.bg_root};
+        color: {t.text_muted};
+        border: 1px solid {t.border};
+    }}
+    QPushButton[nexusBtn="chipFilter"]:checked {{
+        color: {t.emerald};
+        border: 1px solid {t.emerald};
+        background-color: {t.bg_card};
+    }}
     QPushButton[nexusBtn="nav"] {{
         text-align: left;
         padding: 8px 11px;
@@ -342,6 +395,27 @@ def build_nexus_stylesheet(t: ThemeSpec) -> str:
     QProgressBar::chunk {{
         background: qlineargradient(x1:0, y1:0, x2:1, y2:0, stop:0 {t.emerald}, stop:1 {t.accent});
         border-radius: 2px;
+    }}
+    QSlider::groove:horizontal {{
+        background: {t.bg_root};
+        border: 1px solid {t.border};
+        height: 6px;
+        border-radius: 3px;
+    }}
+    QSlider::sub-page:horizontal {{
+        background: qlineargradient(x1:0, y1:0, x2:1, y2:0, stop:0 {t.emerald}, stop:1 {t.accent});
+        border-radius: 3px;
+    }}
+    QSlider::handle:horizontal {{
+        background: {t.emerald};
+        border: 1px solid {t.text_primary};
+        width: 14px;
+        height: 14px;
+        margin: -5px 0;
+        border-radius: 7px;
+    }}
+    QSlider::handle:horizontal:hover {{
+        background: {t.accent};
     }}
     QTabWidget::pane {{
         border: 1px solid {t.border};

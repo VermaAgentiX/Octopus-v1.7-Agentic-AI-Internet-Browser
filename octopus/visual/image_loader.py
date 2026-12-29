@@ -4,10 +4,10 @@ from __future__ import annotations
 
 from typing import Callable, Optional, Tuple
 
-import httpx
 from PySide6.QtCore import QObject, QRunnable, Qt, QThreadPool, QTimer, Signal
 from PySide6.QtGui import QImage
 
+from octopus.core.async_manager import AsyncManager
 from octopus.visual.image_cache import ImageCache
 from octopus.visual.image_search import (
     ImageMetadata,
@@ -22,23 +22,24 @@ _USER_AGENT = "OctopusVisualHUD/1.71 (Desktop Assistant; +https://github.com/ver
 
 
 def _default_download(url: str, timeout_sec: float) -> tuple[bytes, str]:
-    with httpx.Client(
+    client = AsyncManager.global_instance().http_client(timeout_sec=timeout_sec)
+    with client.stream(
+        "GET",
+        url,
         timeout=timeout_sec,
-        follow_redirects=True,
         headers={"User-Agent": _USER_AGENT, "Accept": "image/*,*/*;q=0.8"},
-    ) as client:
-        with client.stream("GET", url) as resp:
-            if resp.status_code != 200:
-                raise RuntimeError(f"HTTP {resp.status_code}")
-            ctype = resp.headers.get("content-type", "")
-            if ctype and not is_supported_image_content_type(ctype):
-                raise ValueError(f"Unsupported content type: {ctype}")
-            buf = bytearray()
-            for chunk in resp.iter_bytes(65536):
-                buf.extend(chunk)
-                if len(buf) > MAX_DOWNLOAD_BYTES:
-                    raise ValueError("Image exceeds 8 MB download limit")
-            return bytes(buf), ctype or "image/jpeg"
+    ) as resp:
+        if resp.status_code != 200:
+            raise RuntimeError(f"HTTP {resp.status_code}")
+        ctype = resp.headers.get("content-type", "")
+        if ctype and not is_supported_image_content_type(ctype):
+            raise ValueError(f"Unsupported content type: {ctype}")
+        buf = bytearray()
+        for chunk in resp.iter_bytes(65536):
+            buf.extend(chunk)
+            if len(buf) > MAX_DOWNLOAD_BYTES:
+                raise ValueError("Image exceeds 8 MB download limit")
+        return bytes(buf), ctype or "image/jpeg"
 
 
 class _LoaderSignals(QObject):

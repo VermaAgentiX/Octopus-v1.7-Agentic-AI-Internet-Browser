@@ -37,11 +37,22 @@ class GuiCommandBridge(QObject):
     def __init__(self, parent: QObject | None = None) -> None:
         super().__init__(parent)
         self._handlers: dict[str, Callable[[dict[str, Any]], Any]] = {}
+        self._recent_logs: list[tuple[str, str]] = []
         self._command_signal.connect(self._on_command, Qt.ConnectionType.QueuedConnection)
+        self.log_event.connect(self._record_log)
         self.total_mcp_calls = 0
         self.last_mcp_tool = "NONE"
         self.last_mcp_at: str | None = None
         self.mcp_connected_ever = False
+
+    @Slot(str, str)
+    def _record_log(self, tag: str, message: str) -> None:
+        self._recent_logs.append((tag, message))
+        if len(self._recent_logs) > 250:
+            self._recent_logs = self._recent_logs[-250:]
+
+    def recent_logs(self) -> list[tuple[str, str]]:
+        return list(self._recent_logs)
 
     def register_handler(self, action: str, handler: Callable[[dict[str, Any]], Any]) -> None:
         """Register a main-thread handler for an action name."""

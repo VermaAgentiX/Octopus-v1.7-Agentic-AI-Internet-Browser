@@ -1,0 +1,494 @@
+"""HudCoordinator connecting EventBus + AgentOrchestrator + VisualEngine to the 9 HUDs."""
+
+from __future__ import annotations
+
+from typing import Any, Optional
+
+from PySide6.QtCore import QObject, Signal
+
+from octopus.animations.animation_manager import AnimationManager
+from octopus.core.agent_intelligence import AgentIntelligenceEngine
+from octopus.core.event_bus import BusEvent, EventBus
+from octopus.core.intent_router import IntentClassification, IntentRouter
+from octopus.core.layout_engine import LayoutEngine
+from octopus.core.models import InformationPreferences
+from octopus.hud.agent_activity_hud import AgentActivityHud
+from octopus.hud.agent_performance_hud import AgentPerformanceHud
+from octopus.hud.analytics_hud import AnalyticsHud
+from octopus.hud.base_hud import BaseHoloHud
+from octopus.hud.command_hud import CommandHud
+from octopus.hud.context_hud import ContextExplorerHud
+from octopus.hud.execution_hud import ExecutionPlanHud
+from octopus.hud.image_hud import ImageHud
+from octopus.hud.intent_hud import AgentIntentHud
+from octopus.hud.monitoring_hud import MonitoringHud
+from octopus.hud.navigation_hud import NavigationHud
+from octopus.hud.neural_graph_hud import AgentNeuralGraphHud
+from octopus.hud.research_hud import ResearchHud
+from octopus.hud.technical_hud import TechnicalHud
+from octopus.hud.terminal_hud import LiveAgentTerminalHud
+from octopus.hud.voice_hud import VoiceHud
+from octopus.presentation.information_engine import PresentationBundle
+from octopus.presentation.preference_engine import InformationPreferenceEngine
+
+
+class HudCoordinator(QObject):
+    """Coordinates progressive multi-HUD rendering, spatial placement, and interactive actions."""
+
+    hud_opened = Signal(str, str)  # hud_id, category
+
+    def __init__(
+        self,
+        *,
+        event_bus: EventBus,
+        layout_engine: LayoutEngine,
+        agent_orchestrator: Any = None,
+        agent_intelligence: Optional[AgentIntelligenceEngine] = None,
+        info_preferences: Optional[InformationPreferences] = None,
+        preference_engine: Optional[InformationPreferenceEngine] = None,
+        voice_controller: Any = None,
+        visual_engine: Any = None,
+        animation_manager: Optional[AnimationManager] = None,
+        parent: QObject | None = None,
+    ) -> None:
+        super().__init__(parent)
+        self.event_bus = event_bus
+        self.layout_engine = layout_engine
+        self.agent_orchestrator = agent_orchestrator
+        self.agent_intelligence = agent_intelligence
+        self.info_preferences = info_preferences or InformationPreferences()
+        self.preference_engine = preference_engine or InformationPreferenceEngine()
+        self._intent_router = IntentRouter()
+        self.voice_controller = voice_controller
+        self.visual_engine = visual_engine
+        self.anim = animation_manager or AnimationManager(parent=self)
+
+        self._huds: dict[str, BaseHoloHud] = {}
+        self._last_request_id: str = ""
+        self._last_query: str = ""
+        self._last_bundle: Optional[PresentationBundle] = None
+        self._last_sources: list[dict[str, Any]] = []
+        self._enabled = True
+
+        self._unsubs = [
+            self.event_bus.subscribe("query.submitted", self._on_query_submitted),
+            self.event_bus.subscribe("query.intent", self._on_query_intent),
+            self.event_bus.subscribe("agent.tool", self._on_agent_tool),
+            self.event_bus.subscribe("agent.partial_text", self._on_partial_text),
+            self.event_bus.subscribe("agent.sources", self._on_sources),
+            self.event_bus.subscribe("agent.final", self._on_final),
+            self.event_bus.subscribe("agent.error", self._on_error),
+            self.event_bus.subscribe("agent.cancelled", self._on_cancelled),
+        ]
+        if self.agent_intelligence is not None:
+            self.agent_intelligence.task_state_updated.connect(self._on_intel_task_updated)
+            self.agent_intelligence.terminal_entry_added.connect(self._on_intel_terminal_entry)
+            self.agent_intelligence.neural_graph_updated.connect(self._on_intel_graph_updated)
+
+    def apply_preferences(self, prefs: InformationPreferences) -> None:
+        self.info_preferences = prefs
+        self.anim.set_preferences(
+            animations_enabled=prefs.animations_enabled,
+            low_gpu_mode=self.anim.low_gpu_mode,
+        )
+        exec_hud = self._huds.get("execution")
+        if isinstance(exec_hud, ExecutionPlanHud):
+            exec_hud.set_detail_visibility(
+                show_inputs=prefs.show_tool_inputs,
+                show_outputs=prefs.show_tool_outputs,
+            )
+
+    def set_enabled(self, enabled: bool) -> None:
+        self._enabled = bool(enabled)
+
+    def get_hud(self, category: str, *, create: bool = True) -> Optional[BaseHoloHud]:
+        hud = self._huds.get(category)
+        if hud is not None:
+            return hud
+        if not create:
+            return None
+
+        cls_map: dict[str, type[BaseHoloHud]] = {
+            "command": CommandHud,
+            "intent": AgentIntentHud,
+            "execution": ExecutionPlanHud,
+            "context": ContextExplorerHud,
+            "neural_graph": AgentNeuralGraphHud,
+            "terminal": LiveAgentTerminalHud,
+            "research": ResearchHud,
+            "analytics": AnalyticsHud,
+            "technical": TechnicalHud,
+            "monitoring": MonitoringHud,
+            "agent_performance": AgentPerformanceHud,
+            "image": ImageHud,
+            "agent_activity": AgentActivityHud,
+            "navigation": NavigationHud,
+        }
+        cls = cls_map.get(category, CommandHud)
+        hud = cls(hud_id=f"native-{category}", animation_manager=self.anim)
+        if isinstance(hud, ExecutionPlanHud):
+            hud.set_detail_visibility(
+                show_inputs=self.info_preferences.show_tool_inputs,
+                show_outputs=self.info_preferences.show_tool_outputs,
+            )
+            if self.agent_intelligence is not None:
+                hud.pause_updates_toggled.connect(self.agent_intelligence.set_paused)
+        elif isinstance(hud, LiveAgentTerminalHud) and self.agent_intelligence is not None:
+            hud.pause_toggled.connect(self.agent_intelligence.set_paused)
+        self._wire_hud_controls(hud)
+        self._huds[category] = hud
+        self._place_hud(category, hud)
+        self.hud_opened.emit(hud.hud_id, category)
+        return hud
+
+    def _wire_hud_controls(self, hud: BaseHoloHud) -> None:
+        if self.agent_orchestrator is not None:
+            hud.retry_requested.connect(lambda rid: self.agent_orchestrator.retry(rid or self._last_request_id))
+            hud.stop_requested.connect(lambda rid: self.agent_orchestrator.cancel(rid or self._last_request_id))
+            hud.continue_requested.connect(lambda rid: self.agent_orchestrator.continue_task(rid or self._last_request_id))
+            hud.followup_submitted.connect(
+                lambda _rid, txt: self.agent_orchestrator.ask(txt, source="hud_followup")
+            )
+        if self.voice_controller is not None:
+            hud.voice_toggled.connect(
+                lambda: self.voice_controller.set_muted(not self.voice_controller.settings.muted)
+            )
+        if self.visual_engine is not None:
+            hud.visuals_toggled.connect(self._toggle_visuals)
+        hud.hud_switch_requested.connect(self._on_switch_hud)
+        hud.closed_with_id.connect(lambda hid: self._cleanup_closed(hid))
+
+    def _toggle_visuals(self) -> None:
+        if self.visual_engine is None:
+            return
+        cur = self.visual_engine.settings
+        self.visual_engine.apply_settings(cur.model_copy(update={"enabled": not cur.enabled}))
+
+    def _cleanup_closed(self, hud_id: str) -> None:
+        for k, v in list(self._huds.items()):
+            if v.hud_id == hud_id:
+                self._huds.pop(k, None)
+
+    def _place_hud(self, category: str, hud: BaseHoloHud) -> None:
+        zone_map = {
+            "command": "center",
+            "intent": "top_left",
+            "execution": "left",
+            "context": "bottom_left",
+            "neural_graph": "center",
+            "terminal": "bottom_right",
+            "research": "left",
+            "analytics": "right",
+            "technical": "center",
+            "monitoring": "right",
+            "agent_performance": "top_center",
+            "image": "bottom_right",
+            "agent_activity": "top_left",
+            "navigation": "center",
+        }
+        zone = zone_map.get(category, "auto")
+        geo = self.layout_engine.resolve_spatial_geometry(
+            viz_type="information",
+            zone=zone,  # type: ignore[arg-type]
+            emphasis="primary" if category in {"command", "research", "technical"} else "secondary",
+        )
+        hud.setGeometry(geo.x or 80, geo.y or 80, max(360, geo.width), max(260, geo.height))
+
+    def _on_switch_hud(self, hud_id: str, target_category: str) -> None:
+        target = self.get_hud(target_category, create=True)
+        if target is None:
+            return
+        target.request_id = self._last_request_id
+        if self._last_bundle is not None:
+            self._populate_hud_from_bundle(target_category, target, self._last_bundle, self._last_sources)
+        target.animated_show()
+        target.raise_()
+
+    def _on_query_submitted(self, evt: BusEvent) -> None:
+        if not self._enabled:
+            return
+        self._last_request_id = evt.request_id
+        self._last_query = str(evt.payload.get("query") or "")
+        self._last_sources = []
+
+    def _on_query_intent(self, evt: BusEvent) -> None:
+        if not self._enabled:
+            return
+        cat = str(evt.payload.get("category") or "factual")
+        mode = str(evt.payload.get("execution_mode") or "direct_answer")
+        huds = list(evt.payload.get("recommended_huds") or ["command"])
+        primary = huds[0] if huds else "command"
+
+        if primary == "monitoring":
+            hud = self.get_hud("monitoring", create=True)
+            if isinstance(hud, MonitoringHud):
+                hud.request_id = evt.request_id
+                hud.animated_show()
+            return
+
+        if primary == "research":
+            hud = self.get_hud("research", create=True)
+            if isinstance(hud, ResearchHud):
+                hud.request_id = evt.request_id
+                hud.set_topic(self._last_query, mode=mode)
+                hud.animated_show()
+        else:
+            hud = self.get_hud("command", create=True)
+            if isinstance(hud, CommandHud):
+                hud.request_id = evt.request_id
+                hud.set_query_context(self._last_query, cat, mode)
+                hud.animated_show()
+
+    def _on_agent_tool(self, evt: BusEvent) -> None:
+        if not self._enabled:
+            return
+        hud = self.get_hud("agent_activity", create=True)
+        if isinstance(hud, AgentActivityHud):
+            hud.request_id = evt.request_id
+            hud.set_active_task("Agent", self._last_query)
+            hud.add_tool_event(evt.payload)
+            if not hud.isVisible():
+                hud.animated_show()
+
+    def _on_partial_text(self, evt: BusEvent) -> None:
+        if not self._enabled:
+            return
+        text = str(evt.payload.get("text") or "")
+        cmd = self._huds.get("command")
+        if isinstance(cmd, CommandHud) and cmd.isVisible():
+            cmd.set_streaming_text(text, is_final=False)
+        res = self._huds.get("research")
+        if isinstance(res, ResearchHud) and res.isVisible():
+            res.set_findings(text, is_final=False)
+
+    def _on_sources(self, evt: BusEvent) -> None:
+        if not self._enabled:
+            return
+        sources = list(evt.payload.get("sources") or [])
+        self._last_sources = sources
+        if not sources:
+            return
+        res = self.get_hud("research", create=True)
+        if isinstance(res, ResearchHud):
+            res.request_id = evt.request_id
+            res.set_sources(sources)
+            if not res.isVisible():
+                res.animated_show()
+
+    def _on_final(self, evt: BusEvent) -> None:
+        if not self._enabled:
+            return
+        bundle = evt.payload.get("bundle")
+        sources = list(evt.payload.get("sources") or self._last_sources)
+        if isinstance(bundle, PresentationBundle):
+            self._last_bundle = bundle
+            routing = evt.payload.get("routing")
+            targets = routing.all_huds() if hasattr(routing, "all_huds") else ["command"]
+            for cat in targets:
+                if cat in {"voice", "image"}:
+                    continue
+                hud = self.get_hud(cat, create=True)
+                if hud is not None:
+                    hud.request_id = evt.request_id
+                    self._populate_hud_from_bundle(cat, hud, bundle, sources)
+                    if not hud.isVisible():
+                        hud.animated_show()
+
+    def _populate_hud_from_bundle(
+        self,
+        category: str,
+        hud: BaseHoloHud,
+        bundle: PresentationBundle,
+        sources: list[dict[str, Any]],
+    ) -> None:
+        if isinstance(hud, CommandHud):
+            hud.set_title(bundle.title)
+            hud.set_streaming_text(bundle.summary_text, is_final=True)
+        elif isinstance(hud, ResearchHud):
+            hud.set_title(bundle.title)
+            if sources:
+                hud.set_sources(sources)
+            findings = []
+            for b in bundle.blocks:
+                if b.block_type == "text" and b.data.get("findings"):
+                    findings.extend(b.data["findings"])
+            hud.set_findings(bundle.summary_text, findings=findings, is_final=True)
+        elif isinstance(hud, AnalyticsHud):
+            hud.set_title(bundle.title)
+            for b in bundle.blocks:
+                if b.block_type == "kpi":
+                    hud.set_kpis(b.data.get("items") or [])
+                elif b.block_type == "chart":
+                    hud.set_chart(
+                        chart_type=str(b.data.get("chart_type") or "bar"),
+                        series=b.data.get("series") or [],
+                        title=b.title,
+                    )
+                elif b.block_type == "comparison":
+                    hud.set_comparison_table(
+                        b.data.get("entities") or [],
+                        b.data.get("criteria") or [],
+                        b.data.get("values") or {},
+                    )
+        elif isinstance(hud, TechnicalHud):
+            hud.set_title(bundle.title)
+            for b in bundle.blocks:
+                if b.block_type == "code":
+                    hud.set_code(b.data.get("files") or [])
+                elif b.block_type == "diagram":
+                    hud.set_architecture(
+                        nodes=b.data.get("nodes"),
+                        edges=b.data.get("edges"),
+                        mermaid_code=str(b.data.get("mermaid_code") or ""),
+                        title=b.title,
+                    )
+                elif b.block_type == "diff":
+                    hud.set_diff(str(b.data.get("diff") or ""))
+        elif isinstance(hud, NavigationHud):
+            hud.set_title(bundle.title)
+            hud.set_navigation_data(
+                destination=self._last_query,
+                summary_markdown=bundle.summary_text,
+                sources=sources,
+            )
+        elif isinstance(hud, MonitoringHud):
+            hud.refresh_metrics(include_gpu=True)
+
+    def _on_error(self, evt: BusEvent) -> None:
+        err = str(evt.payload.get("error") or "Error")
+        cmd = self._huds.get("command")
+        if isinstance(cmd, CommandHud):
+            cmd.set_status("ERROR", "#FF5263")
+            cmd.set_streaming_text(f"**Error:** {err}", is_final=True)
+
+    def _on_cancelled(self, evt: BusEvent) -> None:
+        for hud in self._huds.values():
+            if hud.request_id == evt.request_id:
+                hud.set_status("CANCELLED", "#FFB547")
+
+    # --- Real-Time AgentIntelligenceEngine Event Handlers ---
+
+    def _on_intel_task_updated(self, task_id: str, task: dict[str, Any]) -> None:
+        if not self._enabled or not task:
+            return
+        self._last_request_id = task_id
+        intent_dict = task.get("intent") or {}
+        req_text = str(task.get("user_request") or intent_dict.get("user_request") or self._last_query or "")
+        cat = str(intent_dict.get("category") or "research")
+        mode = str(intent_dict.get("execution_mode") or "parallel_search_and_llm")
+        huds_hint = list(intent_dict.get("recommended_huds") or ["research"])
+
+        try:
+            ic = IntentClassification(
+                category=cat if cat in {
+                    "greeting", "factual", "research", "comparison", "analytics",
+                    "technical", "system_monitoring", "visual", "navigation", "agent_task", "command"
+                } else "research",  # type: ignore[arg-type]
+                execution_mode=mode if mode in {
+                    "direct_answer", "web_research", "parallel_search_and_llm",
+                    "technical_analysis", "system_telemetry", "navigation_search", "mcp_delegate"
+                } else "parallel_search_and_llm",  # type: ignore[arg-type]
+                recommended_huds=[h for h in huds_hint if h in {
+                    "command", "research", "analytics", "technical", "monitoring",
+                    "image", "agent_activity", "navigation", "voice"
+                }] or ["command"],  # type: ignore[arg-type]
+                compact_only=(cat == "greeting"),
+            )
+        except Exception:
+            ic = self._intent_router.classify(req_text)
+
+        pref_eval = self.preference_engine.evaluate(
+            user_request=req_text,
+            intent=ic,
+            preferences=self.info_preferences,
+            has_sources=bool(task.get("sources") or task.get("context_items")),
+            has_tools=bool(task.get("tool_calls")),
+            has_findings=bool(task.get("findings")),
+            has_errors=bool(task.get("errors")),
+        )
+        allowed = set(pref_eval.selected_intel_huds)
+
+        # Update any already-open HUDs incrementally, and open only preference-approved HUDs
+        if intent_dict and ("intent" in allowed or "intent" in self._huds):
+            ihud = self.get_hud("intent", create=("intent" in allowed))
+            if isinstance(ihud, AgentIntentHud):
+                ihud.update_intent(intent_dict, task_status=str(task.get("status") or "running"))
+                if "intent" in allowed and not ihud.isVisible():
+                    ihud.animated_show()
+
+        if (task.get("plan_steps") or task.get("tool_calls")) and ("execution" in allowed or "execution" in self._huds):
+            ehud = self.get_hud("execution", create=("execution" in allowed))
+            if isinstance(ehud, ExecutionPlanHud):
+                ehud.update_from_task(task)
+                if "execution" in allowed and not ehud.isVisible():
+                    ehud.animated_show()
+
+        ctx_items = list(task.get("context_items") or [])
+        if ctx_items and ("context" in allowed or "context" in self._huds):
+            chud = self.get_hud("context", create=("context" in allowed))
+            if isinstance(chud, ContextExplorerHud):
+                chud.set_context_items(ctx_items, task_id=task_id)
+                if "context" in allowed and not chud.isVisible():
+                    chud.animated_show()
+
+        findings = list(task.get("findings") or [])
+        if (findings or task.get("final_summary")) and ("research" in allowed or "research" in self._huds):
+            rhud = self.get_hud("research", create=("research" in allowed and bool(findings)))
+            if isinstance(rhud, ResearchHud):
+                rhud.request_id = task_id
+                if task.get("sources"):
+                    rhud.set_sources(task["sources"])
+                rhud.set_findings(
+                    str(task.get("final_summary") or req_text),
+                    findings=findings,
+                    is_final=(task.get("status") == "completed"),
+                )
+                if "research" in allowed and not rhud.isVisible():
+                    rhud.animated_show()
+
+        if "agent_performance" in allowed or "agent_performance" in self._huds:
+            phud = self.get_hud("agent_performance", create=("agent_performance" in allowed))
+            if isinstance(phud, AgentPerformanceHud):
+                phud.update_from_task(task, include_gpu=False)
+                if "agent_performance" in allowed and not phud.isVisible():
+                    phud.animated_show()
+
+    def _on_intel_terminal_entry(self, task_id: str, entry: dict[str, Any]) -> None:
+        if not self._enabled:
+            return
+        thud = self._huds.get("terminal")
+        if thud is None and self.info_preferences.auto_open_huds and self.info_preferences.show_terminal_logs:
+            thud = self.get_hud("terminal", create=True)
+            if thud is not None and not thud.isVisible():
+                thud.animated_show()
+        if isinstance(thud, LiveAgentTerminalHud):
+            thud.request_id = task_id
+            thud.append_entry(entry)
+
+    def _on_intel_graph_updated(self, task_id: str, graph: dict[str, Any]) -> None:
+        if not self._enabled:
+            return
+        ghud = self._huds.get("neural_graph")
+        if ghud is None and self.info_preferences.auto_open_huds and self.info_preferences.presentation_mode == "developer":
+            ghud = self.get_hud("neural_graph", create=True)
+            if ghud is not None and not ghud.isVisible():
+                ghud.animated_show()
+        if isinstance(ghud, AgentNeuralGraphHud):
+            ghud.update_graph(graph)
+
+    def close_all(self) -> None:
+        for hud in list(self._huds.values()):
+            try:
+                hud.close()
+            except RuntimeError:
+                pass
+        self._huds.clear()
+
+    def shutdown(self) -> None:
+        for unsub in self._unsubs:
+            try:
+                unsub()
+            except Exception:
+                pass
+        self._unsubs.clear()
+        self.close_all()
