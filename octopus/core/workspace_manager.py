@@ -6,6 +6,7 @@ from typing import TYPE_CHECKING, Any
 
 from octopus.config import OctopusConfig
 from octopus.core.models import (
+    AgentSettings,
     ClassicBrowserInfo,
     HudSettings,
     VisualSettings,
@@ -15,6 +16,7 @@ from octopus.core.models import (
 from octopus.core.storage import StateStore
 
 if TYPE_CHECKING:
+    from octopus.core.agent_orchestrator import AgentOrchestrator
     from octopus.ui.browser_window import BrowserWindow
     from octopus.ui.chatgpt_window import ChatGptWindow
     from octopus.ui.commander_window import CommanderWindow
@@ -42,8 +44,10 @@ class WorkspaceManager:
         self.hud_settings: HudSettings = store.load_hud_settings()
         self.voice_settings: VoiceSettings = store.load_voice_settings()
         self.visual_settings: VisualSettings = store.load_visual_settings()
+        self.agent_settings: AgentSettings = store.load_agent_settings()
         self.voice_controller: VoiceController | None = None
         self.visual_engine: VisualEngine | None = None
+        self.agent_orchestrator: AgentOrchestrator | None = None
 
         self.screen_width: int = 1920
         self.screen_height: int = 1080

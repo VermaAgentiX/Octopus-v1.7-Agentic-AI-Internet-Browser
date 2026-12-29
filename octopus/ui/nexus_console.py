@@ -47,6 +47,7 @@ from PySide6.QtWidgets import (
 
 from octopus.config import IMAGES_DIR, ROOT_DIR, SCREENSHOTS_DIR
 from octopus.core.models import (
+    AgentSettings,
     ChartPayload,
     CircularScannerPayload,
     ComparisonPayload,
@@ -909,7 +910,72 @@ class NexusConsoleWindow(QMainWindow):
         )
         m_lay.addWidget(b_toast_test)
         m_lay.addStretch(1)
-        left_col.addWidget(m_card, 1)
+        left_col.addWidget(m_card)
+
+        # 06E: J.A.R.V.I.S. AI Agent Engine Settings
+        ag_card = _make_frame("card")
+        ag_lay = QVBoxLayout(ag_card)
+        ag_lay.setContentsMargins(16, 14, 16, 14)
+        ag_lay.setSpacing(8)
+        ag_lay.addWidget(_make_label("06E // J.A.R.V.I.S. AI AGENT ENGINE", "tag"))
+
+        ags = self.workspace.agent_settings
+        ag_form = QGridLayout()
+        ag_form.setSpacing(8)
+
+        ag_form.addWidget(_make_label("Provider", "muted"), 0, 0)
+        self._combo_agent_provider = QComboBox()
+        for pid, plabel in (
+            ("auto", "Auto (Env Keys / Local Ollama / MCP)"),
+            ("gemini", "Google Gemini API"),
+            ("openai", "OpenAI / Compatible API"),
+            ("ollama", "Ollama (Local LLM)"),
+            ("mcp_only", "MCP Prompt Queue Only"),
+        ):
+            self._combo_agent_provider.addItem(plabel, pid)
+        idx_ap = self._combo_agent_provider.findData(ags.provider)
+        if idx_ap >= 0:
+            self._combo_agent_provider.setCurrentIndex(idx_ap)
+        ag_form.addWidget(self._combo_agent_provider, 0, 1)
+
+        ag_form.addWidget(_make_label("Model", "muted"), 1, 0)
+        self._edit_agent_model = QLineEdit(ags.model)
+        self._edit_agent_model.setPlaceholderText("e.g. gemini-2.5-flash, gpt-4o-mini, llama3.2")
+        ag_form.addWidget(self._edit_agent_model, 1, 1)
+
+        ag_form.addWidget(_make_label("API Key", "muted"), 2, 0)
+        self._edit_agent_key = QLineEdit(ags.api_key)
+        self._edit_agent_key.setEchoMode(QLineEdit.EchoMode.Password)
+        self._edit_agent_key.setPlaceholderText("Optional (or use GEMINI_API_KEY / OPENAI_API_KEY env)")
+        ag_form.addWidget(self._edit_agent_key, 2, 1)
+
+        ag_form.addWidget(_make_label("Base URL", "muted"), 3, 0)
+        self._edit_agent_base_url = QLineEdit(ags.base_url)
+        self._edit_agent_base_url.setPlaceholderText("Optional (e.g. http://127.0.0.1:11434 for Ollama)")
+        ag_form.addWidget(self._edit_agent_base_url, 3, 1)
+
+        ag_lay.addLayout(ag_form)
+
+        self._cb_agent_hud = QCheckBox("Auto-Project Spatial HUDs from Agent Replies")
+        self._cb_agent_hud.setChecked(ags.auto_project_hud)
+        self._cb_agent_speak = QCheckBox("Speak Agent Replies via J.A.R.V.I.S. Voice")
+        self._cb_agent_speak.setChecked(ags.auto_speak_reply)
+        self._cb_startup_hud = QCheckBox("Show Circular J.A.R.V.I.S. Talking HUD on Startup")
+        self._cb_startup_hud.setChecked(ags.show_startup_hud)
+        for cb in (self._cb_agent_hud, self._cb_agent_speak, self._cb_startup_hud):
+            ag_lay.addWidget(cb)
+
+        ag_btns = QHBoxLayout()
+        btn_test_agent = _make_btn("TEST AGENT", "accent")
+        btn_test_agent.clicked.connect(self._test_agent_query)
+        btn_save_agent = _make_btn("APPLY & SAVE AGENT", "primary")
+        btn_save_agent.clicked.connect(self._save_agent_settings)
+        ag_btns.addWidget(btn_test_agent)
+        ag_btns.addWidget(btn_save_agent)
+        ag_lay.addLayout(ag_btns)
+
+        left_col.addWidget(ag_card)
+        left_col.addStretch(1)
         lay.addLayout(left_col, 1)
 
         # Right: J.A.R.V.I.S. Edge TTS Voice Intelligence Settings
@@ -1264,6 +1330,30 @@ class NexusConsoleWindow(QMainWindow):
         self._console_visual_gallery.clear_cards()
         self._console_visual_gallery.hide()
         self._append_stream("VISUAL", "Cleared intelligent image cache")
+
+    def _save_agent_settings(self) -> None:
+        settings = AgentSettings(
+            provider=str(self._combo_agent_provider.currentData() or "auto"),  # type: ignore[arg-type]
+            api_key=self._edit_agent_key.text().strip(),
+            model=self._edit_agent_model.text().strip(),
+            base_url=self._edit_agent_base_url.text().strip(),
+            auto_project_hud=self._cb_agent_hud.isChecked(),
+            auto_speak_reply=self._cb_agent_speak.isChecked(),
+            show_startup_hud=self._cb_startup_hud.isChecked(),
+        )
+        self.workspace.agent_settings = settings
+        if self.workspace.agent_orchestrator is not None:
+            self.workspace.agent_orchestrator.apply_settings(settings, persist=True)
+        else:
+            self.workspace.store.save_agent_settings(settings)
+        self._append_stream("AGENT", f"Saved AI agent settings (provider={settings.provider})")
+
+    def _test_agent_query(self) -> None:
+        self._save_agent_settings()
+        ao = self.workspace.agent_orchestrator
+        if ao is not None:
+            ao.ask("Introduce yourself briefly as J.A.R.V.I.S. and confirm systems are online.", source="console_test")
+            self._append_stream("AGENT", "Dispatched test query to AI Agent Orchestrator")
 
     # --- Voice Engine Controls & Handlers ---
 

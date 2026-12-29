@@ -410,11 +410,12 @@ class CircularScannerPayload(BaseModel):
     scan_mode: Literal["radar", "orbit", "rings", "telemetry"] = "orbit"
     metrics: list[CircularScannerMetric] = Field(default_factory=list)
     tags: list[str] = Field(default_factory=list)
+    auto_close_ms: int | None = Field(default=None, ge=500, le=60000)
 
 
 class HudSettings(BaseModel):
     theme: str = "jarvis_hud"
-    glass_opacity: float = Field(default=0.38, ge=0.15, le=1.0)
+    glass_opacity: float = Field(default=0.58, ge=0.15, le=1.0)
     animations_enabled: bool = True
     scanlines_enabled: bool = True
     particles_enabled: bool = True
@@ -448,6 +449,18 @@ class VisualSettings(BaseModel):
     cache_size_mb: int = Field(default=64, ge=8, le=512)
     timeout_sec: float = Field(default=8.0, ge=2.0, le=30.0)
     show_attribution: bool = True
+
+
+class AgentSettings(BaseModel):
+    """Persistent configuration for direct LLM & MCP agent queries from the searchbar."""
+
+    provider: Literal["auto", "gemini", "openai", "ollama", "mcp_only"] = "auto"
+    api_key: str = ""
+    model: str = ""
+    base_url: str = ""
+    auto_project_hud: bool = True
+    auto_speak_reply: bool = True
+    show_startup_hud: bool = True
 
 
 class StatusIndicatorItem(BaseModel):

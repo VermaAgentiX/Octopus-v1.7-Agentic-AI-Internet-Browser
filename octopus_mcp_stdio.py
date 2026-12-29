@@ -84,6 +84,7 @@ async def show_circular_scanner(
     scan_mode: Literal["radar", "orbit", "rings", "telemetry"] = "orbit",
     metrics: list[dict[str, Any]] | None = None,
     tags: list[str] | None = None,
+    auto_close_ms: int | None = None,
     viz_id: str | None = None,
     geometry: dict[str, float | int | str] | None = None,
     window_mode: Literal["floating", "docked"] | None = None,
@@ -446,6 +447,18 @@ async def evaluate_visual_context(
 async def get_visual_status() -> Any:
     """Return intelligent visual engine settings and image cache statistics."""
     return await _forward("get_visual_status", {})
+
+
+@proxy.tool()
+async def get_pending_user_requests(clear: bool = True) -> Any:
+    """Fetch user questions typed into the Octopus bottom Commander searchbar for MCP agents."""
+    return await _forward("get_pending_user_requests", locals())
+
+
+@proxy.tool()
+async def ask_octopus_agent(query: str) -> Any:
+    """Submit a user query to Octopus's configured AI Agent Orchestrator (Gemini/OpenAI/Ollama/MCP)."""
+    return await _forward("ask_octopus_agent", locals())
 
 
 if __name__ == "__main__":

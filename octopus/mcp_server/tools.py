@@ -210,6 +210,7 @@ def create_mcp_server(
         scan_mode: Literal["radar", "orbit", "rings", "telemetry"] = "orbit",
         metrics: list[dict[str, Any]] | None = None,
         tags: list[str] | None = None,
+        auto_close_ms: int | None = None,
         viz_id: str | None = None,
         geometry: dict[str, float | int | str] | None = None,
         window_mode: WindowMode | None = None,
@@ -223,6 +224,7 @@ def create_mcp_server(
             scan_mode=scan_mode,
             metrics=metrics or [],
             tags=tags or [],
+            auto_close_ms=auto_close_ms,
         )
         geo = WindowGeometry.model_validate(geometry) if geometry else None
         return await _dispatch(
@@ -804,5 +806,15 @@ def create_mcp_server(
     async def get_visual_status() -> dict[str, Any]:
         """Return intelligent visual engine settings and image cache statistics."""
         return await _dispatch("visual.status", {})
+
+    @mcp.tool()
+    async def get_pending_user_requests(clear: bool = True) -> dict[str, Any]:
+        """Fetch user questions typed into the Octopus bottom Commander searchbar for MCP agents."""
+        return await _dispatch("agent.pending_requests", {"clear": clear})
+
+    @mcp.tool()
+    async def ask_octopus_agent(query: str) -> dict[str, Any]:
+        """Submit a user query to Octopus's configured AI Agent Orchestrator (Gemini/OpenAI/Ollama/MCP)."""
+        return await _dispatch("agent.ask", {"query": query, "source": "mcp"})
 
     return mcp

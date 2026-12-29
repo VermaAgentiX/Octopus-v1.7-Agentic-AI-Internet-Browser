@@ -1,7 +1,7 @@
 :root {
   --bg-deep: transparent;
-  --bg-panel: rgba(3, 20, 30, 0.28);
-  --bg-card: rgba(3, 20, 30, 0.22);
+  --bg-panel: rgba(3, 20, 30, 0.48);
+  --bg-card: rgba(3, 20, 30, 0.42);
   --border-glow: rgba(0, 229, 255, 0.36);
   --border-strong: rgba(0, 229, 255, 0.68);
   --accent-cyan: #00E5FF;
@@ -32,6 +32,15 @@ html, body {
 
 body.standalone-mode {
   background: #041019;
+}
+
+body.hud-hovered .hud-panel,
+body.hud-hovered .hud-card,
+body.hud-hovered .kpi-card,
+body.hud-hovered .fact-box,
+body.hud-hovered .timeline-item,
+body.hud-hovered .gallery-card {
+  background: rgba(3, 20, 30, 0.85);
 }
 
 ::-webkit-scrollbar { width: 4px; height: 4px; }
@@ -190,7 +199,7 @@ body.circular-mode .hud-root {
 
 /* Open translucent holographic glass (lightweight, non-boxed!) */
 .hud-panel {
-  background: rgba(3, 20, 30, 0.34);
+  background: rgba(3, 20, 30, 0.54);
   border: 1px solid rgba(0, 229, 255, 0.36);
   box-shadow: 0 0 12px rgba(0, 229, 255, 0.12), inset 0 0 10px rgba(0, 229, 255, 0.04);
   border-radius: 6px;
@@ -200,7 +209,7 @@ body.circular-mode .hud-root {
 
 .hud-card {
   position: relative;
-  background: rgba(3, 20, 30, 0.22);
+  background: rgba(3, 20, 30, 0.42);
   border-top: 1px solid rgba(0, 229, 255, 0.28);
   border-left: 2px solid rgba(0, 229, 255, 0.55);
   border-radius: 4px;
@@ -284,7 +293,7 @@ body.circular-mode .hud-root {
 }
 
 .kpi-card {
-  background: rgba(3, 20, 30, 0.25);
+  background: rgba(3, 20, 30, 0.45);
   border-top: 1px solid rgba(0, 229, 255, 0.4);
   border-bottom: 1px solid rgba(0, 229, 255, 0.12);
   padding: 8px 10px;
@@ -325,7 +334,7 @@ body.circular-mode .hud-root {
 
 .fact-box {
   flex: 1 1 120px;
-  background: rgba(3, 20, 30, 0.24);
+  background: rgba(3, 20, 30, 0.44);
   border-top: 1px solid rgba(0, 229, 255, 0.42);
   padding: 7px 9px;
 }
@@ -356,7 +365,7 @@ body.circular-mode .hud-root {
   text-transform: uppercase;
   letter-spacing: 0.08em;
   color: var(--accent-cyan);
-  background: rgba(3, 20, 30, 0.35);
+  background: rgba(3, 20, 30, 0.55);
 }
 .hud-table tr:hover td { background: rgba(0, 229, 255, 0.07); }
 
@@ -430,7 +439,7 @@ body.circular-mode .hud-root {
 
 .timeline-item {
   position: relative;
-  background: rgba(3, 20, 30, 0.22);
+  background: rgba(3, 20, 30, 0.42);
   border-left: 2px solid rgba(0, 229, 255, 0.35);
   padding: 7px 10px;
   cursor: pointer;
@@ -461,7 +470,7 @@ body.circular-mode .hud-root {
 
 .gallery-grid { display: grid; gap: 10px; }
 .gallery-card {
-  background: rgba(3, 20, 30, 0.28);
+  background: rgba(3, 20, 30, 0.48);
   border: 1px solid rgba(0, 229, 255, 0.28);
   border-radius: 5px;
   overflow: hidden;

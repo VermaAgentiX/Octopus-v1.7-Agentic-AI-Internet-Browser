@@ -18,6 +18,7 @@ from octopus.config import (
     SEARCHES_CSV_PATH,
 )
 from octopus.core.models import (
+    AgentSettings,
     HudSettings,
     VisualSettings,
     VisualizationRecord,
@@ -297,6 +298,18 @@ class StateStore:
 
     def save_visual_settings(self, settings: VisualSettings) -> None:
         self.set_setting("visual_settings_v1", settings.model_dump())
+
+    def load_agent_settings(self) -> AgentSettings:
+        raw = self.get_setting("agent_settings_v1", {})
+        if isinstance(raw, dict):
+            try:
+                return AgentSettings.model_validate(raw)
+            except Exception:
+                pass
+        return AgentSettings()
+
+    def save_agent_settings(self, settings: AgentSettings) -> None:
+        self.set_setting("agent_settings_v1", settings.model_dump())
 
     # --- Legacy JSON/CSV Layout Adapters ---
 

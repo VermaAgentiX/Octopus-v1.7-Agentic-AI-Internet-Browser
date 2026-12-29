@@ -15,6 +15,7 @@ from PySide6.QtWidgets import QApplication
 
 from octopus.bridge.qt_bridge import GuiCommandBridge
 from octopus.config import OctopusConfig
+from octopus.core.agent_orchestrator import AgentOrchestrator
 from octopus.core.layout_engine import LayoutEngine
 from octopus.core.models import (
     NotificationPayload,
@@ -31,6 +32,7 @@ from octopus.mcp_server.server import McpServerRunner
 from octopus.ui.commander_window import CommanderWindow
 from octopus.ui.hud_toast import HolographicToast
 from octopus.ui.intro_window import IntroWindow
+from octopus.ui.jarvis_startup_hud import JarvisStartupHud, JarvisVoiceHud
 from octopus.ui.nexus_console import NexusConsoleWindow
 from octopus.viz.web_server import LocalWebAssetServer
 from octopus.visual.visual_engine import VisualEngine
@@ -337,6 +339,24 @@ def _register_bridge_handlers(
             ve.clear_cache()
         return {"ok": True, "cleared": ve is not None}
 
+    def handle_agent_pending(data: dict) -> dict:
+        ao = viz_manager.workspace.agent_orchestrator
+        if ao is None:
+            return {"ok": True, "requests": []}
+        clear = bool(data.get("clear", True))
+        items = ao.get_pending_requests(clear=clear)
+        return {"ok": True, "count": len(items), "requests": items}
+
+    def handle_agent_ask(data: dict) -> dict:
+        ao = viz_manager.workspace.agent_orchestrator
+        if ao is None:
+            return {"ok": False, "error": "AgentOrchestrator unavailable"}
+        query = str(data.get("query") or "").strip()
+        if not query:
+            return {"ok": False, "error": "Empty query"}
+        req_id = ao.ask(query, source=str(data.get("source") or "mcp"))
+        return {"ok": True, "request_id": req_id, "query": query}
+
     if voice_controller is not None:
         bridge.tool_error_recorded.connect(
             lambda action, err: voice_controller.on_hud_event(
@@ -365,12 +385,15 @@ def _register_bridge_handlers(
     bridge.register_handler("visual.evaluate", handle_visual_evaluate)
     bridge.register_handler("visual.status", handle_visual_status)
     bridge.register_handler("visual.clear_cache", handle_visual_clear_cache)
+    bridge.register_handler("agent.pending_requests", handle_agent_pending)
+    bridge.register_handler("agent.ask", handle_agent_ask)
 
 
 def run_app(ui_mode: str = "nexus", argv: list[str] | None = None) -> int:
     """Launch the Octopus Agentic Visual Intelligence Platform."""
     parser = argparse.ArgumentParser(add_help=False)
     parser.add_argument("--hud", action="store_true", help="Launch directly into Floating Commander HUD")
+    parser.add_argument("--console", action="store_true", help="Launch directly into Control Console Dashboard")
     parser.add_argument("--legacy", action="store_true", help="Launch legacy IntroWindow UI")
     args, qt_args = parser.parse_known_args(argv)
 
@@ -413,13 +436,26 @@ def run_app(ui_mode: str = "nexus", argv: list[str] | None = None) -> int:
     workspace.visual_engine = visual_engine
     visual_engine.visual_log.connect(bridge.log_event)
 
+    agent_orchestrator = AgentOrchestrator(
+        store=store,
+        bridge=bridge,
+        voice_controller=voice_controller,
+        visual_engine=visual_engine,
+    )
+    workspace.agent_orchestrator = agent_orchestrator
+    agent_orchestrator.agent_log.connect(bridge.log_event)
+
     _register_bridge_handlers(bridge, viz_manager, voice_controller=voice_controller)
 
     mcp_runner = McpServerRunner(config=config, bridge=bridge)
     mcp_runner.start()
     workspace.mcp_running = mcp_runner.last_error is None
 
+    voice_hud = JarvisVoiceHud(on_stop_requested=voice_controller.stop_speaking)
+    voice_controller.speaking_state_changed.connect(voice_hud.on_speaking_state_changed)
+
     def _shutdown() -> None:
+        voice_hud.close()
         visual_engine.shutdown()
         voice_controller.shutdown()
         mcp_runner.stop()
@@ -453,6 +489,41 @@ def run_app(ui_mode: str = "nexus", argv: list[str] | None = None) -> int:
             bridge=bridge,
         )
         workspace.console_window = console
-        console.show()
+        if args.console:
+            console.show()
+        else:
+            workspace.editor_active = False
+            commander = CommanderWindow(
+                workspace=workspace,
+                viz_manager=viz_manager,
+                bridge=bridge,
+                restore_last_urls=False,
+            )
+            workspace.commander_window = commander
+
+            def _reveal_commander() -> None:
+                voice_hud.set_suppressed(False)
+                commander.show()
+                commander.raise_()
+                commander.activateWindow()
+                commander.form7.lineEdit.setFocus()
+
+            if workspace.agent_settings.show_startup_hud:
+                voice_hud.set_suppressed(True)
+                startup_hud = JarvisStartupHud()
+                voice_controller.speaking_state_changed.connect(startup_hud.set_speaking)
+                startup_hud.finished.connect(_reveal_commander)
+                startup_hud.show()
+                if (
+                    voice_controller.settings.enabled
+                    and not voice_controller.settings.muted
+                    and os.environ.get("QT_QPA_PLATFORM") != "offscreen"
+                ):
+                    voice_controller.speak_text(
+                        "J.A.R.V.I.S. online. Holographic interface ready.",
+                        priority=SpeechPriority.HIGH,
+                    )
+            else:
+                _reveal_commander()
 
     return app.exec()
