@@ -5,10 +5,18 @@ from __future__ import annotations
 from typing import TYPE_CHECKING, Any
 
 from octopus.config import OctopusConfig
-from octopus.core.models import ClassicBrowserInfo, HudSettings, WindowMode
+from octopus.core.models import (
+    AgentSettings,
+    ClassicBrowserInfo,
+    HudSettings,
+    VisualSettings,
+    VoiceSettings,
+    WindowMode,
+)
 from octopus.core.storage import StateStore
 
 if TYPE_CHECKING:
+    from octopus.core.agent_orchestrator import AgentOrchestrator
     from octopus.ui.browser_window import BrowserWindow
     from octopus.ui.chatgpt_window import ChatGptWindow
     from octopus.ui.commander_window import CommanderWindow
@@ -18,6 +26,8 @@ if TYPE_CHECKING:
     from octopus.ui.nexus_console import NexusConsoleWindow
     from octopus.ui.notes_window import NotesWindow
     from octopus.ui.about_window import AboutWindow
+    from octopus.voice.voice_controller import VoiceController
+    from octopus.visual.visual_engine import VisualEngine
 
 
 class WorkspaceManager:
@@ -32,6 +42,12 @@ class WorkspaceManager:
         self.gpt_enabled: bool = False
         self.editor_active: bool = True
         self.hud_settings: HudSettings = store.load_hud_settings()
+        self.voice_settings: VoiceSettings = store.load_voice_settings()
+        self.visual_settings: VisualSettings = store.load_visual_settings()
+        self.agent_settings: AgentSettings = store.load_agent_settings()
+        self.voice_controller: VoiceController | None = None
+        self.visual_engine: VisualEngine | None = None
+        self.agent_orchestrator: AgentOrchestrator | None = None
 
         self.screen_width: int = 1920
         self.screen_height: int = 1080

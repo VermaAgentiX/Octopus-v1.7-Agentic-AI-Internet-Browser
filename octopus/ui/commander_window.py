@@ -125,6 +125,10 @@ class CommanderWindow(QMainWindow):
         self.bridge.explore_urls_ready.connect(self._on_explore_urls)
         self.viz_manager.visualizations_changed.connect(self._refresh_viz_menu)
         self.bridge.mcp_status_changed.connect(self._on_mcp_status_changed)
+        if self.workspace.agent_orchestrator is not None:
+            self.workspace.agent_orchestrator.query_started.connect(self._on_agent_started)
+            self.workspace.agent_orchestrator.query_finished.connect(self._on_agent_done)
+            self.workspace.agent_orchestrator.query_failed.connect(self._on_agent_failed)
 
         self.snap1 = 0
         self.txt3 = ""
@@ -227,6 +231,9 @@ class CommanderWindow(QMainWindow):
             lambda: self.viz_manager.close_visualization(close_all=True),
         )
         self._agent_menu.addAction("Open Control Console", self._show_console)
+        self._agent_menu.addSeparator()
+        self._agent_menu.addAction("Toggle Voice Mute", self._toggle_voice_mute)
+        self._agent_menu.addAction("Stop Speaking", self._stop_voice)
 
         m_about = self._menubar.addMenu("About")
         m_about.addAction("Info", self.abouts)
@@ -238,15 +245,15 @@ class CommanderWindow(QMainWindow):
         row.setContentsMargins(0, 0, 0, 0)
         row.setSpacing(6)
 
-        badge = QLabel("◈ J.A.R.V.I.S.", central)
-        badge.setStyleSheet(
+        self._badge = QLabel("◈ J.A.R.V.I.S.", central)
+        self._badge.setStyleSheet(
             "color: #00FFD1; font-family: 'Cascadia Mono', Consolas, monospace; "
             "font-size: 10.5px; font-weight: bold; padding: 0 4px;"
         )
-        row.addWidget(badge)
+        row.addWidget(self._badge)
 
         self._search_edit = QLineEdit(central)
-        self._search_edit.setPlaceholderText("Broadcast search across workspace or Enter...")
+        self._search_edit.setPlaceholderText("Ask J.A.R.V.I.S. anything or search workspace (Enter)...")
         self._search_edit.setStyleSheet(
             """
             QLineEdit {
@@ -261,7 +268,7 @@ class CommanderWindow(QMainWindow):
             QLineEdit:focus { border: 1px solid #00E5FF; }
             """
         )
-        self._search_edit.returnPressed.connect(self.search)
+        self._search_edit.returnPressed.connect(self.ask_agent)
         self._search_edit.textChanged.connect(self.adjust_window_size)
         row.addWidget(self._search_edit, 1)
 
@@ -271,11 +278,29 @@ class CommanderWindow(QMainWindow):
             "font-size: 10.5px; font-weight: bold; }"
             "QPushButton:hover { border-color: #00FFD1; color: #00FFD1; }"
         )
+        ask_btn_css = (
+            "QPushButton { background-color: rgba(0, 229, 255, 0.16); color: #00FFD1; border: 1px solid #00E5FF; "
+            "border-radius: 6px; padding: 6px 11px; font-family: 'Cascadia Mono', Consolas, monospace; "
+            "font-size: 10.5px; font-weight: bold; }"
+            "QPushButton:hover { background-color: rgba(0, 255, 209, 0.24); color: #E8FCFF; }"
+        )
+
+        btn_ask = QPushButton("ASK AI", central)
+        btn_ask.setToolTip("Ask J.A.R.V.I.S. Agent & project spatial HUDs")
+        btn_ask.setStyleSheet(ask_btn_css)
+        btn_ask.clicked.connect(self.ask_agent)
+        row.addWidget(btn_ask)
 
         btn_mic = QPushButton("MIC", central)
         btn_mic.setStyleSheet(btn_css)
         btn_mic.clicked.connect(self.listener)
         row.addWidget(btn_mic)
+
+        btn_web = QPushButton("WEB", central)
+        btn_web.setToolTip("Broadcast multi-browser web search")
+        btn_web.setStyleSheet(btn_css)
+        btn_web.clicked.connect(self.search)
+        row.addWidget(btn_web)
 
         btn_explore = QPushButton("EXPLORE", central)
         btn_explore.setStyleSheet(btn_css)
@@ -293,6 +318,12 @@ class CommanderWindow(QMainWindow):
         btn_console.clicked.connect(self._show_console)
         row.addWidget(btn_console)
 
+        btn_stop_voice = QPushButton("SILENCE", central)
+        btn_stop_voice.setStyleSheet(btn_css)
+        btn_stop_voice.setToolTip("Stop active JARVIS speech")
+        btn_stop_voice.clicked.connect(self._stop_voice)
+        row.addWidget(btn_stop_voice)
+
         btn_min = QPushButton("HIDE", central)
         btn_min.setStyleSheet(btn_css)
         btn_min.clicked.connect(self.minimiser)
@@ -309,11 +340,61 @@ class CommanderWindow(QMainWindow):
             actionHide_Borders=self._act_borders,
         )
 
+    def _toggle_voice_mute(self) -> None:
+        vc = self.workspace.voice_controller
+        if vc is not None:
+            vc.set_muted(not vc.settings.muted)
+
+    def _stop_voice(self) -> None:
+        vc = self.workspace.voice_controller
+        if vc is not None:
+            vc.stop_speaking()
+
     def _show_console(self) -> None:
         if self.workspace.console_window is not None:
-            self.workspace.console_window.show()
+            self.workspace.console_window.showNormal()
             self.workspace.console_window.raise_()
             self.workspace.console_window.activateWindow()
+
+    def ask_agent(self) -> None:
+        """Send the searchbar prompt to the J.A.R.V.I.S. AgentOrchestrator."""
+        query = self._search_edit.text().strip()
+        if query.lower() == "close":
+            QApplication.exit()
+            return
+        if not query:
+            self._search_edit.setPlaceholderText("Ask J.A.R.V.I.S. anything or search workspace (Enter)...")
+            return
+        ao = self.workspace.agent_orchestrator
+        if ao is not None:
+            ao.ask(query, source="commander")
+            self.refresher()
+        else:
+            self.search()
+
+    @Slot(str, str)
+    def _on_agent_started(self, _req_id: str, _query: str) -> None:
+        self._badge.setText("◈ THINKING...")
+        self._badge.setStyleSheet(
+            "color: #FF9D35; font-family: 'Cascadia Mono', Consolas, monospace; "
+            "font-size: 10.5px; font-weight: bold; padding: 0 4px;"
+        )
+
+    @Slot(str, dict)
+    def _on_agent_done(self, _req_id: str, _res: dict) -> None:
+        self._badge.setText("◈ J.A.R.V.I.S.")
+        self._badge.setStyleSheet(
+            "color: #00FFD1; font-family: 'Cascadia Mono', Consolas, monospace; "
+            "font-size: 10.5px; font-weight: bold; padding: 0 4px;"
+        )
+
+    @Slot(str, str)
+    def _on_agent_failed(self, _req_id: str, _err: str) -> None:
+        self._badge.setText("◈ J.A.R.V.I.S.")
+        self._badge.setStyleSheet(
+            "color: #00FFD1; font-family: 'Cascadia Mono', Consolas, monospace; "
+            "font-size: 10.5px; font-weight: bold; padding: 0 4px;"
+        )
 
     def _cleanup_intro(self) -> None:
         if self.workspace.intro_window is not None:
@@ -356,6 +437,8 @@ class CommanderWindow(QMainWindow):
         self.model.setStringList([str(s) for s in suggestions])
 
     def listener(self) -> None:
+        if self.workspace.voice_controller is not None:
+            self.workspace.voice_controller.pause_for_microphone()
         self._search_edit.setText("Say something...")
         Thread(target=self._recognize_speech_worker, daemon=True).start()
 
@@ -397,11 +480,11 @@ class CommanderWindow(QMainWindow):
     def adjust_window_size(self) -> None:
         self.setWindowOpacity(0.95)
         avail = QApplication.primaryScreen().availableGeometry() if QApplication.primaryScreen() else None
-        max_w = (avail.width() - 40) if avail else 1200
+        max_w = (avail.width() - 40) if avail else 1280
         text_width = (
-            self._search_edit.fontMetrics().boundingRect(self._search_edit.text()).width() + 420
+            self._search_edit.fontMetrics().boundingRect(self._search_edit.text()).width() + 540
         )
-        new_width = min(max_w, max(760, text_width))
+        new_width = min(max_w, max(880, text_width))
         self.setFixedSize(new_width, 78)
         self.center_window()
 
@@ -534,12 +617,23 @@ class CommanderWindow(QMainWindow):
 
         self.workspace.store.add_search_query(query, mode="multi_search")
         self.refresher()
+        if self.workspace.voice_controller is not None:
+            pane_count = len(self.workspace.primary_browsers) + len(self.workspace.extra_browsers)
+            self.workspace.voice_controller.on_ui_search_started(
+                query, mode="multi_search", pane_count=pane_count
+            )
 
     def google_connector(self) -> None:
         query = self._search_edit.text().strip()
         if not query:
             return
         limit = max(1, len(self.workspace.primary_browsers) + len(self.workspace.extra_browsers))
+        if self.workspace.voice_controller is not None:
+            self.workspace.voice_controller.on_ui_search_started(
+                query, mode="google_explore", pane_count=limit
+            )
+        self._last_explore_query = query
+        self._explore_pending = True
 
         def _worker() -> None:
             from googlesearch import search as google_search
@@ -566,6 +660,12 @@ class CommanderWindow(QMainWindow):
             if not browser.is_frozen():
                 browser.navigate_to(url)
                 browser.raise_()
+        if getattr(self, "_explore_pending", False) and self.workspace.voice_controller is not None:
+            self._explore_pending = False
+            self.workspace.voice_controller.on_ui_search_completed(
+                getattr(self, "_last_explore_query", ""),
+                result_count=len(urls),
+            )
 
     def closeEvent(self, event) -> None:
         self.workspace.commander_window = None

@@ -3,13 +3,14 @@
 from __future__ import annotations
 
 import json
+import math
 import os
 import webbrowser
 from typing import Any
 from urllib.parse import quote
 
 from PySide6.QtCore import QEasingCurve, QEvent, QPoint, QPropertyAnimation, QRect, QTimer, Qt, QUrl, Signal
-from PySide6.QtGui import QColor, QIcon, QMouseEvent, QPainter, QPen
+from PySide6.QtGui import QColor, QCursor, QIcon, QMouseEvent, QPainter, QPen
 from PySide6.QtWebChannel import QWebChannel
 from PySide6.QtWebEngineCore import QWebEnginePage, QWebEngineProfile, QWebEngineSettings
 from PySide6.QtWebEngineWidgets import QWebEngineView
@@ -28,6 +29,7 @@ from PySide6.QtWidgets import (
 from octopus.config import IMAGES_DIR
 from octopus.core.models import HudSettings, PatchMode, VizType
 from octopus.viz.channel_adapter import VizChannelAdapter
+from octopus.visual.widgets.image_gallery import ImageGalleryWidget
 
 _SHARED_VIZ_PROFILE: QWebEngineProfile | None = None
 
@@ -71,7 +73,7 @@ class _HoloGlassCanvas(QWidget):
     def __init__(self, is_circular: bool = False, parent: QWidget | None = None) -> None:
         super().__init__(parent)
         self._is_circular = is_circular
-        self._glass_alpha = 96  # ~0.38 transparency so real desktop shows through
+        self._glass_alpha = 133  # ~0.58 opacity so HUD stays crisp over bright backgrounds
         self._hovered = False
         self.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, False)
 
@@ -94,9 +96,14 @@ class _HoloGlassCanvas(QWidget):
         painter.setRenderHint(QPainter.RenderHint.Antialiasing)
         outer = self.rect().adjusted(2, 2, -2, -2)
 
-        # Ultra-translucent deep cyan glass backing
+        # Ultra-translucent deep cyan glass backing (0.85 opacity on hover, resting alpha otherwise)
+        active_alpha = (
+            int(round(0.85 * 255))
+            if self._hovered
+            else self._glass_alpha
+        )
         painter.setPen(Qt.PenStyle.NoPen)
-        painter.setBrush(QColor(3, 20, 30, self._glass_alpha))
+        painter.setBrush(QColor(3, 20, 30, active_alpha))
         painter.drawRoundedRect(outer, 6, 6)
 
         # Whisper-thin glowing cyan perimeter (intensifies subtly on hover)
@@ -134,6 +141,7 @@ class VisualizationWindow(QMainWindow):
         title: str,
         web_base_url: str,
         initial_payload: dict[str, Any],
+        visual_engine: Any = None,
         parent: QWidget | None = None,
     ) -> None:
         super().__init__(parent)
@@ -141,6 +149,8 @@ class VisualizationWindow(QMainWindow):
         self.viz_type = viz_type
         self._title = title
         self._web_base_url = web_base_url.rstrip("/")
+        self._visual_engine = visual_engine
+        self._visual_gallery: ImageGalleryWidget | None = None
         self._version = 1
         self._is_ready = False
         self._is_fullscreen = False
@@ -156,6 +166,9 @@ class VisualizationWindow(QMainWindow):
         self._resize_edges = Qt.Edge(0)
         self._resize_start_geo: QRect | None = None
         self._resize_start_pos: QPoint | None = None
+        self._base_geo: QRect | None = None
+        self._is_hover_expanded: bool = False
+        self._geo_anim: QPropertyAnimation | None = None
 
         self._pending_dispatches: list[dict[str, Any]] = [
             {
@@ -186,12 +199,32 @@ class VisualizationWindow(QMainWindow):
         self._fade_anim = QPropertyAnimation(self, b"windowOpacity", self)
         self._fade_anim.setEasingCurve(QEasingCurve.Type.OutCubic)
 
+        self._geo_anim = QPropertyAnimation(self, b"geometry", self)
+        self._geo_anim.setEasingCurve(QEasingCurve.Type.OutCubic)
+        self._geo_anim.setDuration(150)
+
         self._hover_hide_timer = QTimer(self)
         self._hover_hide_timer.setSingleShot(True)
         self._hover_hide_timer.timeout.connect(self._hide_hover_controls)
 
+        self._auto_close_timer = QTimer(self)
+        self._auto_close_timer.setSingleShot(True)
+        self._auto_close_timer.timeout.connect(self._animated_close)
+
         self._build_ui()
         self._load_shell()
+        self._schedule_auto_close(initial_payload)
+
+    def _schedule_auto_close(self, payload: dict[str, Any]) -> None:
+        raw_ms = payload.get("auto_close_ms")
+        if raw_ms is None:
+            return
+        try:
+            ms = int(raw_ms)
+        except (TypeError, ValueError):
+            return
+        if ms > 0:
+            self._auto_close_timer.start(ms)
 
     def _build_ui(self) -> None:
         self._glass = _HoloGlassCanvas(
@@ -220,6 +253,17 @@ class VisualizationWindow(QMainWindow):
         self._page.setWebChannel(self._channel)
 
         root_layout.addWidget(self._web_view, 1)
+
+        if self.viz_type != "circular_scanner":
+            self._visual_gallery = ImageGalleryWidget(
+                title="CONTEXTUAL VISUAL REFERENCES",
+                parent=self._glass,
+            )
+            self._visual_gallery.hide()
+            root_layout.addWidget(self._visual_gallery, 0)
+            if self._visual_engine is not None:
+                self._visual_engine.register_gallery(self.viz_id, self._visual_gallery)
+
         self.setCentralWidget(self._glass)
 
         # Subtle floating hover-only control strip (hidden unless mouse hovers HUD)
@@ -353,6 +397,7 @@ class VisualizationWindow(QMainWindow):
         self.setWindowTitle(f"{title} [{self.viz_id}]")
         self._drag_grip.setText(f"⋮⋮ {title[:22]}")
         self._position_hover_bar()
+        self._schedule_auto_close(payload)
 
         envelope = {
             "viz_id": self.viz_id,
@@ -396,6 +441,8 @@ class VisualizationWindow(QMainWindow):
         if collapsed:
             self._expanded_height = self.height()
             self._web_view.hide()
+            if self._visual_gallery is not None:
+                self._visual_gallery.hide()
             self.setMinimumHeight(40)
             self.resize(self.width(), 40)
             self._collapse_btn.setText("▸")
@@ -403,6 +450,8 @@ class VisualizationWindow(QMainWindow):
             self._position_hover_bar()
         else:
             self._web_view.show()
+            if self._visual_gallery is not None and self._visual_gallery.card_count() > 0:
+                self._visual_gallery.show()
             self.setMinimumHeight(160)
             self.resize(self.width(), max(220, self._expanded_height or 400))
             self._collapse_btn.setText("▾")
@@ -461,9 +510,58 @@ class VisualizationWindow(QMainWindow):
 
     # --- Hover Controls & Frameless Drag / Edge Resize ---
 
+    def _animate_geometry(self, target: QRect) -> None:
+        if (
+            self._geo_anim is None
+            or not self._hud_settings.animations_enabled
+            or self._hud_settings.low_gpu_mode
+            or os.environ.get("QT_QPA_PLATFORM") == "offscreen"
+        ):
+            self.setGeometry(target)
+            return
+        self._geo_anim.stop()
+        self._geo_anim.setStartValue(self.geometry())
+        self._geo_anim.setEndValue(target)
+        self._geo_anim.start()
+
+    def _compute_hover_geometry(self, base: QRect) -> QRect:
+        """Return a clamped QRect with ~15% larger area (sqrt(1.15) per dimension)."""
+        scale = math.sqrt(1.15)
+        new_w = max(base.width() + 2, int(round(base.width() * scale)))
+        new_h = max(base.height() + 2, int(round(base.height() * scale)))
+        new_x = base.x() - (new_w - base.width()) // 2
+        new_y = base.y() - (new_h - base.height()) // 2
+
+        screen = QApplication.primaryScreen()
+        if screen is not None:
+            avail = screen.availableGeometry()
+            new_w = min(new_w, avail.width())
+            new_h = min(new_h, avail.height())
+            new_x = max(avail.x(), min(new_x, avail.x() + avail.width() - new_w))
+            new_y = max(avail.y(), min(new_y, avail.y() + avail.height() - new_h))
+        return QRect(new_x, new_y, new_w, new_h)
+
     def _show_hover_controls(self) -> None:
         self._hover_hide_timer.stop()
         self._glass.set_hovered(True)
+        if self._is_ready:
+            self._page.runJavaScript("document.body && document.body.classList.add('hud-hovered');")
+
+        if (
+            not self._is_hover_expanded
+            and not self.is_collapsed
+            and not self._is_maximized
+            and not self._is_fullscreen
+            and not self.click_through
+            and self._drag_offset is None
+            and not self._resize_edges
+            and self.isWindow()
+        ):
+            self._base_geo = QRect(self.geometry())
+            self._is_hover_expanded = True
+            self._animate_geometry(self._compute_hover_geometry(self._base_geo))
+            self.raise_()
+
         self._position_hover_bar()
         self._hover_bar.show()
         self._hover_bar.raise_()
@@ -471,7 +569,19 @@ class VisualizationWindow(QMainWindow):
     def _hide_hover_controls(self) -> None:
         if self.is_collapsed:
             return
+        if (
+            os.environ.get("QT_QPA_PLATFORM") != "offscreen"
+            and self.rect().contains(self.mapFromGlobal(QCursor.pos()))
+        ):
+            return
         self._glass.set_hovered(False)
+        if self._is_ready:
+            self._page.runJavaScript("document.body && document.body.classList.remove('hud-hovered');")
+        if self._is_hover_expanded and self._base_geo is not None:
+            restore_geo = QRect(self._base_geo)
+            self._is_hover_expanded = False
+            self._base_geo = None
+            self._animate_geometry(restore_geo)
         self._hover_bar.hide()
 
     def enterEvent(self, event) -> None:
@@ -492,6 +602,8 @@ class VisualizationWindow(QMainWindow):
                 self._hover_hide_timer.start(240)
             if watched is self._drag_grip and event.type() == QEvent.Type.MouseButtonPress:
                 if event.button() == Qt.MouseButton.LeftButton and self.isWindow():
+                    self._is_hover_expanded = False
+                    self._base_geo = None
                     handle = self.windowHandle()
                     if handle is not None and handle.startSystemMove():
                         return True
@@ -543,6 +655,8 @@ class VisualizationWindow(QMainWindow):
             pos = event.position().toPoint()
             edges = self._hit_test_edges(pos)
             if edges:
+                self._is_hover_expanded = False
+                self._base_geo = None
                 handle = self.windowHandle()
                 if handle is not None and handle.startSystemResize(edges):
                     event.accept()
@@ -554,6 +668,8 @@ class VisualizationWindow(QMainWindow):
                 return
 
             if pos.y() <= 34 or (event.modifiers() & Qt.KeyboardModifier.AltModifier):
+                self._is_hover_expanded = False
+                self._base_geo = None
                 handle = self.windowHandle()
                 if handle is not None and handle.startSystemMove():
                     event.accept()
@@ -597,6 +713,8 @@ class VisualizationWindow(QMainWindow):
         super().mouseReleaseEvent(event)
 
     def closeEvent(self, event) -> None:
+        if self._visual_engine is not None and self._visual_gallery is not None:
+            self._visual_engine.unregister_gallery(self.viz_id, self._visual_gallery)
         self.closed_with_id.emit(self.viz_id)
         self._web_view.removeEventFilter(self)
         self._drag_grip.removeEventFilter(self)

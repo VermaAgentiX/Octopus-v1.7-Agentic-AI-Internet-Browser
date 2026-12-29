@@ -104,6 +104,7 @@ class VisualizationManager(QObject):
         viz_id: str | None = None,
         geometry: WindowGeometry | None = None,
         window_mode: WindowMode | None = None,
+        _skip_auto_visuals: bool = False,
     ) -> VisualizationResult:
         """Create a new persistent visualization window, or update if viz_id already exists."""
         target_id = (viz_id or "").strip() or f"viz-{uuid.uuid4().hex[:8]}"
@@ -171,6 +172,19 @@ class VisualizationManager(QObject):
         self.store.save_visualization(self._records[target_id], is_open=True)
         self.visualizations_changed.emit()
 
+        if (
+            not _skip_auto_visuals
+            and self.workspace.visual_engine is not None
+            and viz_type in {"information", "research", "comparison"}
+            and not effective_payload.get("disable_auto_visuals")
+        ):
+            self.workspace.visual_engine.process_request(
+                target_id=target_id,
+                user_request=str(effective_payload.get("query") or title),
+                search_results=list(effective_payload.get("results") or []),
+                final_response=str(effective_payload.get("summary") or effective_payload.get("verdict") or ""),
+            )
+
         return VisualizationResult(
             ok=True,
             viz_id=target_id,
@@ -233,6 +247,7 @@ class VisualizationManager(QObject):
             title=title,
             web_base_url=self.web_base_url,
             initial_payload=payload,
+            visual_engine=self.workspace.visual_engine,
         )
         if hasattr(win, "apply_hud_settings"):
             win.apply_hud_settings(self.workspace.hud_settings)
@@ -633,6 +648,7 @@ class VisualizationManager(QObject):
                     viz_id=target_id,
                     geometry=panel.geometry,
                     window_mode=resolved_mode,
+                    _skip_auto_visuals=True,
                 )
 
             if panel.geometry is None and res.window_mode == "floating":
@@ -674,6 +690,40 @@ class VisualizationManager(QObject):
                 if item["viz_id"] in self._records:
                     item["geometry"] = self._records[item["viz_id"]].geometry.model_dump()
             self.visualizations_changed.emit()
+
+        if (
+            self.workspace.visual_engine is not None
+            and not request.interactions.get("disable_auto_visuals")
+        ):
+            primary_target = next(
+                (
+                    item["viz_id"]
+                    for item in results
+                    if item["viz_type"] in {"information", "research", "comparison"}
+                ),
+                None,
+            )
+            if primary_target is not None:
+                user_req = str(
+                    request.interactions.get("user_request")
+                    or request.title
+                )
+                combined_results: list[dict[str, Any]] = []
+                combined_summary: list[str] = []
+                if request.plan_summary:
+                    combined_summary.append(request.plan_summary)
+                for p, clean_p in validated_specs:
+                    if isinstance(clean_p.get("results"), list):
+                        combined_results.extend(clean_p["results"])
+                    if clean_p.get("summary"):
+                        combined_summary.append(str(clean_p["summary"]))
+                self.workspace.visual_engine.process_request(
+                    target_id=primary_target,
+                    user_request=user_req,
+                    task_context={"title": request.title, "plan_summary": request.plan_summary},
+                    search_results=combined_results,
+                    final_response=" ".join(combined_summary),
+                )
 
         return {
             "ok": True,

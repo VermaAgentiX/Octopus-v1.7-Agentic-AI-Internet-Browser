@@ -42,7 +42,12 @@ AUTONOMOUS_AGENT_INSTRUCTIONS = (
     "'left', 'right', 'bottom_left', 'bottom', 'bottom_right', or 'auto') so projections surround the user without colliding.\n"
     "3. Prefer `present_visualization` with `layout='spatial'` and rich animated `custom_hud` / `circular_scanner` / "
     "`knowledge_graph` / `diagram` / `chart` / `comparison` / `timeline` / `research` / `information` panels.\n"
-    "4. Reuse semantic `viz_id`s with `update_visualization` or `present_visualization` when updating an active topic."
+    "4. Reuse semantic `viz_id`s with `update_visualization` or `present_visualization` when updating an active topic.\n"
+    "5. VOICE SYNCHRONIZATION (J.A.R.V.I.S.): Octopus speaks context-aware updates synchronized with its HUDs. "
+    "Call `report_task_start` when starting a multi-step task, `report_task_progress` for key milestones, and "
+    "`announce_task_summary` after projecting final HUDs to deliver a crisp 10-25s spoken summary. "
+    "When the user asks in Hindi or Hinglish, write `spoken_summary` / `speech_summary` in natural Hindi (Devanagari) "
+    "or pass `language='hi'` so Octopus automatically speaks with its natural Hindi neural voice."
 )
 
 
@@ -205,6 +210,7 @@ def create_mcp_server(
         scan_mode: Literal["radar", "orbit", "rings", "telemetry"] = "orbit",
         metrics: list[dict[str, Any]] | None = None,
         tags: list[str] | None = None,
+        auto_close_ms: int | None = None,
         viz_id: str | None = None,
         geometry: dict[str, float | int | str] | None = None,
         window_mode: WindowMode | None = None,
@@ -218,6 +224,7 @@ def create_mcp_server(
             scan_mode=scan_mode,
             metrics=metrics or [],
             tags=tags or [],
+            auto_close_ms=auto_close_ms,
         )
         geo = WindowGeometry.model_validate(geometry) if geometry else None
         return await _dispatch(
@@ -678,5 +685,136 @@ def create_mcp_server(
             duration_ms=duration_ms,
         )
         return await _dispatch("app.notify", validated.model_dump())
+
+    @mcp.tool()
+    async def report_task_start(
+        user_request: str,
+        plan_summary: str = "",
+        task_id: str | None = None,
+        show_hud: bool = False,
+        announce: bool = True,
+        language: Literal["auto", "en", "hi"] = "auto",
+    ) -> dict[str, Any]:
+        """Initialize J.A.R.V.I.S. task context and speak a short acknowledgment."""
+        return await _dispatch(
+            "voice.task_start",
+            {
+                "user_request": user_request,
+                "plan_summary": plan_summary,
+                "task_id": task_id,
+                "show_hud": show_hud,
+                "announce": announce,
+                "language": language,
+            },
+        )
+
+    @mcp.tool()
+    async def report_task_progress(
+        action: str,
+        result: str | None = None,
+        hud_title: str | None = None,
+        viz_type: str | None = None,
+        success: bool = True,
+        important: bool = False,
+        announce: bool = True,
+    ) -> dict[str, Any]:
+        """Record a real task progress step and optionally speak a concise context-aware update."""
+        return await _dispatch(
+            "voice.task_progress",
+            {
+                "action": action,
+                "result": result,
+                "hud_title": hud_title,
+                "viz_type": viz_type,
+                "success": success,
+                "important": important,
+                "announce": announce,
+            },
+        )
+
+    @mcp.tool()
+    async def announce_task_summary(
+        user_request: str = "",
+        final_response: str = "",
+        important_results: list[str] | None = None,
+        completed_actions: list[str] | None = None,
+        failed_actions: list[str] | None = None,
+        task_status: Literal["completed", "partial", "failed"] = "completed",
+        spoken_summary: str | None = None,
+        language: Literal["auto", "en", "hi"] = "auto",
+    ) -> dict[str, Any]:
+        """Speak an intelligent 10-25s J.A.R.V.I.S. summary after the final HUD appears."""
+        return await _dispatch(
+            "voice.task_complete",
+            {
+                "user_request": user_request,
+                "final_response": final_response,
+                "important_results": important_results or [],
+                "completed_actions": completed_actions or [],
+                "failed_actions": failed_actions or [],
+                "task_status": task_status,
+                "spoken_summary": spoken_summary,
+                "language": language,
+            },
+        )
+
+    @mcp.tool()
+    async def speak_update(
+        message: str,
+        priority: Literal["low", "medium", "high", "final"] = "medium",
+        language: Literal["auto", "en", "hi"] = "auto",
+    ) -> dict[str, Any]:
+        """Queue a spoken J.A.R.V.I.S. voice update with priority ('low', 'medium', 'high', 'final')."""
+        return await _dispatch(
+            "voice.speak",
+            {"message": message, "priority": priority, "language": language},
+        )
+
+    @mcp.tool()
+    async def stop_voice() -> dict[str, Any]:
+        """Immediately stop active J.A.R.V.I.S. speech and clear the voice queue."""
+        return await _dispatch("voice.stop", {})
+
+    @mcp.tool()
+    async def get_voice_status() -> dict[str, Any]:
+        """Return J.A.R.V.I.S. voice settings, speaking state, queue depth, and active task context."""
+        return await _dispatch("voice.status", {})
+
+    @mcp.tool()
+    async def evaluate_visual_context(
+        user_request: str,
+        target_id: str = "*",
+        entities: list[str] | None = None,
+        search_results: list[dict[str, Any]] | None = None,
+        page_urls: list[str] | None = None,
+        final_response: str = "",
+    ) -> dict[str, Any]:
+        """Evaluate whether contextual images aid comprehension and load verified visuals into HUDs."""
+        return await _dispatch(
+            "visual.evaluate",
+            {
+                "user_request": user_request,
+                "target_id": target_id,
+                "entities": entities or [],
+                "search_results": search_results or [],
+                "page_urls": page_urls or [],
+                "final_response": final_response,
+            },
+        )
+
+    @mcp.tool()
+    async def get_visual_status() -> dict[str, Any]:
+        """Return intelligent visual engine settings and image cache statistics."""
+        return await _dispatch("visual.status", {})
+
+    @mcp.tool()
+    async def get_pending_user_requests(clear: bool = True) -> dict[str, Any]:
+        """Fetch user questions typed into the Octopus bottom Commander searchbar for MCP agents."""
+        return await _dispatch("agent.pending_requests", {"clear": clear})
+
+    @mcp.tool()
+    async def ask_octopus_agent(query: str) -> dict[str, Any]:
+        """Submit a user query to Octopus's configured AI Agent Orchestrator (Gemini/OpenAI/Ollama/MCP)."""
+        return await _dispatch("agent.ask", {"query": query, "source": "mcp"})
 
     return mcp

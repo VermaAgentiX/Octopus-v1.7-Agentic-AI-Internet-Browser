@@ -47,6 +47,7 @@ from PySide6.QtWidgets import (
 
 from octopus.config import IMAGES_DIR, ROOT_DIR, SCREENSHOTS_DIR
 from octopus.core.models import (
+    AgentSettings,
     ChartPayload,
     CircularScannerPayload,
     ComparisonPayload,
@@ -57,6 +58,8 @@ from octopus.core.models import (
     KnowledgeGraphPayload,
     ResearchPayload,
     TimelinePayload,
+    VisualSettings,
+    VoiceSettings,
 )
 from octopus.ui.browser_window import BrowserWindow
 from octopus.ui.chatgpt_window import ChatGptWindow
@@ -64,6 +67,8 @@ from octopus.ui.commander_window import CommanderWindow, create_pdf_from_images
 from octopus.ui.hud_toast import HolographicToast
 from octopus.ui.notes_window import NotesWindow
 from octopus.ui.theme import THEMES, ThemeSpec, build_nexus_stylesheet
+from octopus.visual.widgets.image_gallery import ImageGalleryWidget
+from octopus.voice.tts_engine import AVAILABLE_VOICES, HINDI_VOICES
 
 if TYPE_CHECKING:
     from octopus.bridge.qt_bridge import GuiCommandBridge
@@ -287,6 +292,20 @@ class NexusConsoleWindow(QMainWindow):
         self._btn_mcp_pill.setSizePolicy(QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Fixed)
         self._btn_mcp_pill.clicked.connect(lambda: self._switch_page(4))
         lay.addWidget(self._btn_mcp_pill)
+
+        vs = self.workspace.voice_settings
+        self._btn_voice_toggle = _make_btn(
+            self._format_voice_pill_text(vs, speaking=False),
+            "primary" if (vs.enabled and not vs.muted) else "danger",
+        )
+        self._btn_voice_toggle.setToolTip("Toggle JARVIS voice mute (or open Voice Settings)")
+        self._btn_voice_toggle.clicked.connect(self._on_quick_voice_toggle)
+        lay.addWidget(self._btn_voice_toggle)
+
+        self._btn_voice_stop = _make_btn("STOP", "danger")
+        self._btn_voice_stop.setToolTip("Stop active speech and clear speech queue")
+        self._btn_voice_stop.clicked.connect(self._on_stop_speaking)
+        lay.addWidget(self._btn_voice_stop)
 
         self._lbl_clock = _make_label("00:00:00", "brand")
         self._lbl_clock.setStyleSheet("font-size: 13px; font-weight: 700; background: transparent;")
@@ -553,6 +572,19 @@ class NexusConsoleWindow(QMainWindow):
         grid.addWidget(n4, 1, 1)
 
         root.addLayout(grid)
+
+        vis_s = self.workspace.visual_settings
+        self._console_visual_gallery = ImageGalleryWidget(
+            layout_mode=vis_s.gallery_layout,
+            show_attribution=vis_s.show_attribution,
+            title="INTELLIGENT VISUAL REFERENCES",
+            parent=container,
+        )
+        self._console_visual_gallery.hide()
+        if self.workspace.visual_engine is not None:
+            self.workspace.visual_engine.register_gallery("*", self._console_visual_gallery)
+        root.addWidget(self._console_visual_gallery)
+
         root.addStretch(1)
         scroll.setWidget(container)
         return scroll
@@ -788,17 +820,23 @@ class NexusConsoleWindow(QMainWindow):
         lay.addWidget(tools_table, 1)
         return page
 
-    def _build_system_settings_page(self) -> QWidget:
+    def _build_system_settings_page(self) -> QScrollArea:
+        scroll = QScrollArea()
+        scroll.setWidgetResizable(True)
+        scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         page = QWidget()
         lay = QHBoxLayout(page)
-        lay.setContentsMargins(0, 0, 0, 0)
+        lay.setContentsMargins(0, 0, 4, 0)
         lay.setSpacing(12)
 
-        # Left: Holographic HUD Settings
+        left_col = QVBoxLayout()
+        left_col.setSpacing(12)
+
+        # Top-left: Holographic HUD Settings
         s_card = _make_frame("card")
         s_lay = QVBoxLayout(s_card)
         s_lay.setContentsMargins(16, 14, 16, 14)
-        s_lay.setSpacing(10)
+        s_lay.setSpacing(8)
         s_lay.addWidget(_make_label("06 // HOLOGRAPHIC HUD SETTINGS", "tag"))
 
         hs = self.workspace.hud_settings
@@ -832,14 +870,13 @@ class NexusConsoleWindow(QMainWindow):
         btn_save_cfg = _make_btn("APPLY & SAVE HUD SETTINGS", "primary")
         btn_save_cfg.clicked.connect(self._save_hud_settings)
         s_lay.addWidget(btn_save_cfg)
-        s_lay.addStretch(1)
-        lay.addWidget(s_card, 1)
+        left_col.addWidget(s_card)
 
-        # Right: Live System Activity Monitor
+        # Bottom-left: Live System Activity Monitor
         m_card = _make_frame("card")
         m_lay = QVBoxLayout(m_card)
         m_lay.setContentsMargins(16, 14, 16, 14)
-        m_lay.setSpacing(10)
+        m_lay.setSpacing(8)
         m_lay.addWidget(_make_label("06B // SYSTEM ACTIVITY MONITOR", "tag"))
 
         self._lbl_sys_host = _make_label(
@@ -873,8 +910,270 @@ class NexusConsoleWindow(QMainWindow):
         )
         m_lay.addWidget(b_toast_test)
         m_lay.addStretch(1)
-        lay.addWidget(m_card, 1)
-        return page
+        left_col.addWidget(m_card)
+
+        # 06E: J.A.R.V.I.S. AI Agent Engine Settings
+        ag_card = _make_frame("card")
+        ag_lay = QVBoxLayout(ag_card)
+        ag_lay.setContentsMargins(16, 14, 16, 14)
+        ag_lay.setSpacing(8)
+        ag_lay.addWidget(_make_label("06E // J.A.R.V.I.S. AI AGENT ENGINE", "tag"))
+
+        ags = self.workspace.agent_settings
+        ag_form = QGridLayout()
+        ag_form.setSpacing(8)
+
+        ag_form.addWidget(_make_label("Provider", "muted"), 0, 0)
+        self._combo_agent_provider = QComboBox()
+        for pid, plabel in (
+            ("auto", "Auto (Env Keys / Local Ollama / MCP)"),
+            ("gemini", "Google Gemini API"),
+            ("openai", "OpenAI / Compatible API"),
+            ("ollama", "Ollama (Local LLM)"),
+            ("mcp_only", "MCP Prompt Queue Only"),
+        ):
+            self._combo_agent_provider.addItem(plabel, pid)
+        idx_ap = self._combo_agent_provider.findData(ags.provider)
+        if idx_ap >= 0:
+            self._combo_agent_provider.setCurrentIndex(idx_ap)
+        ag_form.addWidget(self._combo_agent_provider, 0, 1)
+
+        ag_form.addWidget(_make_label("Model", "muted"), 1, 0)
+        self._edit_agent_model = QLineEdit(ags.model)
+        self._edit_agent_model.setPlaceholderText("e.g. gemini-2.5-flash, gpt-4o-mini, llama3.2")
+        ag_form.addWidget(self._edit_agent_model, 1, 1)
+
+        ag_form.addWidget(_make_label("API Key", "muted"), 2, 0)
+        self._edit_agent_key = QLineEdit(ags.api_key)
+        self._edit_agent_key.setEchoMode(QLineEdit.EchoMode.Password)
+        self._edit_agent_key.setPlaceholderText("Optional (or use GEMINI_API_KEY / OPENAI_API_KEY env)")
+        ag_form.addWidget(self._edit_agent_key, 2, 1)
+
+        ag_form.addWidget(_make_label("Base URL", "muted"), 3, 0)
+        self._edit_agent_base_url = QLineEdit(ags.base_url)
+        self._edit_agent_base_url.setPlaceholderText("Optional (e.g. http://127.0.0.1:11434 for Ollama)")
+        ag_form.addWidget(self._edit_agent_base_url, 3, 1)
+
+        ag_lay.addLayout(ag_form)
+
+        self._cb_agent_hud = QCheckBox("Auto-Project Spatial HUDs from Agent Replies")
+        self._cb_agent_hud.setChecked(ags.auto_project_hud)
+        self._cb_agent_speak = QCheckBox("Speak Agent Replies via J.A.R.V.I.S. Voice")
+        self._cb_agent_speak.setChecked(ags.auto_speak_reply)
+        self._cb_startup_hud = QCheckBox("Show Circular J.A.R.V.I.S. Talking HUD on Startup")
+        self._cb_startup_hud.setChecked(ags.show_startup_hud)
+        for cb in (self._cb_agent_hud, self._cb_agent_speak, self._cb_startup_hud):
+            ag_lay.addWidget(cb)
+
+        ag_btns = QHBoxLayout()
+        btn_test_agent = _make_btn("TEST AGENT", "accent")
+        btn_test_agent.clicked.connect(self._test_agent_query)
+        btn_save_agent = _make_btn("APPLY & SAVE AGENT", "primary")
+        btn_save_agent.clicked.connect(self._save_agent_settings)
+        ag_btns.addWidget(btn_test_agent)
+        ag_btns.addWidget(btn_save_agent)
+        ag_lay.addLayout(ag_btns)
+
+        left_col.addWidget(ag_card)
+        left_col.addStretch(1)
+        lay.addLayout(left_col, 1)
+
+        # Right: J.A.R.V.I.S. Edge TTS Voice Intelligence Settings
+        v_card = _make_frame("card")
+        v_lay = QVBoxLayout(v_card)
+        v_lay.setContentsMargins(16, 14, 16, 14)
+        v_lay.setSpacing(10)
+        v_lay.addWidget(_make_label("06C // J.A.R.V.I.S. VOICE ENGINE (EDGE TTS)", "tag"))
+
+        vs = self.workspace.voice_settings
+        self._lbl_voice_status = _make_label("STATUS: STANDBY", "online")
+        v_lay.addWidget(self._lbl_voice_status)
+
+        self._cb_voice_enabled = QCheckBox("Enable J.A.R.V.I.S. Voice Intelligence")
+        self._cb_voice_enabled.setChecked(vs.enabled)
+        self._cb_voice_muted = QCheckBox("Mute Audio Output")
+        self._cb_voice_muted.setChecked(vs.muted)
+        self._cb_voice_progress = QCheckBox("Speak Context-Aware HUD Progress Updates")
+        self._cb_voice_progress.setChecked(vs.announce_progress)
+        self._cb_voice_summary = QCheckBox("Speak Intelligent Final Task Summaries")
+        self._cb_voice_summary.setChecked(vs.announce_final_summary)
+        self._cb_voice_auto_lang = QCheckBox("Auto-Switch to Natural Hindi Voice (Hindi / Hinglish)")
+        self._cb_voice_auto_lang.setChecked(vs.auto_detect_language)
+
+        for cb in (
+            self._cb_voice_enabled,
+            self._cb_voice_muted,
+            self._cb_voice_progress,
+            self._cb_voice_summary,
+            self._cb_voice_auto_lang,
+        ):
+            v_lay.addWidget(cb)
+
+        v_form = QGridLayout()
+        v_form.setSpacing(8)
+        v_form.addWidget(_make_label("English Voice", "muted"), 0, 0)
+        self._voice_combo = QComboBox()
+        for voice_id, voice_label in AVAILABLE_VOICES:
+            self._voice_combo.addItem(voice_label, voice_id)
+        idx_v = self._voice_combo.findData(vs.voice)
+        if idx_v >= 0:
+            self._voice_combo.setCurrentIndex(idx_v)
+        else:
+            self._voice_combo.addItem(vs.voice, vs.voice)
+            self._voice_combo.setCurrentIndex(self._voice_combo.count() - 1)
+        v_form.addWidget(self._voice_combo, 0, 1, 1, 2)
+
+        v_form.addWidget(_make_label("Hindi Voice", "muted"), 1, 0)
+        self._hindi_voice_combo = QComboBox()
+        for voice_id, voice_label in HINDI_VOICES:
+            self._hindi_voice_combo.addItem(voice_label, voice_id)
+        idx_hv = self._hindi_voice_combo.findData(vs.hindi_voice)
+        if idx_hv >= 0:
+            self._hindi_voice_combo.setCurrentIndex(idx_hv)
+        v_form.addWidget(self._hindi_voice_combo, 1, 1, 1, 2)
+
+        v_form.addWidget(_make_label("Volume", "muted"), 2, 0)
+        self._slider_voice_volume = QSlider(Qt.Orientation.Horizontal)
+        self._slider_voice_volume.setRange(0, 100)
+        self._slider_voice_volume.setValue(int(vs.volume * 100))
+        self._lbl_voice_vol_val = _make_label(f"{int(vs.volume * 100)}%", "online")
+        self._slider_voice_volume.valueChanged.connect(
+            lambda val: self._lbl_voice_vol_val.setText(f"{val}%")
+        )
+        v_form.addWidget(self._slider_voice_volume, 2, 1)
+        v_form.addWidget(self._lbl_voice_vol_val, 2, 2)
+
+        v_form.addWidget(_make_label("Speech Speed", "muted"), 3, 0)
+        self._slider_voice_rate = QSlider(Qt.Orientation.Horizontal)
+        self._slider_voice_rate.setRange(-30, 30)
+        rate_int = self._parse_rate_int(vs.rate)
+        self._slider_voice_rate.setValue(rate_int)
+        self._lbl_voice_rate_val = _make_label(self._format_rate_str(rate_int), "online")
+        self._slider_voice_rate.valueChanged.connect(
+            lambda val: self._lbl_voice_rate_val.setText(self._format_rate_str(val))
+        )
+        v_form.addWidget(self._slider_voice_rate, 3, 1)
+        v_form.addWidget(self._lbl_voice_rate_val, 3, 2)
+
+        v_form.addWidget(_make_label("Voice Pitch", "muted"), 4, 0)
+        self._combo_voice_pitch = QComboBox()
+        for p in ("-6Hz", "-4Hz", "-2Hz", "+0Hz", "+2Hz", "+4Hz"):
+            self._combo_voice_pitch.addItem(p, p)
+        idx_p = self._combo_voice_pitch.findData(vs.pitch)
+        if idx_p >= 0:
+            self._combo_voice_pitch.setCurrentIndex(idx_p)
+        v_form.addWidget(self._combo_voice_pitch, 4, 1, 1, 2)
+
+        v_form.addWidget(_make_label("Address As", "muted"), 5, 0)
+        self._voice_user_name = QLineEdit(vs.user_name)
+        self._voice_user_name.setPlaceholderText("Optional name (e.g. Abhishek)")
+        v_form.addWidget(self._voice_user_name, 5, 1, 1, 2)
+
+        v_lay.addLayout(v_form)
+
+        # Immediate toggle responsiveness
+        self._cb_voice_enabled.toggled.connect(self._on_voice_live_toggle)
+        self._cb_voice_muted.toggled.connect(self._on_voice_live_toggle)
+        self._cb_voice_auto_lang.toggled.connect(self._on_voice_live_toggle)
+        self._slider_voice_volume.valueChanged.connect(self._on_voice_volume_live)
+
+        v_btns = QHBoxLayout()
+        btn_test_voice = _make_btn("TEST EN", "accent")
+        btn_test_voice.clicked.connect(self._on_test_voice)
+        btn_test_hi = _make_btn("TEST HINDI", "accent")
+        btn_test_hi.clicked.connect(self._on_test_hindi_voice)
+        btn_stop_voice = _make_btn("STOP", "danger")
+        btn_stop_voice.clicked.connect(self._on_stop_speaking)
+        btn_save_voice = _make_btn("APPLY & SAVE", "primary")
+        btn_save_voice.clicked.connect(self._save_voice_settings)
+        v_btns.addWidget(btn_test_voice)
+        v_btns.addWidget(btn_test_hi)
+        v_btns.addWidget(btn_stop_voice)
+        v_btns.addWidget(btn_save_voice)
+        v_lay.addLayout(v_btns)
+
+        right_col = QVBoxLayout()
+        right_col.setSpacing(12)
+        right_col.addWidget(v_card)
+
+        # Bottom-right: Intelligent Visual Engine Settings (06D)
+        vis_card = _make_frame("card")
+        vis_lay = QVBoxLayout(vis_card)
+        vis_lay.setContentsMargins(16, 14, 16, 14)
+        vis_lay.setSpacing(8)
+        vis_lay.addWidget(_make_label("06D // INTELLIGENT VISUAL ENGINE", "tag"))
+
+        vis_s = self.workspace.visual_settings
+        self._cb_vis_enabled = QCheckBox("Enable Context-Aware Visual Rendering")
+        self._cb_vis_enabled.setChecked(vis_s.enabled)
+        self._cb_vis_autoload = QCheckBox("Automatically Load Verified Images")
+        self._cb_vis_autoload.setChecked(vis_s.auto_load)
+        self._cb_vis_attr = QCheckBox("Show Source Website Attribution")
+        self._cb_vis_attr.setChecked(vis_s.show_attribution)
+        for cb in (self._cb_vis_enabled, self._cb_vis_autoload, self._cb_vis_attr):
+            vis_lay.addWidget(cb)
+
+        vis_form = QGridLayout()
+        vis_form.setSpacing(8)
+
+        vis_form.addWidget(_make_label("Gallery Layout", "muted"), 0, 0)
+        self._combo_vis_layout = QComboBox()
+        self._combo_vis_layout.addItem("Horizontal Strip", "horizontal")
+        self._combo_vis_layout.addItem("Responsive Grid", "grid")
+        idx_gl = self._combo_vis_layout.findData(vis_s.gallery_layout)
+        if idx_gl >= 0:
+            self._combo_vis_layout.setCurrentIndex(idx_gl)
+        vis_form.addWidget(self._combo_vis_layout, 0, 1, 1, 2)
+
+        vis_form.addWidget(_make_label("Max Images", "muted"), 1, 0)
+        self._slider_vis_max = QSlider(Qt.Orientation.Horizontal)
+        self._slider_vis_max.setRange(1, 8)
+        self._slider_vis_max.setValue(vis_s.max_images)
+        self._lbl_vis_max_val = _make_label(str(vis_s.max_images), "online")
+        self._slider_vis_max.valueChanged.connect(
+            lambda v: self._lbl_vis_max_val.setText(str(v))
+        )
+        vis_form.addWidget(self._slider_vis_max, 1, 1)
+        vis_form.addWidget(self._lbl_vis_max_val, 1, 2)
+
+        vis_form.addWidget(_make_label("Cache Size", "muted"), 2, 0)
+        self._slider_vis_cache = QSlider(Qt.Orientation.Horizontal)
+        self._slider_vis_cache.setRange(8, 256)
+        self._slider_vis_cache.setValue(vis_s.cache_size_mb)
+        self._lbl_vis_cache_val = _make_label(f"{vis_s.cache_size_mb} MB", "online")
+        self._slider_vis_cache.valueChanged.connect(
+            lambda v: self._lbl_vis_cache_val.setText(f"{v} MB")
+        )
+        vis_form.addWidget(self._slider_vis_cache, 2, 1)
+        vis_form.addWidget(self._lbl_vis_cache_val, 2, 2)
+
+        vis_form.addWidget(_make_label("Load Timeout", "muted"), 3, 0)
+        self._slider_vis_timeout = QSlider(Qt.Orientation.Horizontal)
+        self._slider_vis_timeout.setRange(2, 30)
+        self._slider_vis_timeout.setValue(int(vis_s.timeout_sec))
+        self._lbl_vis_timeout_val = _make_label(f"{int(vis_s.timeout_sec)}s", "online")
+        self._slider_vis_timeout.valueChanged.connect(
+            lambda v: self._lbl_vis_timeout_val.setText(f"{v}s")
+        )
+        vis_form.addWidget(self._slider_vis_timeout, 3, 1)
+        vis_form.addWidget(self._lbl_vis_timeout_val, 3, 2)
+
+        vis_lay.addLayout(vis_form)
+
+        vis_btns = QHBoxLayout()
+        btn_vis_clear = _make_btn("CLEAR IMAGE CACHE", "danger")
+        btn_vis_clear.clicked.connect(self._clear_visual_cache)
+        btn_vis_save = _make_btn("APPLY & SAVE VISUALS", "primary")
+        btn_vis_save.clicked.connect(self._save_visual_settings)
+        vis_btns.addWidget(btn_vis_clear)
+        vis_btns.addWidget(btn_vis_save)
+        vis_lay.addLayout(vis_btns)
+
+        right_col.addWidget(vis_card)
+        right_col.addStretch(1)
+        lay.addLayout(right_col, 1)
+        scroll.setWidget(page)
+        return scroll
 
     def _build_stream_dock(self) -> QFrame:
         dock = _make_frame("panel")
@@ -904,6 +1203,10 @@ class NexusConsoleWindow(QMainWindow):
         self.bridge.voice_text_ready.connect(self._on_voice_text)
         self.bridge.explore_urls_ready.connect(self._on_explore_urls)
         self.bridge.notification_requested.connect(self._show_toast)
+        if self.workspace.voice_controller is not None:
+            vc = self.workspace.voice_controller
+            vc.speaking_state_changed.connect(self._on_voice_speaking_state)
+            vc.voice_settings_changed.connect(self._on_voice_settings_synced)
 
     def _switch_page(self, index: int) -> None:
         self._stack.setCurrentIndex(index)
@@ -998,6 +1301,237 @@ class NexusConsoleWindow(QMainWindow):
         )
         self.viz_manager.apply_hud_settings(updated)
         self._append_stream("HUD", f"Saved holographic settings (opacity={updated.glass_opacity})")
+
+    def _save_visual_settings(self) -> None:
+        settings = VisualSettings(
+            enabled=self._cb_vis_enabled.isChecked(),
+            max_images=self._slider_vis_max.value(),
+            auto_load=self._cb_vis_autoload.isChecked(),
+            gallery_layout=str(self._combo_vis_layout.currentData() or "horizontal"),  # type: ignore[arg-type]
+            cache_size_mb=self._slider_vis_cache.value(),
+            timeout_sec=float(self._slider_vis_timeout.value()),
+            show_attribution=self._cb_vis_attr.isChecked(),
+        )
+        self.workspace.visual_settings = settings
+        if self.workspace.visual_engine is not None:
+            self.workspace.visual_engine.apply_settings(settings, persist=True)
+        else:
+            self.workspace.store.save_visual_settings(settings)
+            self._console_visual_gallery.set_layout_mode(settings.gallery_layout)
+            self._console_visual_gallery.set_show_attribution(settings.show_attribution)
+        self._append_stream(
+            "VISUAL",
+            f"Saved visual settings (enabled={settings.enabled}, max={settings.max_images}, layout={settings.gallery_layout})",
+        )
+
+    def _clear_visual_cache(self) -> None:
+        if self.workspace.visual_engine is not None:
+            self.workspace.visual_engine.clear_cache()
+        self._console_visual_gallery.clear_cards()
+        self._console_visual_gallery.hide()
+        self._append_stream("VISUAL", "Cleared intelligent image cache")
+
+    def _save_agent_settings(self) -> None:
+        settings = AgentSettings(
+            provider=str(self._combo_agent_provider.currentData() or "auto"),  # type: ignore[arg-type]
+            api_key=self._edit_agent_key.text().strip(),
+            model=self._edit_agent_model.text().strip(),
+            base_url=self._edit_agent_base_url.text().strip(),
+            auto_project_hud=self._cb_agent_hud.isChecked(),
+            auto_speak_reply=self._cb_agent_speak.isChecked(),
+            show_startup_hud=self._cb_startup_hud.isChecked(),
+        )
+        self.workspace.agent_settings = settings
+        if self.workspace.agent_orchestrator is not None:
+            self.workspace.agent_orchestrator.apply_settings(settings, persist=True)
+        else:
+            self.workspace.store.save_agent_settings(settings)
+        self._append_stream("AGENT", f"Saved AI agent settings (provider={settings.provider})")
+
+    def _test_agent_query(self) -> None:
+        self._save_agent_settings()
+        ao = self.workspace.agent_orchestrator
+        if ao is not None:
+            ao.ask("Introduce yourself briefly as J.A.R.V.I.S. and confirm systems are online.", source="console_test")
+            self._append_stream("AGENT", "Dispatched test query to AI Agent Orchestrator")
+
+    # --- Voice Engine Controls & Handlers ---
+
+    @staticmethod
+    def _parse_rate_int(rate: str) -> int:
+        try:
+            return max(-30, min(30, int(str(rate).replace("%", "").strip())))
+        except ValueError:
+            return -5
+
+    @staticmethod
+    def _format_rate_str(val: int) -> str:
+        return f"{val:+d}%"
+
+    @staticmethod
+    def _format_voice_pill_text(vs: VoiceSettings, *, speaking: bool) -> str:
+        if not vs.enabled:
+            return "VOICE OFF"
+        if vs.muted:
+            return "MUTED"
+        return "SPEAKING" if speaking else "VOICE ON"
+
+    def _build_voice_settings_from_ui(self) -> VoiceSettings:
+        return VoiceSettings(
+            enabled=self._cb_voice_enabled.isChecked(),
+            muted=self._cb_voice_muted.isChecked(),
+            voice=str(self._voice_combo.currentData() or "en-US-GuyNeural"),
+            hindi_voice=str(self._hindi_voice_combo.currentData() or "hi-IN-MadhurNeural"),
+            auto_detect_language=self._cb_voice_auto_lang.isChecked(),
+            rate=self._format_rate_str(self._slider_voice_rate.value()),
+            pitch=str(self._combo_voice_pitch.currentData() or "-2Hz"),
+            volume=round(self._slider_voice_volume.value() / 100.0, 2),
+            announce_progress=self._cb_voice_progress.isChecked(),
+            announce_final_summary=self._cb_voice_summary.isChecked(),
+            user_name=self._voice_user_name.text().strip(),
+        )
+
+    def _save_voice_settings(self) -> None:
+        settings = self._build_voice_settings_from_ui()
+        self.workspace.voice_settings = settings
+        if self.workspace.voice_controller is not None:
+            self.workspace.voice_controller.apply_settings(settings, persist=True)
+        else:
+            self.workspace.store.save_voice_settings(settings)
+        self._append_stream(
+            "VOICE",
+            f"Saved voice settings ({settings.voice}, rate={settings.rate}, vol={int(settings.volume * 100)}%)",
+        )
+
+    def _on_voice_live_toggle(self) -> None:
+        vc = self.workspace.voice_controller
+        if vc is not None:
+            vc.apply_settings(self._build_voice_settings_from_ui(), persist=True)
+
+    def _on_voice_volume_live(self, val: int) -> None:
+        vc = self.workspace.voice_controller
+        if vc is not None:
+            vc.set_volume(val / 100.0)
+
+    def _on_quick_voice_toggle(self) -> None:
+        vc = self.workspace.voice_controller
+        if vc is not None:
+            if not vc.settings.enabled:
+                vc.set_enabled(True)
+            else:
+                vc.set_muted(not vc.settings.muted)
+        else:
+            self._switch_page(5)
+
+    def _on_stop_speaking(self) -> None:
+        vc = self.workspace.voice_controller
+        if vc is not None:
+            vc.stop_speaking()
+
+    def _on_test_voice(self) -> None:
+        self._save_voice_settings()
+        vc = self.workspace.voice_controller
+        if vc is not None:
+            if not vc.settings.enabled:
+                vc.set_enabled(True)
+            if vc.settings.muted:
+                vc.set_muted(False)
+            name = f"{vc.settings.user_name}, " if vc.settings.user_name else ""
+            vc.speak_text(
+                f"{name}all Octopus holographic systems and voice intelligence are online.",
+                allow_duplicate=True,
+                bypass_preferences=True,
+                language="en",
+            )
+
+    def _on_test_hindi_voice(self) -> None:
+        self._save_voice_settings()
+        vc = self.workspace.voice_controller
+        if vc is not None:
+            if not vc.settings.enabled:
+                vc.set_enabled(True)
+            if vc.settings.muted:
+                vc.set_muted(False)
+            name = f"{vc.settings.user_name}, " if vc.settings.user_name else ""
+            vc.speak_text(
+                f"{name}नमस्ते, ऑक्टोपस के सभी होलोग्राफिक सिस्टम और हिंदी वॉयस इंटेलिजेंस तैयार हैं।",
+                allow_duplicate=True,
+                bypass_preferences=True,
+                language="hi",
+                voice_override=vc.settings.hindi_voice,
+            )
+
+    @Slot(bool, str)
+    def _on_voice_speaking_state(self, speaking: bool, text: str) -> None:
+        vs = self.workspace.voice_controller.settings if self.workspace.voice_controller else self.workspace.voice_settings
+        self._btn_voice_toggle.setText(self._format_voice_pill_text(vs, speaking=speaking))
+        if hasattr(self, "_lbl_voice_status"):
+            if speaking:
+                preview = text[:64] + ("..." if len(text) > 64 else "")
+                self._lbl_voice_status.setText(f"STATUS: SPEAKING — {preview}")
+            elif not vs.enabled:
+                self._lbl_voice_status.setText("STATUS: DISABLED")
+            elif vs.muted:
+                self._lbl_voice_status.setText("STATUS: MUTED")
+            else:
+                self._lbl_voice_status.setText("STATUS: STANDBY")
+
+    @Slot(object)
+    def _on_voice_settings_synced(self, settings: VoiceSettings) -> None:
+        self.workspace.voice_settings = settings
+        self._btn_voice_toggle.setText(
+            self._format_voice_pill_text(
+                settings,
+                speaking=bool(
+                    self.workspace.voice_controller
+                    and self.workspace.voice_controller.engine.is_busy()
+                ),
+            )
+        )
+        for widget, val in (
+            (self._cb_voice_enabled, settings.enabled),
+            (self._cb_voice_muted, settings.muted),
+            (self._cb_voice_progress, settings.announce_progress),
+            (self._cb_voice_summary, settings.announce_final_summary),
+            (self._cb_voice_auto_lang, settings.auto_detect_language),
+        ):
+            widget.blockSignals(True)
+            widget.setChecked(val)
+            widget.blockSignals(False)
+
+        self._slider_voice_volume.blockSignals(True)
+        self._slider_voice_volume.setValue(int(settings.volume * 100))
+        self._slider_voice_volume.blockSignals(False)
+        self._lbl_voice_vol_val.setText(f"{int(settings.volume * 100)}%")
+
+        rate_int = self._parse_rate_int(settings.rate)
+        self._slider_voice_rate.blockSignals(True)
+        self._slider_voice_rate.setValue(rate_int)
+        self._slider_voice_rate.blockSignals(False)
+        self._lbl_voice_rate_val.setText(self._format_rate_str(rate_int))
+
+        self._combo_voice_pitch.blockSignals(True)
+        idx_p = self._combo_voice_pitch.findData(settings.pitch)
+        if idx_p >= 0:
+            self._combo_voice_pitch.setCurrentIndex(idx_p)
+        self._combo_voice_pitch.blockSignals(False)
+
+        self._voice_combo.blockSignals(True)
+        idx_v = self._voice_combo.findData(settings.voice)
+        if idx_v >= 0:
+            self._voice_combo.setCurrentIndex(idx_v)
+        self._voice_combo.blockSignals(False)
+
+        self._hindi_voice_combo.blockSignals(True)
+        idx_hv = self._hindi_voice_combo.findData(settings.hindi_voice)
+        if idx_hv >= 0:
+            self._hindi_voice_combo.setCurrentIndex(idx_hv)
+        self._hindi_voice_combo.blockSignals(False)
+
+        self._on_voice_speaking_state(
+            bool(self.workspace.voice_controller and self.workspace.voice_controller.engine.is_busy()),
+            "",
+        )
 
     @Slot(str, str, str, int)
     def _show_toast(self, title: str, message: str, level: str, duration_ms: int) -> None:
@@ -1245,10 +1779,17 @@ class NexusConsoleWindow(QMainWindow):
         cmd = self.ensure_commander_hud()
         cmd.form7.lineEdit.setText(query)
         cmd.search()
+        if self.workspace.visual_engine is not None:
+            self.workspace.visual_engine.process_request(
+                target_id="*",
+                user_request=query,
+            )
         self._append_stream("SEARCH", query)
         self._refresh_all_metrics()
 
     def _on_voice_search(self) -> None:
+        if self.workspace.voice_controller is not None:
+            self.workspace.voice_controller.pause_for_microphone()
         self._quick_search_input.setText("Listening...")
         Thread(target=self._recognize_speech_worker, daemon=True).start()
 
@@ -1276,6 +1817,12 @@ class NexusConsoleWindow(QMainWindow):
         if not self.workspace.primary_browsers:
             self.launch_workspace()
         limit = max(1, len(self.workspace.primary_browsers) + len(self.workspace.extra_browsers))
+        if self.workspace.voice_controller is not None:
+            self.workspace.voice_controller.on_ui_search_started(
+                query, mode="google_explore", pane_count=limit
+            )
+        self._last_explore_query = query
+        self._explore_pending = True
 
         def _worker() -> None:
             from googlesearch import search as google_search
@@ -1299,6 +1846,20 @@ class NexusConsoleWindow(QMainWindow):
             if not browser.is_frozen():
                 browser.navigate_to(url)
                 browser.raise_()
+        if getattr(self, "_explore_pending", False):
+            self._explore_pending = False
+            q = getattr(self, "_last_explore_query", "")
+            if self.workspace.voice_controller is not None:
+                self.workspace.voice_controller.on_ui_search_completed(
+                    q,
+                    result_count=len(urls),
+                )
+            if self.workspace.visual_engine is not None and q:
+                self.workspace.visual_engine.process_request(
+                    target_id="*",
+                    user_request=q,
+                    page_urls=urls,
+                )
 
     def _spawn_extra_browser(self) -> None:
         browser = BrowserWindow(self.workspace)
@@ -1627,7 +2188,14 @@ class NexusConsoleWindow(QMainWindow):
             title=title,
             payload=payload,
         )
+        if self.workspace.voice_controller is not None:
+            self.workspace.voice_controller.on_hud_event(
+                "viz.create",
+                {"viz_type": kind, "title": title, "payload": payload},
+            )
 
     def closeEvent(self, event) -> None:
+        if self.workspace.visual_engine is not None and hasattr(self, "_console_visual_gallery"):
+            self.workspace.visual_engine.unregister_gallery("*", self._console_visual_gallery)
         self.workspace.console_window = None
         super().closeEvent(event)
