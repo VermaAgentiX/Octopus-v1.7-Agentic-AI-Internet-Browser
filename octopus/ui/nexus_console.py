@@ -159,6 +159,7 @@ class NexusConsoleWindow(QMainWindow):
         self._stack.addWidget(self._build_research_history_page())
         self._stack.addWidget(self._build_mcp_uplink_page())
         self._stack.addWidget(self._build_system_settings_page())
+        self._stack.addWidget(self._build_ai_assistant_page())
         center_col.addWidget(self._stack, 1)
         outer.addLayout(center_col, 1)
 
@@ -203,6 +204,7 @@ class NexusConsoleWindow(QMainWindow):
             ("04 Research / History", "04"),
             ("05 MCP Uplink", "05"),
             ("06 System & HUD", "06"),
+            ("07 Local AI (Qwen2.5)", "07"),
         ]
         self._nav_buttons: list[tuple[QPushButton, str, str]] = []
         for idx, (full_txt, short_txt) in enumerate(nav_defs):
@@ -265,10 +267,24 @@ class NexusConsoleWindow(QMainWindow):
         lay.addSpacing(4)
 
         self._quick_search_input = QLineEdit()
-        self._quick_search_input.setPlaceholderText("Ctrl+K: Multi-search...")
+        self._quick_search_input.setPlaceholderText("Ctrl+K: Ask Qwen2.5 7B AI or search...")
         self._quick_search_input.setMinimumWidth(150)
         self._quick_search_input.returnPressed.connect(self._on_quick_search)
         lay.addWidget(self._quick_search_input, 1)
+
+        self._btn_top_ask_ai = _make_btn("ASK AI", "primary")
+        self._btn_top_ask_ai.setToolTip("Ask local Qwen2.5 7B (Ollama) to show info using Octopus HUDs")
+        self._btn_top_ask_ai.clicked.connect(self._on_quick_ask_ai)
+        lay.addWidget(self._btn_top_ask_ai)
+
+        self._btn_top_ai_mode = _make_btn("AI ON", "accent")
+        self._btn_top_ai_mode.setCheckable(True)
+        self._btn_top_ai_mode.setChecked(True)
+        self._btn_top_ai_mode.setToolTip("When ON, Enter in this bar asks local Qwen2.5 7B AI")
+        self._btn_top_ai_mode.toggled.connect(
+            lambda checked: self._btn_top_ai_mode.setText("AI ON" if checked else "AI OFF")
+        )
+        lay.addWidget(self._btn_top_ai_mode)
 
         btn_mic = _make_btn("MIC", "accent")
         btn_mic.setToolTip("Voice Search")
@@ -343,7 +359,12 @@ class NexusConsoleWindow(QMainWindow):
 
         hero_actions = QVBoxLayout()
         hero_actions.setSpacing(8)
-        btn_launch = _make_btn("LAUNCH MULTI-SEARCH", "primary")
+        btn_ai_hero = _make_btn("ASK QWEN 2.5 AI", "primary")
+        btn_ai_hero.setMinimumWidth(190)
+        btn_ai_hero.clicked.connect(self._open_ai_page)
+        hero_actions.addWidget(btn_ai_hero)
+
+        btn_launch = _make_btn("LAUNCH MULTI-SEARCH", "accent")
         btn_launch.setMinimumWidth(190)
         btn_launch.clicked.connect(self.launch_workspace)
         hero_actions.addWidget(btn_launch)
@@ -876,6 +897,93 @@ class NexusConsoleWindow(QMainWindow):
         lay.addWidget(m_card, 1)
         return page
 
+    def _build_ai_assistant_page(self) -> QWidget:
+        page = QWidget()
+        lay = QVBoxLayout(page)
+        lay.setContentsMargins(0, 0, 0, 0)
+        lay.setSpacing(10)
+
+        # Header / Model Controls
+        hdr = _make_frame("card")
+        h_lay = QHBoxLayout(hdr)
+        h_lay.setContentsMargins(14, 10, 14, 10)
+        h_lay.setSpacing(8)
+
+        title_col = QVBoxLayout()
+        title_col.setSpacing(2)
+        title_col.addWidget(_make_label("07 // LOCAL OLLAMA AI AGENT", "tag"))
+        self._lbl_ai_status = _make_label(
+            f"● READY · MODEL: {self.workspace.config.ollama_model} @ {self.workspace.config.ollama_url}",
+            "online",
+        )
+        title_col.addWidget(self._lbl_ai_status)
+        h_lay.addLayout(title_col, 1)
+
+        h_lay.addWidget(_make_label("MODEL", "muted"))
+        self._ai_model_combo = QComboBox()
+        self._ai_model_combo.setEditable(True)
+        self._ai_model_combo.addItem(self.workspace.config.ollama_model)
+        self._ai_model_combo.setMinimumWidth(160)
+        self._ai_model_combo.currentTextChanged.connect(self._on_ai_model_changed)
+        h_lay.addWidget(self._ai_model_combo)
+
+        b_refresh_models = _make_btn("REFRESH", "accent")
+        b_refresh_models.clicked.connect(self._refresh_ollama_models)
+        h_lay.addWidget(b_refresh_models)
+
+        b_new_chat = _make_btn("NEW CHAT")
+        b_new_chat.clicked.connect(self._reset_ai_chat)
+        h_lay.addWidget(b_new_chat)
+
+        b_close_huds = _make_btn("CLOSE HUDS", "danger")
+        b_close_huds.clicked.connect(lambda: self.viz_manager.close_visualization(close_all=True))
+        h_lay.addWidget(b_close_huds)
+        lay.addWidget(hdr)
+
+        # Quick Prompt Suggestions
+        chips_bar = _make_frame("panel")
+        c_lay = QHBoxLayout(chips_bar)
+        c_lay.setContentsMargins(10, 6, 10, 6)
+        c_lay.setSpacing(6)
+        c_lay.addWidget(_make_label("TRY:", "muted"))
+        for label, prompt in (
+            ("Solar Panel Flow", "Explain how a solar panel works with an info HUD and diagram."),
+            ("RTX 4050 vs 4060", "Compare RTX 4050 vs RTX 4060 specs using Octopus."),
+            ("AI Milestones", "Show a timeline of major AI breakthroughs from 2017 to 2025."),
+            ("HTTP Lifecycle", "Show a diagram and knowledge graph of how HTTPS works."),
+        ):
+            chip_btn = _make_btn(label, "accent")
+            chip_btn.clicked.connect(lambda _chk=False, p=prompt: self._submit_ai_query(p))
+            c_lay.addWidget(chip_btn)
+        c_lay.addStretch(1)
+        lay.addWidget(chips_bar)
+
+        # Conversation Transcript
+        self._ai_chat_log = QPlainTextEdit()
+        self._ai_chat_log.setReadOnly(True)
+        self._ai_chat_log.setPlainText(
+            f"[SYSTEM] Connected to Ollama ({self.workspace.config.ollama_url}) using model '{self.workspace.config.ollama_model}'.\n"
+            "[SYSTEM] Ask anything below — Qwen2.5 7B will automatically project interactive Octopus HUDs on your screen.\n"
+        )
+        lay.addWidget(self._ai_chat_log, 1)
+
+        # Prompt Input Bar
+        prompt_bar = _make_frame("card")
+        p_lay = QHBoxLayout(prompt_bar)
+        p_lay.setContentsMargins(12, 10, 12, 10)
+        p_lay.setSpacing(8)
+
+        self._ai_prompt_input = QLineEdit()
+        self._ai_prompt_input.setPlaceholderText("Ask Qwen2.5 7B anything to visualize in Octopus...")
+        self._ai_prompt_input.returnPressed.connect(self._on_ai_send_clicked)
+        p_lay.addWidget(self._ai_prompt_input, 1)
+
+        self._btn_ai_send = _make_btn("ASK OCTOPUS AI", "primary")
+        self._btn_ai_send.clicked.connect(self._on_ai_send_clicked)
+        p_lay.addWidget(self._btn_ai_send)
+        lay.addWidget(prompt_bar)
+        return page
+
     def _build_stream_dock(self) -> QFrame:
         dock = _make_frame("panel")
         dock.setFixedWidth(250)
@@ -904,6 +1012,11 @@ class NexusConsoleWindow(QMainWindow):
         self.bridge.voice_text_ready.connect(self._on_voice_text)
         self.bridge.explore_urls_ready.connect(self._on_explore_urls)
         self.bridge.notification_requested.connect(self._show_toast)
+        self.bridge.ai_status_changed.connect(self._on_ai_status_changed)
+        self.bridge.ai_tool_event.connect(self._on_ai_tool_event)
+        self.bridge.ai_response_ready.connect(self._on_ai_response_ready)
+        self.bridge.ai_error_ready.connect(self._on_ai_error_ready)
+        self.bridge.ai_models_loaded.connect(self._on_ai_models_loaded)
 
     def _switch_page(self, index: int) -> None:
         self._stack.setCurrentIndex(index)
@@ -911,6 +1024,8 @@ class NexusConsoleWindow(QMainWindow):
             self._nav_buttons[index][0].setChecked(True)
         if index == 3:
             self._refresh_history_lists()
+        elif index == 6 and self._ai_model_combo.count() <= 1:
+            self._refresh_ollama_models()
 
     def _toggle_sidebar(self) -> None:
         self._sidebar_collapsed = not self._sidebar_collapsed
@@ -1236,8 +1351,100 @@ class NexusConsoleWindow(QMainWindow):
 
     def _on_quick_search(self) -> None:
         query = self._quick_search_input.text().strip()
-        if query:
+        if not query:
+            return
+        if self._btn_top_ai_mode.isChecked():
+            self._submit_ai_query(query, switch_to_ai_tab=True)
+        else:
             self._run_query(query)
+
+    def _on_quick_ask_ai(self) -> None:
+        query = self._quick_search_input.text().strip()
+        if not query:
+            self._open_ai_page()
+            return
+        self._submit_ai_query(query, switch_to_ai_tab=True)
+
+    def _open_ai_page(self) -> None:
+        self._switch_page(6)
+        self._ai_prompt_input.setFocus()
+
+    def _on_ai_send_clicked(self) -> None:
+        query = self._ai_prompt_input.text().strip()
+        if not query:
+            return
+        self._ai_prompt_input.clear()
+        self._submit_ai_query(query, switch_to_ai_tab=False)
+
+    def _submit_ai_query(self, query: str, *, switch_to_ai_tab: bool = False) -> None:
+        if switch_to_ai_tab:
+            self._switch_page(6)
+        model_name = self._ai_model_combo.currentText().strip() or self.workspace.config.ollama_model
+        self.workspace.get_ollama_agent(self.bridge).set_model(model_name)
+        self._ai_chat_log.appendPlainText(f"\nYOU: {query}")
+        self.workspace.ask_ai(query, self.bridge)
+        self._refresh_all_metrics()
+
+    def _on_ai_model_changed(self, model_name: str) -> None:
+        if self.workspace.ollama_agent is not None and model_name.strip():
+            self.workspace.ollama_agent.set_model(model_name.strip())
+            self._lbl_ai_status.setText(
+                f"● READY · MODEL: {model_name.strip()} @ {self.workspace.config.ollama_url}"
+            )
+
+    def _refresh_ollama_models(self) -> None:
+        def _worker() -> None:
+            from octopus.agent.ollama_agent import list_local_ollama_models
+
+            models = list_local_ollama_models(self.workspace.config.ollama_url)
+            self.bridge.ai_models_loaded.emit(models)
+
+        Thread(target=_worker, daemon=True).start()
+
+    @Slot(list)
+    def _on_ai_models_loaded(self, models: list) -> None:
+        if not models:
+            self._append_stream("WARN", "No local Ollama models detected (is Ollama running?)")
+            return
+        current = self._ai_model_combo.currentText().strip() or self.workspace.config.ollama_model
+        self._ai_model_combo.blockSignals(True)
+        self._ai_model_combo.clear()
+        ordered = [current] + [m for m in models if m != current] if current in models else [current, *models]
+        for m in ordered:
+            self._ai_model_combo.addItem(m)
+        self._ai_model_combo.setCurrentText(current)
+        self._ai_model_combo.blockSignals(False)
+        self._append_stream("AI", f"Ollama models loaded: {', '.join(models[:6])}")
+
+    def _reset_ai_chat(self) -> None:
+        if self.workspace.ollama_agent is not None:
+            self.workspace.ollama_agent.reset()
+        self._ai_chat_log.clear()
+        self._ai_chat_log.appendPlainText("[SYSTEM] Started a fresh conversation with Octopus AI.")
+
+    @Slot(bool, str)
+    def _on_ai_status_changed(self, busy: bool, status: str) -> None:
+        self._btn_ai_send.setEnabled(not busy)
+        self._btn_top_ask_ai.setEnabled(not busy)
+        self._btn_ai_send.setText("THINKING..." if busy else "ASK OCTOPUS AI")
+        self._btn_top_ask_ai.setText("THINKING..." if busy else "ASK AI")
+        model = self._ai_model_combo.currentText().strip() or self.workspace.config.ollama_model
+        self._lbl_ai_status.setText(
+            f"● {status.upper()}" if busy else f"● READY · MODEL: {model} @ {self.workspace.config.ollama_url}"
+        )
+
+    @Slot(str, str)
+    def _on_ai_tool_event(self, tool_name: str, summary: str) -> None:
+        label = f"{tool_name} ({summary})" if summary else tool_name
+        self._ai_chat_log.appendPlainText(f"  [OCTOPUS HUD] -> {label}")
+
+    @Slot(str, str)
+    def _on_ai_response_ready(self, model: str, reply: str) -> None:
+        self._ai_chat_log.appendPlainText(f"{model}: {reply}")
+
+    @Slot(str)
+    def _on_ai_error_ready(self, err: str) -> None:
+        self._ai_chat_log.appendPlainText(f"[ERROR] {err}")
 
     def _run_query(self, query: str) -> None:
         if not self.workspace.primary_browsers:

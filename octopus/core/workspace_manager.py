@@ -9,6 +9,8 @@ from octopus.core.models import ClassicBrowserInfo, HudSettings, WindowMode
 from octopus.core.storage import StateStore
 
 if TYPE_CHECKING:
+    from octopus.agent.ollama_agent import OllamaOctopusAgent
+    from octopus.bridge.qt_bridge import GuiCommandBridge
     from octopus.ui.browser_window import BrowserWindow
     from octopus.ui.chatgpt_window import ChatGptWindow
     from octopus.ui.commander_window import CommanderWindow
@@ -49,6 +51,7 @@ class WorkspaceManager:
         self.primary_browsers: list[BrowserWindow] = []
         self.extra_browsers: list[BrowserWindow] = []
         self.designer_drafts: list[BrowserWindow] = []
+        self.ollama_agent: OllamaOctopusAgent | None = None
 
         self.url_templates: list[str] = []
         self.geometries: list[str] = []
@@ -96,3 +99,24 @@ class WorkspaceManager:
                 ClassicBrowserInfo(index=idx, title=title, url=url, frozen=frozen)
             )
         return snapshots
+
+    def get_ollama_agent(self, bridge: GuiCommandBridge) -> OllamaOctopusAgent:
+        """Lazily create and return the shared local Ollama agent bound to GuiCommandBridge."""
+        if self.ollama_agent is None:
+            from octopus.agent.ollama_agent import OllamaOctopusAgent
+
+            self.ollama_agent = OllamaOctopusAgent(
+                model=self.config.ollama_model,
+                ollama_url=self.config.ollama_url,
+                bridge=bridge,
+            )
+        return self.ollama_agent
+
+    def ask_ai(self, query: str, bridge: GuiCommandBridge) -> None:
+        """Dispatch a natural-language query to the local Ollama model in the background."""
+        cleaned = query.strip()
+        if not cleaned:
+            return
+        self.store.add_search_query(cleaned, mode="ollama_ai")
+        agent = self.get_ollama_agent(bridge)
+        agent.ask_in_background(cleaned, bridge)

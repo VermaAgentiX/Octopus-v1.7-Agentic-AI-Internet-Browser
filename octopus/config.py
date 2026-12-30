@@ -39,6 +39,8 @@ class OctopusConfig:
     web_host: str = "127.0.0.1"
     web_port: int = int(os.environ.get("OCTOPUS_WEB_PORT", "8766"))
     mcp_auth_token: str | None = os.environ.get("OCTOPUS_MCP_TOKEN") or None
+    ollama_url: str = os.environ.get("OCTOPUS_OLLAMA_URL", "http://127.0.0.1:11434")
+    ollama_model: str = os.environ.get("OCTOPUS_OLLAMA_MODEL", "qwen2.5:7b")
     command_timeout_sec: float = float(os.environ.get("OCTOPUS_CMD_TIMEOUT", "15.0"))
     commander_reserved_height: int = 90
     app_icon_path: str = str(IMAGES_DIR / "Designer 128.ico")

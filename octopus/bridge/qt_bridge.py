@@ -32,6 +32,11 @@ class GuiCommandBridge(QObject):
     theme_changed = Signal(str)
     notification_requested = Signal(str, str, str, int)
     settings_changed = Signal(dict)
+    ai_status_changed = Signal(bool, str)
+    ai_tool_event = Signal(str, str)
+    ai_response_ready = Signal(str, str)
+    ai_error_ready = Signal(str)
+    ai_models_loaded = Signal(list)
 
     def __init__(self, parent: QObject | None = None) -> None:
         super().__init__(parent)

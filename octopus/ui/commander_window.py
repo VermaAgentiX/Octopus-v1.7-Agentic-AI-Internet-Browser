@@ -123,6 +123,8 @@ class CommanderWindow(QMainWindow):
 
         self.bridge.voice_text_ready.connect(self._on_voice_text)
         self.bridge.explore_urls_ready.connect(self._on_explore_urls)
+        self.bridge.ai_status_changed.connect(self._on_ai_status_changed)
+        self.bridge.ai_error_ready.connect(self._on_ai_error)
         self.viz_manager.visualizations_changed.connect(self._refresh_viz_menu)
         self.bridge.mcp_status_changed.connect(self._on_mcp_status_changed)
 
@@ -246,7 +248,7 @@ class CommanderWindow(QMainWindow):
         row.addWidget(badge)
 
         self._search_edit = QLineEdit(central)
-        self._search_edit.setPlaceholderText("Broadcast search across workspace or Enter...")
+        self._search_edit.setPlaceholderText("Ask Qwen2.5 7B AI or search across workspace...")
         self._search_edit.setStyleSheet(
             """
             QLineEdit {
@@ -261,7 +263,7 @@ class CommanderWindow(QMainWindow):
             QLineEdit:focus { border: 1px solid #00E5FF; }
             """
         )
-        self._search_edit.returnPressed.connect(self.search)
+        self._search_edit.returnPressed.connect(self._on_return_pressed)
         self._search_edit.textChanged.connect(self.adjust_window_size)
         row.addWidget(self._search_edit, 1)
 
@@ -271,6 +273,31 @@ class CommanderWindow(QMainWindow):
             "font-size: 10.5px; font-weight: bold; }"
             "QPushButton:hover { border-color: #00FFD1; color: #00FFD1; }"
         )
+        ai_btn_css = (
+            "QPushButton { background-color: #072926; color: #00FFD1; border: 1px solid #00FFD1; "
+            "border-radius: 6px; padding: 6px 10px; font-family: 'Cascadia Mono', Consolas, monospace; "
+            "font-size: 10.5px; font-weight: bold; }"
+            "QPushButton:hover { background-color: #0B3A35; }"
+            "QPushButton:checked { background-color: #00FFD1; color: #061019; }"
+            "QPushButton:disabled { opacity: 0.55; }"
+        )
+
+        self._btn_ai = QPushButton("ASK AI", central)
+        self._btn_ai.setStyleSheet(ai_btn_css)
+        self._btn_ai.setToolTip("Ask local Qwen2.5 7B (Ollama) to show info using Octopus HUDs")
+        self._btn_ai.clicked.connect(self.ask_ai)
+        row.addWidget(self._btn_ai)
+
+        self._btn_ai_mode = QPushButton("AI ON", central)
+        self._btn_ai_mode.setCheckable(True)
+        self._btn_ai_mode.setChecked(not bool(self.workspace.primary_browsers))
+        self._btn_ai_mode.setStyleSheet(ai_btn_css)
+        self._btn_ai_mode.setToolTip("When ON, pressing Enter sends your prompt to Qwen2.5 7B AI")
+        self._btn_ai_mode.toggled.connect(
+            lambda checked: self._btn_ai_mode.setText("AI ON" if checked else "AI OFF")
+        )
+        self._btn_ai_mode.setText("AI ON" if self._btn_ai_mode.isChecked() else "AI OFF")
+        row.addWidget(self._btn_ai_mode)
 
         btn_mic = QPushButton("MIC", central)
         btn_mic.setStyleSheet(btn_css)
@@ -399,9 +426,9 @@ class CommanderWindow(QMainWindow):
         avail = QApplication.primaryScreen().availableGeometry() if QApplication.primaryScreen() else None
         max_w = (avail.width() - 40) if avail else 1200
         text_width = (
-            self._search_edit.fontMetrics().boundingRect(self._search_edit.text()).width() + 420
+            self._search_edit.fontMetrics().boundingRect(self._search_edit.text()).width() + 560
         )
-        new_width = min(max_w, max(760, text_width))
+        new_width = min(max_w, max(880, text_width))
         self.setFixedSize(new_width, 78)
         self.center_window()
 
@@ -498,6 +525,41 @@ class CommanderWindow(QMainWindow):
         urls = [obj.current_url() for obj in self.workspace.primary_browsers]
         if urls:
             self.workspace.store.save_last_urls(urls)
+
+    def _on_return_pressed(self) -> None:
+        if self._btn_ai_mode.isChecked():
+            self.ask_ai()
+        else:
+            self.search()
+
+    def ask_ai(self) -> None:
+        query = self._search_edit.text().strip()
+        if not query:
+            self._search_edit.setPlaceholderText("Ask Qwen2.5 7B anything...")
+            return
+        if query.lower() == "close":
+            QApplication.exit()
+            return
+        self.workspace.ask_ai(query, self.bridge)
+        self.refresher()
+
+    @Slot(bool, str)
+    def _on_ai_status_changed(self, busy: bool, status: str) -> None:
+        self._btn_ai.setEnabled(not busy)
+        self._btn_ai.setText("THINKING..." if busy else "ASK AI")
+        if busy:
+            self._search_edit.setPlaceholderText(f"◈ {status}")
+        else:
+            self._search_edit.setPlaceholderText("Ask Qwen2.5 7B AI or search across workspace...")
+
+    @Slot(str)
+    def _on_ai_error(self, error_text: str) -> None:
+        self.bridge.notification_requested.emit(
+            "OLLAMA AI ERROR",
+            error_text[:220],
+            "error",
+            5500,
+        )
 
     def search(self) -> None:
         from urllib.parse import quote_plus
