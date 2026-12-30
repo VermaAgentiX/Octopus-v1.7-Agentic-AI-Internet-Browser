@@ -73,7 +73,14 @@ class DataValidator:
             return self._validate_images(block)
         if btype == "text":
             text = str(block.get("text") or block.get("summary") or "").strip()
-            return ValidationResult(valid=bool(text), normalized={"type": "text", "title": str(block.get("title") or ""), "text": text})
+            out_txt: dict[str, Any] = {"type": "text", "title": str(block.get("title") or ""), "text": text}
+            if isinstance(block.get("sections"), list):
+                out_txt["sections"] = list(block["sections"])
+            if isinstance(block.get("findings"), list):
+                out_txt["findings"] = list(block["findings"])
+            if isinstance(block.get("sources"), list):
+                out_txt["sources"] = list(block["sources"])
+            return ValidationResult(valid=bool(text or out_txt.get("sections")), normalized=out_txt)
         if btype in ALL_VIZ_TYPES:
             try:
                 content = dict(block)
@@ -183,8 +190,8 @@ class DataValidator:
                 {
                     "title": str(item.get("title") or url),
                     "url": url,
-                    "snippet": str(item.get("snippet") or ""),
-                    "source": str(item.get("source") or urlparse(url).netloc),
+                    "snippet": str(item.get("snippet") or item.get("excerpt") or ""),
+                    "source": str(item.get("source") or item.get("source_name") or urlparse(url).netloc.replace("www.", "")),
                     "credibility": str(item.get("credibility") or "web"),
                     "verified": bool(item.get("verified", False)),
                 }

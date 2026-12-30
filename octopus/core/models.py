@@ -132,18 +132,72 @@ class InfoSection(BaseModel):
     heading: str
     body_markdown: str = ""
     bullets: list[str] = Field(default_factory=list)
+    source_url: str | None = None
+    source_name: str | None = None
+
+    @field_validator("source_url")
+    @classmethod
+    def check_source_url(cls, v: str | None) -> str | None:
+        if v is None or not str(v).strip():
+            return None
+        return _validate_http_url(v)
 
 
 class FactItem(BaseModel):
     model_config = ConfigDict(extra="allow")
     label: str
     value: str
+    source_url: str | None = None
+    source_name: str | None = None
+
+    @field_validator("source_url")
+    @classmethod
+    def check_source_url(cls, v: str | None) -> str | None:
+        if v is None or not str(v).strip():
+            return None
+        return _validate_http_url(v)
 
 
 class SourceLink(BaseModel):
     model_config = ConfigDict(extra="allow")
+    source_id: str | None = None
     title: str
     url: str
+    source: str | None = None
+    snippet: str = ""
+    credibility: Literal["official", "encyclopedia", "news", "web"] = "web"
+    verified: bool = False
+    retrieved_at: str | None = None
+    claim_ref: str | None = None
+
+    @model_validator(mode="before")
+    @classmethod
+    def _coerce_source_fields(cls, data: Any) -> Any:
+        if not isinstance(data, dict):
+            return data
+        out = dict(data)
+        if not out.get("source_id") and out.get("id"):
+            out["source_id"] = str(out["id"])
+        if not out.get("url") and out.get("source_url"):
+            out["url"] = str(out["source_url"])
+        if not out.get("source") and out.get("source_name"):
+            out["source"] = str(out["source_name"])
+        if not out.get("snippet") and out.get("excerpt"):
+            out["snippet"] = str(out["excerpt"])
+        url = str(out.get("url") or "").strip()
+        if not out.get("source") and url:
+            from urllib.parse import urlparse
+
+            host = urlparse(url).netloc.replace("www.", "")
+            if host:
+                out["source"] = host
+        if not out.get("title"):
+            out["title"] = str(out.get("source") or url or "Source")
+        cred = str(out.get("credibility") or "web").lower()
+        if cred not in {"official", "encyclopedia", "news", "web"}:
+            cred = "web"
+        out["credibility"] = cred
+        return out
 
     @field_validator("url")
     @classmethod
@@ -209,6 +263,7 @@ class DashboardPayload(BaseModel):
     subtitle: str | None = None
     kpis: list[KpiItem] = Field(default_factory=list)
     widgets: list[DashboardWidget] = Field(default_factory=list)
+    sources: list[SourceLink] = Field(default_factory=list)
 
 
 class ChartSeries(BaseModel):
@@ -226,6 +281,7 @@ class ChartPayload(BaseModel):
     y_label: str | None = None
     series: list[ChartSeries] = Field(default_factory=list)
     layout_options: dict[str, Any] = Field(default_factory=dict)
+    sources: list[SourceLink] = Field(default_factory=list)
 
 
 class ComparisonEntity(BaseModel):
@@ -234,6 +290,14 @@ class ComparisonEntity(BaseModel):
     name: str
     badge: str | None = None
     subtitle: str | None = None
+    source_url: str | None = None
+
+    @field_validator("source_url")
+    @classmethod
+    def check_source_url(cls, v: str | None) -> str | None:
+        if v is None or not str(v).strip():
+            return None
+        return _validate_http_url(v)
 
 
 class ComparisonCriterion(BaseModel):
@@ -250,6 +314,7 @@ class ComparisonPayload(BaseModel):
     criteria: list[ComparisonCriterion] = Field(default_factory=list)
     values: dict[str, dict[str, Any]] = Field(default_factory=dict)
     verdict: str | None = None
+    sources: list[SourceLink] = Field(default_factory=list)
 
 
 class DiagramPayload(BaseModel):
@@ -257,6 +322,7 @@ class DiagramPayload(BaseModel):
     diagram_type: Literal["flowchart", "sequence", "architecture", "class", "state", "er"] = "flowchart"
     mermaid_code: str
     caption: str | None = None
+    sources: list[SourceLink] = Field(default_factory=list)
 
 
 class GraphNode(BaseModel):
@@ -272,7 +338,16 @@ class GraphNode(BaseModel):
     level: int = Field(default=1, ge=1, le=3)
     expanded: bool | None = None
     dimension_id: str | None = None
+    source_url: str | None = None
+    source_name: str | None = None
     metadata: dict[str, Any] = Field(default_factory=dict)
+
+    @field_validator("source_url")
+    @classmethod
+    def check_source_url(cls, v: str | None) -> str | None:
+        if v is None or not str(v).strip():
+            return None
+        return _validate_http_url(v)
 
     @model_validator(mode="before")
     @classmethod
@@ -315,6 +390,7 @@ class KnowledgeGraphPayload(BaseModel):
     ] = "auto"
     density_mode: Literal["auto", "overview", "clustered", "full"] = "auto"
     initial_expanded_clusters: list[str] = Field(default_factory=list)
+    sources: list[SourceLink] = Field(default_factory=list)
 
 
 class TimelineEvent(BaseModel):
@@ -326,6 +402,15 @@ class TimelineEvent(BaseModel):
     category: str | None = None
     details: str | None = None
     media_url: str | None = None
+    source_url: str | None = None
+    source_name: str | None = None
+
+    @field_validator("source_url")
+    @classmethod
+    def check_source_url(cls, v: str | None) -> str | None:
+        if v is None or not str(v).strip():
+            return None
+        return _validate_http_url(v)
 
     @model_validator(mode="before")
     @classmethod
@@ -354,6 +439,7 @@ class TimelinePayload(BaseModel):
     model_config = ConfigDict(extra="allow")
     events: list[TimelineEvent] = Field(default_factory=list)
     orientation: Literal["vertical", "horizontal"] = "vertical"
+    sources: list[SourceLink] = Field(default_factory=list)
 
 
 class CodeFileItem(BaseModel):
@@ -369,6 +455,7 @@ class CodePayload(BaseModel):
     model_config = ConfigDict(extra="allow")
     files: list[CodeFileItem] = Field(default_factory=list)
     active_file: str | None = None
+    sources: list[SourceLink] = Field(default_factory=list)
 
 
 class GalleryImageItem(BaseModel):
@@ -395,6 +482,7 @@ class ImageGalleryPayload(BaseModel):
     model_config = ConfigDict(extra="allow")
     images: list[GalleryImageItem] = Field(default_factory=list)
     columns: int = Field(default=3, ge=1, le=6)
+    sources: list[SourceLink] = Field(default_factory=list)
 
 
 class WebpagePayload(BaseModel):
@@ -402,6 +490,10 @@ class WebpagePayload(BaseModel):
     url: str
     zoom: float = Field(default=0.85, ge=0.25, le=3.0)
     pinned: bool = False
+    originating_hud_id: str | None = None
+    originating_hud_title: str | None = None
+    research_session_id: str | None = None
+    source_id: str | None = None
 
     @field_validator("url")
     @classmethod
@@ -415,6 +507,7 @@ class ResearchResultItem(BaseModel):
     url: str
     snippet: str = ""
     source: str | None = None
+    credibility: Literal["official", "encyclopedia", "news", "web"] = "web"
     confidence: float | None = Field(default=None, ge=0.0, le=1.0)
     verified: bool | None = None
 
@@ -430,6 +523,15 @@ class ResearchFindingItem(BaseModel):
     status: Literal["verified", "probable", "unverified", "disputed"] = "verified"
     confidence: float | None = Field(default=None, ge=0.0, le=1.0)
     evidence: str | None = None
+    source_url: str | None = None
+    source_name: str | None = None
+
+    @field_validator("source_url")
+    @classmethod
+    def check_source_url(cls, v: str | None) -> str | None:
+        if v is None or not str(v).strip():
+            return None
+        return _validate_http_url(v)
 
 
 class ResearchPayload(BaseModel):
@@ -438,6 +540,7 @@ class ResearchPayload(BaseModel):
     summary: str = ""
     findings: list[ResearchFindingItem] = Field(default_factory=list)
     results: list[ResearchResultItem] = Field(default_factory=list)
+    sources: list[SourceLink] = Field(default_factory=list)
     related_topics: list[str] = Field(default_factory=list)
     overall_confidence: float | None = Field(default=None, ge=0.0, le=1.0)
 
@@ -1381,6 +1484,7 @@ class PresentVisualizationRequest(BaseModel):
     sources: list[SourceLink] = Field(default_factory=list)
     interactions: dict[str, Any] = Field(default_factory=dict)
     viz_id: str | None = None
+    research_session_id: str | None = None
     geometry: WindowGeometry | None = None
     window_mode: WindowMode | None = None
     replace_existing: bool = False
@@ -1430,6 +1534,27 @@ _VIZ_PAYLOAD_MODELS: dict[str, type[BaseModel]] = {
 }
 
 
+def _merge_source_lists(*groups: list[Any]) -> list[dict[str, Any]]:
+    """Normalize and deduplicate SourceLink items by URL across source lists."""
+    seen: set[str] = set()
+    out: list[dict[str, Any]] = []
+    for grp in groups:
+        for raw in grp or []:
+            try:
+                item = raw if isinstance(raw, SourceLink) else SourceLink.model_validate(raw)
+            except Exception:
+                continue
+            key = item.url.rstrip("/").lower()
+            if key in seen:
+                continue
+            seen.add(key)
+            out.append(item.model_dump())
+    return out
+
+
+_SOURCE_SUPPORTED_VIZ_TYPES = frozenset(ALL_VIZ_TYPES) - {"webpage", "circular_scanner", "custom_hud"}
+
+
 def validate_viz_payload(
     viz_type: VizType,
     raw_content: dict[str, Any],
@@ -1441,13 +1566,35 @@ def validate_viz_payload(
     """Normalize and validate structured presentation content against the target VizType schema."""
     merged = dict(raw_content or {})
 
-    if extra_sources:
-        source_dicts = [s.model_dump() for s in extra_sources]
-        if viz_type == "information" and not merged.get("sources"):
-            merged["sources"] = source_dicts
-        elif viz_type == "research" and not merged.get("results"):
+    if extra_sources or merged.get("sources"):
+        combined = _merge_source_lists(
+            list(merged.get("sources") or []),
+            list(extra_sources or []),
+        )
+        if viz_type in _SOURCE_SUPPORTED_VIZ_TYPES:
+            merged["sources"] = combined
+        if viz_type == "research" and not merged.get("results") and combined:
             merged["results"] = [
-                {"title": s["title"], "url": s["url"], "verified": True} for s in source_dicts
+                {
+                    "title": s["title"],
+                    "url": s["url"],
+                    "source": s.get("source"),
+                    "snippet": s.get("snippet", ""),
+                    "credibility": s.get("credibility", "web"),
+                    "verified": bool(s.get("verified", True)),
+                }
+                for s in combined
+            ]
+        elif viz_type == "document_viewer" and not merged.get("citations") and combined:
+            merged["citations"] = [
+                {
+                    "id": f"cit-{i + 1}",
+                    "label": str(i + 1),
+                    "source": s.get("title") or s.get("source") or s["url"],
+                    "url": s["url"],
+                    "quote": s.get("snippet", ""),
+                }
+                for i, s in enumerate(combined)
             ]
 
     if extra_components:
@@ -1479,10 +1626,77 @@ def validate_viz_payload(
 
     if interactions and "pinned" in interactions and "pinned" not in merged:
         merged["pinned"] = bool(interactions["pinned"])
+    if interactions and interactions.get("research_session_id") and "research_session_id" not in merged:
+        merged["research_session_id"] = str(interactions["research_session_id"])
 
     model_cls = _VIZ_PAYLOAD_MODELS[viz_type]
     validated = model_cls.model_validate(merged)
     return validated.model_dump()
+
+
+BrowserInstanceState = Literal["active", "hidden", "closed", "unavailable"]
+
+
+class SourceClickEvent(BaseModel):
+    """Normalized source-link click event routed to a HUD-scoped browser instance."""
+
+    model_config = ConfigDict(extra="allow")
+    source_id: str = ""
+    originating_hud_id: str
+    research_session_id: str = "default"
+    source_url: str
+    source_title: str = ""
+    originating_hud_title: str = ""
+
+    @field_validator("source_url")
+    @classmethod
+    def _check_source_url(cls, v: str) -> str:
+        return _validate_http_url(v)
+
+    @field_validator("originating_hud_id")
+    @classmethod
+    def _check_hud_id(cls, v: str) -> str:
+        cleaned = (v or "").strip()
+        if not cleaned:
+            raise ValueError("originating_hud_id cannot be empty.")
+        return cleaned
+
+    @field_validator("research_session_id")
+    @classmethod
+    def _norm_session_id(cls, v: str) -> str:
+        return (v or "default").strip() or "default"
+
+
+class BrowserTabRecord(BaseModel):
+    """Tracks a single tab inside a HUD-scoped Multi-Search Browser instance."""
+
+    model_config = ConfigDict(extra="allow")
+    tab_id: str
+    browser_id: str
+    source_id: str = ""
+    source_url: str = ""
+    current_url: str = ""
+    title: str = ""
+    is_active: bool = False
+    created_at: str = ""
+    last_used_at: str = ""
+
+
+class BrowserInstanceRecord(BaseModel):
+    """Persistent registry entry linking an originating HUD to its dedicated browser instance."""
+
+    model_config = ConfigDict(extra="allow")
+    browser_id: str
+    originating_hud_id: str
+    originating_hud_title: str = ""
+    research_session_id: str = "default"
+    source_ids: list[str] = Field(default_factory=list)
+    tab_ids: list[str] = Field(default_factory=list)
+    active_tab_id: str = ""
+    tabs: list[BrowserTabRecord] = Field(default_factory=list)
+    created_at: str = ""
+    last_used_at: str = ""
+    instance_state: BrowserInstanceState = "active"
 
 
 class VisualizationRecord(BaseModel):
@@ -1493,6 +1707,7 @@ class VisualizationRecord(BaseModel):
     title: str
     window_mode: WindowMode
     geometry: WindowGeometry
+    research_session_id: str = "default"
     auto_placed: bool = True
     pinned: bool = False
     click_through: bool = False

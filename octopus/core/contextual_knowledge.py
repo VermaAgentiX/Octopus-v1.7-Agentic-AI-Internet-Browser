@@ -1952,6 +1952,33 @@ class KnowledgeBriefingGenerator:
             },
         )
 
+    @staticmethod
+    def _format_sources(sources: list[dict[str, Any]] | None) -> list[dict[str, Any]]:
+        out: list[dict[str, Any]] = []
+        seen: set[str] = set()
+        for s in sources or []:
+            if not isinstance(s, dict):
+                continue
+            url = str(s.get("url") or s.get("source_url") or "").strip()
+            if not url.lower().startswith(("http://", "https://")):
+                continue
+            key = url.rstrip("/").lower()
+            if key in seen:
+                continue
+            seen.add(key)
+            out.append(
+                {
+                    "source_id": str(s.get("source_id") or s.get("id") or f"source_{len(out) + 1:03d}"),
+                    "title": str(s.get("title") or s.get("source_name") or s.get("source") or url),
+                    "url": url,
+                    "source": str(s.get("source") or s.get("source_name") or ""),
+                    "snippet": str(s.get("snippet") or s.get("excerpt") or ""),
+                    "credibility": str(s.get("credibility") or "web"),
+                    "verified": bool(s.get("verified", True)),
+                }
+            )
+        return out
+
     def build_hud_plan(
         self,
         *,
@@ -1964,6 +1991,7 @@ class KnowledgeBriefingGenerator:
         covered_dims: set[str] = set()
         dims = plan.dimensions
         prefix = plan.plan_id
+        formatted_sources = self._format_sources(sources)
 
         # 1. Primary Overview + Core Textual Dimensions HUD (information)
         ov = next((d for d in dims if d.dimension_id == "definition"), dims[0] if dims else None)
@@ -2022,11 +2050,7 @@ class KnowledgeBriefingGenerator:
                     "knowledge_dimensions": dim_cards,
                     "next_questions": next_qs[:5],
                     "tags": [plan.domain.lower().replace(" ", "-"), plan.subject.lower()],
-                    "sources": [
-                        {"title": str(s.get("title") or "Source"), "url": str(s.get("url") or "")}
-                        for s in (sources or [])[:4]
-                        if str(s.get("url") or "").startswith(("http://", "https://"))
-                    ],
+                    "sources": formatted_sources[:5],
                 },
             }
         )
@@ -2101,13 +2125,24 @@ class KnowledgeBriefingGenerator:
                 z_idx += 1
 
         # 5. Evidence & Research HUD when verified web sources are attached
-        if sources and len(panels) < max_huds:
+        if formatted_sources and len(panels) < max_huds:
+            lead_src = formatted_sources[0]
             findings = [
                 {
                     "claim": d.content.level_1_overview[:220],
                     "status": "verified" if d.verification_status == "VERIFIED" else "probable",
                     "confidence": d.confidence,
                     "evidence": d.supporting_evidence[0].source_name if d.supporting_evidence else "Domain knowledge + search",
+                    "source_url": (
+                        d.supporting_evidence[0].source_url
+                        if d.supporting_evidence and d.supporting_evidence[0].source_url
+                        else lead_src["url"]
+                    ),
+                    "source_name": (
+                        d.supporting_evidence[0].source_name
+                        if d.supporting_evidence and d.supporting_evidence[0].source_name
+                        else lead_src["title"]
+                    ),
                 }
                 for d in dims[:4]
                 if d.content.level_1_overview
@@ -2123,27 +2158,33 @@ class KnowledgeBriefingGenerator:
                         "query": plan.query,
                         "summary": f"Evidence and citations gathered for {plan.subject} ({plan.domain}).",
                         "findings": findings,
-                        "results": [
-                            {
-                                "title": str(s.get("title") or "Source"),
-                                "url": str(s.get("url") or ""),
-                                "snippet": str(s.get("snippet") or ""),
-                                "source": str(s.get("source") or ""),
-                                "verified": bool(s.get("verified", True)),
-                            }
-                            for s in sources[:5]
-                            if str(s.get("url") or "").startswith(("http://", "https://"))
-                        ],
+                        "results": formatted_sources[:5],
+                        "sources": formatted_sources[:5],
                         "related_topics": list((plan.briefing.layer_6_continuation.get("related_topics") if plan.briefing else []) or [])[:5],
                     },
                 }
             )
 
+        if formatted_sources:
+            for p in panels:
+                if isinstance(p.get("content"), dict) and not p["content"].get("sources"):
+                    p["content"]["sources"] = formatted_sources[:5]
+        for p in panels:
+            if isinstance(p.get("content"), dict):
+                p["content"].setdefault("research_session_id", plan.session_id)
+
         return {
             "title": f"{plan.subject} — Spatial Knowledge Exploration",
             "plan_summary": f"Multi-HUD {plan.domain} briefing across {len(panels)} complementary perspectives.",
             "layout": "spatial",
-            "interactions": {"disable_auto_visuals": False, "user_request": plan.query, "plan_id": plan.plan_id},
+            "research_session_id": plan.session_id,
+            "sources": formatted_sources[:5],
+            "interactions": {
+                "disable_auto_visuals": False,
+                "user_request": plan.query,
+                "plan_id": plan.plan_id,
+                "research_session_id": plan.session_id,
+            },
             "panels": panels,
         }
 
@@ -2288,10 +2329,12 @@ class ContextualKnowledgeEngine:
         else:
             # Focused query -> 1 concise HUD without unnecessary multi-HUD workspace
             ov = ordered_dims[0] if ordered_dims else None
+            focused_sources = self.briefing_generator._format_sources(retrieved_sources)[:5]
             plan.hud_plan = {
                 "title": subject,
                 "plan_summary": f"Focused answer for '{query}'.",
                 "layout": "spatial",
+                "sources": focused_sources,
                 "panels": [
                     {
                         "viz_id": f"{pid}-focused",
@@ -2302,6 +2345,7 @@ class ContextualKnowledgeEngine:
                         "content": {
                             "summary": ov.content.level_1_overview if ov else query,
                             "tags": [primary_domain.lower().replace(" ", "-"), "focused"],
+                            "sources": focused_sources,
                         },
                     }
                 ],
@@ -2443,12 +2487,23 @@ class ContextualKnowledgeEngine:
             if dim.content.examples:
                 sections.append({"heading": "Practical Examples", "bullets": dim.content.examples})
 
+            dim_sources = [
+                {
+                    "title": ev.source_name or "Source",
+                    "url": ev.source_url,
+                    "source": ev.source_name,
+                    "snippet": ev.excerpt,
+                    "verified": dim.verification_status == "VERIFIED",
+                }
+                for ev in dim.supporting_evidence
+                if ev.source_url and ev.source_url.startswith(("http://", "https://"))
+            ]
             hud_payload = {
                 "viz_id": f"{plan.plan_id}-dim-{dim.dimension_id}",
                 "viz_type": dim.suitable_visualization if dim.information_content and dim.suitable_visualization != "information" else "information",
                 "title": f"{plan.subject} // {dim.title} (L{target_lvl})",
                 "content": (
-                    copy.deepcopy(dim.information_content)
+                    {**copy.deepcopy(dim.information_content), **({"sources": dim_sources} if dim_sources and not dim.information_content.get("sources") else {})}
                     if dim.information_content and dim.suitable_visualization != "information"
                     else {
                         "plan_id": plan.plan_id,
@@ -2460,6 +2515,7 @@ class ContextualKnowledgeEngine:
                             {"label": "Priority", "value": dim.priority},
                             {"label": "Verification", "value": dim.verification_status},
                         ],
+                        "sources": dim_sources,
                         "tags": [dim.dimension_id, f"level-{target_lvl}", plan.domain.lower()],
                     }
                 ),

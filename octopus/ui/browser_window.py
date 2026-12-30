@@ -3,9 +3,12 @@
 from __future__ import annotations
 
 import os
+import uuid
 import webbrowser
+from dataclasses import dataclass
 from types import SimpleNamespace
-from typing import TYPE_CHECKING, Optional
+from typing import TYPE_CHECKING, Any, Optional
+from urllib.parse import urlparse
 
 from PySide6.QtCore import QEasingCurve, QEvent, QPoint, QPropertyAnimation, QRect, QTimer, QUrl, Qt, Signal
 from PySide6.QtGui import QColor, QCursor, QIcon, QKeySequence, QMouseEvent, QShortcut
@@ -20,30 +23,101 @@ from PySide6.QtWidgets import (
     QMainWindow,
     QMenu,
     QPushButton,
+    QTabWidget,
     QToolButton,
     QVBoxLayout,
     QWidget,
 )
 
 from octopus.config import IMAGES_DIR
-from octopus.core.models import HudSettings
+from octopus.core.models import BrowserTabRecord, HudSettings
+from octopus.core.storage import utc_now_iso
 from octopus.viz.viz_window import _HoloGlassCanvas
 
 if TYPE_CHECKING:
     from octopus.core.workspace_manager import WorkspaceManager
 
 
+class _RedirectPopupPage(QWebEnginePage):
+    """Captures target=_blank link requests and redirects them back into BrowserWindow."""
+
+    def __init__(self, profile: QWebEngineProfile, on_url, parent=None) -> None:
+        super().__init__(profile, parent)
+        self._on_url = on_url
+
+    def acceptNavigationRequest(self, url: QUrl, nav_type, is_main_frame: bool) -> bool:
+        url_str = url.toString()
+        if url.scheme().lower() in {"http", "https"} and url_str:
+            self._on_url(url_str)
+        self.deleteLater()
+        return False
+
+
 class _CleanWebPage(QWebEnginePage):
-    """WebEnginePage with suppressed noisy JS console spam and clean dark background."""
+    """WebEnginePage with suppressed noisy JS console spam and in-HUD popup redirection."""
+
+    def __init__(self, profile: QWebEngineProfile, parent=None, on_popup_url=None) -> None:
+        super().__init__(profile, parent)
+        self._on_popup_url = on_popup_url
+        self._redirect_pages: list[_RedirectPopupPage] = []
+
+    def createWindow(self, win_type):
+        if self._on_popup_url is not None:
+            page = _RedirectPopupPage(self.profile(), self._on_popup_url, self)
+            self._redirect_pages = self._redirect_pages[-4:] + [page]
+            return page
+        return super().createWindow(win_type)
 
     def javaScriptConsoleMessage(self, level, message, lineNumber, sourceId) -> None:
         return
 
 
+def _norm_tab_url(url: str) -> str:
+    text = (url or "").strip()
+    if not text:
+        return ""
+    parsed = urlparse(text)
+    if not parsed.scheme or not parsed.netloc:
+        return text.rstrip("/").lower()
+    path = (parsed.path or "").rstrip("/")
+    query = f"?{parsed.query}" if parsed.query else ""
+    return f"{parsed.scheme.lower()}://{parsed.netloc.lower()}{path}{query}"
+
+
+@dataclass
+class _BrowserTabEntry:
+    tab_id: str
+    web_view: QWebEngineView
+    page: _CleanWebPage
+    source_id: str = ""
+    source_url: str = ""
+    current_url: str = ""
+    title: str = "New Tab"
+    created_at: str = ""
+    last_used_at: str = ""
+
+    def to_record(self, browser_id: str, *, is_active: bool) -> BrowserTabRecord:
+        return BrowserTabRecord(
+            tab_id=self.tab_id,
+            browser_id=browser_id,
+            source_id=self.source_id,
+            source_url=self.source_url,
+            current_url=self.current_url or self.source_url,
+            title=self.title,
+            is_active=is_active,
+            created_at=self.created_at,
+            last_used_at=self.last_used_at,
+        )
+
+
 class BrowserWindow(QMainWindow):
-    """Frameless translucent J.A.R.V.I.S. Web HUD supporting multi-search, show_webpage, and layout drafting."""
+    """Frameless translucent J.A.R.V.I.S. multi-tab Web HUD supporting HUD-scoped routing & multi-search."""
 
     closed_with_id = Signal(str)
+    url_navigated = Signal(str, str)   # viz_id, url
+    title_synced = Signal(str, str)    # viz_id, page_title
+    tabs_changed = Signal(str)         # browser_id
+    state_changed = Signal(str, str)   # browser_id, instance_state
 
     _RESIZE_MARGIN = 8
 
@@ -52,10 +126,24 @@ class BrowserWindow(QMainWindow):
         workspace: WorkspaceManager,
         viz_id: str | None = None,
         parent=None,
+        *,
+        browser_id: str | None = None,
+        originating_hud_id: str = "",
+        originating_hud_title: str = "",
+        research_session_id: str = "default",
     ) -> None:
         super().__init__(parent)
         self.workspace = workspace
-        self.viz_id = viz_id
+        self.browser_id = (browser_id or viz_id or f"browser-{uuid.uuid4().hex[:8]}").strip()
+        self.viz_id = viz_id or self.browser_id
+        self.originating_hud_id = (originating_hud_id or "").strip()
+        self.originating_hud_title = (originating_hud_title or "").strip()
+        self.research_session_id = (research_session_id or "default").strip() or "default"
+        self.created_at = utc_now_iso()
+        self.last_used_at = self.created_at
+        self.instance_state = "active"
+        self._is_closed = False
+
         self.fullscreen = False
         self._is_maximized = False
         self.is_collapsed = False
@@ -63,9 +151,11 @@ class BrowserWindow(QMainWindow):
         self._draft_mode = False
         self._allow_close = True
         self._is_pinned = bool(getattr(workspace.hud_settings, "always_on_top_default", False))
+        self._is_frozen = False
         self.click_through = False
         self._hud_settings: HudSettings = getattr(workspace, "hud_settings", HudSettings())
         self._density_state = "compact"
+        self._default_zoom = 0.85
 
         self._closing_animated = False
         self._hiding_animated = False
@@ -76,6 +166,12 @@ class BrowserWindow(QMainWindow):
         self._resize_start_pos: QPoint | None = None
         self._context_menu_open = False
         self._title_text = "WEB HUD"
+        self._page_title_text = ""
+        self._target_url = ""
+        self._source_context = ""
+        self._origin_viz_id = self.originating_hud_id
+        self._is_loading = False
+        self._tab_entries: dict[int, _BrowserTabEntry] = {}
 
         icon_path = IMAGES_DIR / "Designer 128.ico"
         if icon_path.exists():
@@ -164,7 +260,7 @@ class BrowserWindow(QMainWindow):
 
         self._btn_pin = QPushButton("◎", self._top_bar)
         self._btn_pin.setCheckable(True)
-        self._btn_pin.setChecked(self._is_pinned)
+        self._btn_pin.setChecked(self._is_frozen)
         self._btn_pin.setToolTip("Pin on Top & Freeze against Multi-Search updates")
         self._btn_pin.setStyleSheet(pill_btn)
         self._btn_pin.clicked.connect(self.freezer_effect)
@@ -287,16 +383,104 @@ class BrowserWindow(QMainWindow):
         self._draft_bar.setVisible(False)
         root.addWidget(self._draft_bar, 0)
 
-        # 4. WebEngineView inside holographic frame
-        self._web_view = QWebEngineView(self._glass)
-        self._page = _CleanWebPage(QWebEngineProfile.defaultProfile(), self._web_view)
-        self._page.setBackgroundColor(QColor("#061019"))
-        self._web_view.setPage(self._page)
-        self._web_view.setZoomFactor(0.85)
-        self._web_view.urlChanged.connect(self._on_url_changed)
-        self._web_view.titleChanged.connect(self._on_page_title_changed)
+        # 4. Multi-tab QWebEngineView host inside holographic frame
+        self._tab_widget = QTabWidget(self._glass)
+        self._tab_widget.setDocumentMode(True)
+        self._tab_widget.setTabsClosable(True)
+        self._tab_widget.setMovable(True)
+        self._tab_widget.setElideMode(Qt.TextElideMode.ElideRight)
+        self._tab_widget.setStyleSheet(
+            "QTabWidget::pane { border: none; background: #061019; }"
+            "QTabBar { background: rgba(4, 18, 29, 0.85); border-bottom: 1px solid rgba(0, 229, 255, 0.22); }"
+            "QTabBar::tab { background: rgba(7, 24, 38, 0.72); color: #83BFCB; "
+            "border: 1px solid rgba(0, 229, 255, 0.18); border-bottom: none; border-top-left-radius: 4px; "
+            "border-top-right-radius: 4px; padding: 4px 10px; margin-right: 2px; max-width: 190px; "
+            "font-family: 'Segoe UI', sans-serif; font-size: 10.5px; }"
+            "QTabBar::tab:selected { background: rgba(0, 229, 255, 0.14); color: #E8FCFF; "
+            "border-color: rgba(0, 229, 255, 0.55); font-weight: 600; }"
+            "QTabBar::tab:hover { color: #00FFD1; background: rgba(0, 229, 255, 0.10); }"
+        )
+        self._btn_new_tab = QToolButton(self._tab_widget)
+        self._btn_new_tab.setText("+")
+        self._btn_new_tab.setToolTip("Open New Tab")
+        self._btn_new_tab.setStyleSheet(pill_btn)
+        self._btn_new_tab.clicked.connect(lambda: self._create_tab(focus=True))
+        self._tab_widget.setCornerWidget(self._btn_new_tab, Qt.Corner.TopRightCorner)
+        self._tab_widget.tabCloseRequested.connect(lambda idx: self.close_tab(index=idx))
+        self._tab_widget.currentChanged.connect(self._on_active_tab_changed)
 
-        profile = self._page.profile()
+        self._btn_back.clicked.connect(self.go_back)
+        self._btn_fwd.clicked.connect(self.go_forward)
+        self._btn_reload.clicked.connect(self.reload_page)
+
+        self._create_tab(focus=True)
+
+        root.addWidget(self._tab_widget, 1)
+        self.setCentralWidget(self._glass)
+
+        self._top_bar.installEventFilter(self)
+        self._drag_grip.installEventFilter(self)
+
+        self.form_designer = SimpleNamespace(
+            webEngineView_5=self._web_view,
+            lineEdit=self._url_edit,
+            lineEdit_1=self._name_edit,
+            checkBox_freeze=self._btn_pin,
+            widget_toolbar=self._toolbar,
+        )
+        if self.originating_hud_title or self.originating_hud_id:
+            self.set_originating_hud(
+                self.originating_hud_id,
+                hud_title=self.originating_hud_title,
+                research_session_id=self.research_session_id,
+            )
+
+    @property
+    def _web_view(self) -> QWebEngineView:
+        w = self._tab_widget.currentWidget() if hasattr(self, "_tab_widget") else None
+        if isinstance(w, QWebEngineView):
+            return w
+        if hasattr(self, "_tab_widget") and self._tab_widget.count() > 0:
+            first = self._tab_widget.widget(0)
+            if isinstance(first, QWebEngineView):
+                return first
+        raise RuntimeError("BrowserWindow has no active web view tab.")
+
+    @property
+    def _page(self) -> _CleanWebPage:
+        return self._web_view.page()  # type: ignore[return-value]
+
+    def _entry_for_view(self, view: QWebEngineView | None) -> _BrowserTabEntry | None:
+        if view is None:
+            return None
+        return self._tab_entries.get(id(view))
+
+    def _active_tab_entry(self) -> _BrowserTabEntry | None:
+        if not hasattr(self, "_tab_widget"):
+            return None
+        w = self._tab_widget.currentWidget()
+        return self._entry_for_view(w) if isinstance(w, QWebEngineView) else None
+
+    def _create_tab(
+        self,
+        *,
+        url: str = "",
+        title: str = "New Tab",
+        source_id: str = "",
+        source_url: str = "",
+        focus: bool = True,
+    ) -> _BrowserTabEntry:
+        web_view = QWebEngineView(self._tab_widget)
+        page = _CleanWebPage(
+            QWebEngineProfile.defaultProfile(),
+            web_view,
+            on_popup_url=lambda u: self.open_source_tab(u, focus=True),
+        )
+        page.setBackgroundColor(QColor("#061019"))
+        web_view.setPage(page)
+        web_view.setZoomFactor(self._default_zoom)
+
+        profile = page.profile()
         profile.setHttpUserAgent(
             "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
             "(KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
@@ -308,34 +492,111 @@ class BrowserWindow(QMainWindow):
         settings.setAttribute(QWebEngineSettings.WebAttribute.JavascriptCanAccessClipboard, True)
         settings.setAttribute(QWebEngineSettings.WebAttribute.JavascriptCanPaste, True)
 
-        self._btn_back.clicked.connect(self._web_view.back)
-        self._btn_fwd.clicked.connect(self._web_view.forward)
-        self._btn_reload.clicked.connect(self._web_view.reload)
-
-        root.addWidget(self._web_view, 1)
-        self.setCentralWidget(self._glass)
-
-        self._web_view.installEventFilter(self)
-        self._top_bar.installEventFilter(self)
-        self._drag_grip.installEventFilter(self)
-
-        self.form_designer = SimpleNamespace(
-            webEngineView_5=self._web_view,
-            lineEdit=self._url_edit,
-            lineEdit_1=self._name_edit,
-            checkBox_freeze=self._btn_pin,
-            widget_toolbar=self._toolbar,
+        now = utc_now_iso()
+        entry = _BrowserTabEntry(
+            tab_id=f"tab-{uuid.uuid4().hex[:8]}",
+            web_view=web_view,
+            page=page,
+            source_id=(source_id or "").strip(),
+            source_url=(source_url or url or "").strip(),
+            current_url=(url or "").strip(),
+            title=(title or "New Tab").strip(),
+            created_at=now,
+            last_used_at=now,
         )
+        self._tab_entries[id(web_view)] = entry
+        web_view.installEventFilter(self)
+
+        web_view.urlChanged.connect(lambda qurl, w=web_view: self._on_tab_url_changed(w, qurl))
+        web_view.titleChanged.connect(lambda t, w=web_view: self._on_tab_title_changed(w, t))
+        web_view.loadStarted.connect(lambda w=web_view: self._on_tab_load_started(w))
+        web_view.loadFinished.connect(lambda ok, w=web_view: self._on_tab_load_finished(w, ok))
+
+        label = (entry.title or "New Tab")[:28]
+        idx = self._tab_widget.addTab(web_view, label)
+        self._tab_widget.setTabToolTip(idx, entry.source_url or label)
+        if focus:
+            self._tab_widget.setCurrentIndex(idx)
+        if url:
+            web_view.setUrl(QUrl(url))
+            if focus:
+                self._target_url = url
+                self._url_edit.setText(url)
+        self.last_used_at = now
+        self.tabs_changed.emit(self.browser_id)
+        return entry
+
+    def _on_active_tab_changed(self, _index: int) -> None:
+        entry = self._active_tab_entry()
+        if entry is None:
+            return
+        entry.last_used_at = utc_now_iso()
+        self.last_used_at = entry.last_used_at
+        if hasattr(self, "form_designer"):
+            self.form_designer.webEngineView_5 = entry.web_view
+        cur_url = entry.current_url or entry.source_url or entry.web_view.url().toString()
+        self._target_url = cur_url
+        if not self._url_edit.hasFocus():
+            self._url_edit.setText(cur_url)
+        self._sync_header_label(entry.title)
+        self.tabs_changed.emit(self.browser_id)
+
+    def _sync_header_label(self, active_tab_title: str = "") -> None:
+        if not hasattr(self, "_drag_grip"):
+            return
+        if self.originating_hud_title:
+            base = f"OCTOPUS BROWSER // {self.originating_hud_title}"
+            if active_tab_title and active_tab_title != "New Tab" and active_tab_title.lower() not in base.lower():
+                self._drag_grip.setText(f"{base} · {active_tab_title[:32]}")
+            else:
+                self._drag_grip.setText(base)
+            return
+        if active_tab_title and active_tab_title != "New Tab":
+            if self._title_text and self._title_text.lower() not in active_tab_title.lower():
+                self._drag_grip.setText(f"{self._title_text} — {active_tab_title[:48]}")
+            else:
+                self._drag_grip.setText(active_tab_title[:60])
+
+    def set_originating_hud(
+        self,
+        hud_id: str,
+        *,
+        hud_title: str = "",
+        research_session_id: str = "default",
+    ) -> None:
+        """Bind this browser window identity to its originating HUD and display it in the title."""
+        self.originating_hud_id = (hud_id or "").strip()
+        self._origin_viz_id = self.originating_hud_id
+        self.research_session_id = (research_session_id or "default").strip() or "default"
+        clean_topic = (hud_title or "").strip()
+        if clean_topic.startswith("OCTOPUS BROWSER // "):
+            clean_topic = clean_topic[len("OCTOPUS BROWSER // "):].strip()
+        if clean_topic:
+            self.originating_hud_title = clean_topic
+        display_topic = self.originating_hud_title or self.originating_hud_id
+        if display_topic:
+            full_title = f"OCTOPUS BROWSER // {display_topic}"
+            super().setWindowTitle(full_title)
+            self._title_text = full_title
+            if hasattr(self, "_pane_badge"):
+                self._pane_badge.setText("HUD BROWSER")
+            self._sync_header_label()
 
     def _apply_top_bar_style(self, *, hovered: bool) -> None:
         bg = "rgba(4, 24, 38, 0.90)" if hovered else "rgba(3, 18, 28, 0.68)"
         self._top_bar.setStyleSheet(f"background-color: {bg}; border-radius: 4px;")
 
     def setWindowTitle(self, title: str) -> None:
-        super().setWindowTitle(title)
         clean = (title or "WEBPAGE").strip()
+        if self.originating_hud_title:
+            expected = f"OCTOPUS BROWSER // {self.originating_hud_title}"
+            if clean and not clean.startswith("OCTOPUS BROWSER //"):
+                clean = expected
+        super().setWindowTitle(clean)
         self._title_text = clean
-        if len(clean) <= 12:
+        if self.originating_hud_title:
+            badge = "HUD BROWSER"
+        elif len(clean) <= 12:
             badge = clean.upper()
         else:
             badge = "WEB HUD"
@@ -343,13 +604,55 @@ class BrowserWindow(QMainWindow):
         if hasattr(self, "_drag_grip"):
             self._drag_grip.setText(clean)
 
-    def _on_page_title_changed(self, page_title: str) -> None:
+    def _on_tab_url_changed(self, web_view: QWebEngineView, qurl: QUrl) -> None:
+        text = qurl.toString()
+        if not text:
+            return
+        entry = self._entry_for_view(web_view)
+        if entry is not None:
+            entry.current_url = text
+            entry.last_used_at = utc_now_iso()
+            idx = self._tab_widget.indexOf(web_view)
+            if idx >= 0:
+                self._tab_widget.setTabToolTip(idx, text)
+        self.last_used_at = utc_now_iso()
+        if web_view is self._tab_widget.currentWidget():
+            self._target_url = text
+            if not self._url_edit.hasFocus():
+                self._url_edit.setText(text)
+            if self.viz_id:
+                self.url_navigated.emit(self.viz_id, text)
+        self.tabs_changed.emit(self.browser_id)
+
+    def _on_tab_title_changed(self, web_view: QWebEngineView, page_title: str) -> None:
         cleaned = (page_title or "").strip()
-        if cleaned and hasattr(self, "_drag_grip"):
-            if self._title_text and self._title_text.lower() not in cleaned.lower():
-                self._drag_grip.setText(f"{self._title_text} — {cleaned[:48]}")
-            else:
-                self._drag_grip.setText(cleaned[:60])
+        entry = self._entry_for_view(web_view)
+        if entry is not None and cleaned:
+            entry.title = cleaned
+            idx = self._tab_widget.indexOf(web_view)
+            if idx >= 0:
+                self._tab_widget.setTabText(idx, cleaned[:28])
+        if web_view is self._tab_widget.currentWidget() and cleaned:
+            self._page_title_text = cleaned
+            self._sync_header_label(cleaned)
+            if self.viz_id:
+                self.title_synced.emit(self.viz_id, cleaned)
+        self.tabs_changed.emit(self.browser_id)
+
+    def _on_tab_load_started(self, web_view: QWebEngineView) -> None:
+        if web_view is self._tab_widget.currentWidget():
+            self._is_loading = True
+            if hasattr(self, "_pulse_dot"):
+                self._pulse_dot.setStyleSheet("color: #FF9D35; font-size: 9px; background: transparent; border: none;")
+
+    def _on_tab_load_finished(self, web_view: QWebEngineView, _ok: bool) -> None:
+        if web_view is self._tab_widget.currentWidget():
+            self._is_loading = False
+            if hasattr(self, "_pulse_dot"):
+                self._pulse_dot.setStyleSheet("color: #00FFD1; font-size: 9px; background: transparent; border: none;")
+
+    def _on_page_title_changed(self, page_title: str) -> None:
+        self._on_tab_title_changed(self._web_view, page_title)
 
     def configure_draft_mode(self) -> None:
         """Show layout-designer controls for creating custom CSV layouts."""
@@ -370,21 +673,344 @@ class BrowserWindow(QMainWindow):
 
     def _on_url_changed(self, qurl: QUrl) -> None:
         text = qurl.toString()
-        if text and not self._url_edit.hasFocus():
-            self._url_edit.setText(text)
+        if text:
+            self._target_url = text
+            if not self._url_edit.hasFocus():
+                self._url_edit.setText(text)
+            if self.viz_id:
+                self.url_navigated.emit(self.viz_id, text)
 
     def navigate_to(self, url: str) -> None:
-        self._web_view.setUrl(QUrl(url))
-        self._url_edit.setText(url)
+        cleaned = (url or "").strip()
+        if not cleaned:
+            return
+        entry = self._active_tab_entry()
+        if entry is None:
+            entry = self._create_tab(url=cleaned, focus=True)
+        else:
+            entry.current_url = cleaned
+            entry.last_used_at = utc_now_iso()
+            entry.web_view.setUrl(QUrl(cleaned))
+        self.last_used_at = utc_now_iso()
+        self._target_url = cleaned
+        self._url_edit.setText(cleaned)
+        if self.viz_id:
+            self.url_navigated.emit(self.viz_id, cleaned)
+        self.tabs_changed.emit(self.browser_id)
+
+    def open_source_tab(
+        self,
+        url: str,
+        *,
+        title: str = "",
+        source_id: str = "",
+        focus: bool = True,
+    ) -> dict[str, Any]:
+        """Open a source in a dedicated tab, or focus its existing tab if already opened."""
+        cleaned = (url or "").strip()
+        if not cleaned:
+            raise ValueError("URL cannot be empty.")
+        norm_target = _norm_tab_url(cleaned)
+        clean_src_id = (source_id or "").strip()
+        clean_title = (title or "").strip() or urlparse(cleaned).hostname or "Source"
+        now = utc_now_iso()
+
+        # 1. Check if this source (by source_id or normalized URL) is already open in a tab of THIS browser
+        for idx in range(self._tab_widget.count()):
+            w = self._tab_widget.widget(idx)
+            entry = self._entry_for_view(w) if isinstance(w, QWebEngineView) else None
+            if entry is None:
+                continue
+            same_id = bool(clean_src_id and entry.source_id and entry.source_id == clean_src_id)
+            same_url = bool(
+                norm_target
+                and (
+                    _norm_tab_url(entry.source_url) == norm_target
+                    or _norm_tab_url(entry.current_url) == norm_target
+                )
+            )
+            if same_id or same_url:
+                entry.last_used_at = now
+                self.last_used_at = now
+                if focus:
+                    self._tab_widget.setCurrentIndex(idx)
+                    self._target_url = entry.current_url or entry.source_url
+                    self._url_edit.setText(self._target_url)
+                if not entry.current_url:
+                    entry.current_url = cleaned
+                    entry.web_view.setUrl(QUrl(cleaned))
+                self.tabs_changed.emit(self.browser_id)
+                return {
+                    "tab": entry.to_record(
+                        self.browser_id,
+                        is_active=(idx == self._tab_widget.currentIndex()),
+                    ).model_dump(),
+                    "reused_tab": True,
+                }
+
+        # 2. Reuse initial blank tab slot if no source/URL has been loaded yet
+        if self._tab_widget.count() == 1:
+            first_w = self._tab_widget.widget(0)
+            first_entry = self._entry_for_view(first_w) if isinstance(first_w, QWebEngineView) else None
+            if (
+                first_entry is not None
+                and not first_entry.source_url
+                and not first_entry.current_url
+                and not first_entry.source_id
+            ):
+                first_entry.source_id = clean_src_id
+                first_entry.source_url = cleaned
+                first_entry.current_url = cleaned
+                first_entry.title = clean_title
+                first_entry.last_used_at = now
+                self._tab_widget.setTabText(0, clean_title[:28])
+                self._tab_widget.setTabToolTip(0, cleaned)
+                first_entry.web_view.setUrl(QUrl(cleaned))
+                if focus:
+                    self._tab_widget.setCurrentIndex(0)
+                    self._target_url = cleaned
+                    self._url_edit.setText(cleaned)
+                self.last_used_at = now
+                if self.viz_id:
+                    self.url_navigated.emit(self.viz_id, cleaned)
+                self.tabs_changed.emit(self.browser_id)
+                return {
+                    "tab": first_entry.to_record(
+                        self.browser_id,
+                        is_active=(0 == self._tab_widget.currentIndex()),
+                    ).model_dump(),
+                    "reused_tab": False,
+                }
+
+        # 3. Open in a brand-new tab inside this same BrowserWindow instance
+        new_entry = self._create_tab(
+            url=cleaned,
+            title=clean_title,
+            source_id=clean_src_id,
+            source_url=cleaned,
+            focus=focus,
+        )
+        if self.viz_id:
+            self.url_navigated.emit(self.viz_id, cleaned)
+        return {
+            "tab": new_entry.to_record(
+                self.browser_id,
+                is_active=(self._tab_widget.currentWidget() is new_entry.web_view),
+            ).model_dump(),
+            "reused_tab": False,
+        }
+
+    def get_tab_count(self) -> int:
+        return self._tab_widget.count() if hasattr(self, "_tab_widget") else 0
+
+    def get_tab_records(self) -> list[BrowserTabRecord]:
+        if not hasattr(self, "_tab_widget"):
+            return []
+        cur_idx = self._tab_widget.currentIndex()
+        out: list[BrowserTabRecord] = []
+        for idx in range(self._tab_widget.count()):
+            w = self._tab_widget.widget(idx)
+            entry = self._entry_for_view(w) if isinstance(w, QWebEngineView) else None
+            if entry is not None:
+                out.append(entry.to_record(self.browser_id, is_active=(idx == cur_idx)))
+        return out
+
+    def focus_tab(self, *, tab_id: str | None = None, index: int | None = None) -> bool:
+        if not hasattr(self, "_tab_widget"):
+            return False
+        if index is not None and 0 <= index < self._tab_widget.count():
+            self._tab_widget.setCurrentIndex(index)
+            return True
+        if tab_id:
+            for idx in range(self._tab_widget.count()):
+                w = self._tab_widget.widget(idx)
+                entry = self._entry_for_view(w) if isinstance(w, QWebEngineView) else None
+                if entry is not None and entry.tab_id == tab_id:
+                    self._tab_widget.setCurrentIndex(idx)
+                    return True
+        return False
+
+    def close_tab(self, *, tab_id: str | None = None, index: int | None = None) -> bool:
+        if not hasattr(self, "_tab_widget"):
+            return False
+        target_idx = -1
+        if index is not None and 0 <= index < self._tab_widget.count():
+            target_idx = index
+        elif tab_id:
+            for idx in range(self._tab_widget.count()):
+                w = self._tab_widget.widget(idx)
+                entry = self._entry_for_view(w) if isinstance(w, QWebEngineView) else None
+                if entry is not None and entry.tab_id == tab_id:
+                    target_idx = idx
+                    break
+        if target_idx < 0:
+            return False
+
+        if self._tab_widget.count() <= 1:
+            # Reset single tab to blank instead of leaving BrowserWindow tabless
+            w = self._tab_widget.widget(0)
+            entry = self._entry_for_view(w) if isinstance(w, QWebEngineView) else None
+            if entry is not None:
+                entry.source_id = ""
+                entry.source_url = ""
+                entry.current_url = ""
+                entry.title = "New Tab"
+                self._tab_widget.setTabText(0, "New Tab")
+                self._tab_widget.setTabToolTip(0, "")
+                entry.web_view.setUrl(QUrl("about:blank"))
+                self._target_url = ""
+                self._url_edit.setText("")
+                self.tabs_changed.emit(self.browser_id)
+            return True
+
+        w = self._tab_widget.widget(target_idx)
+        entry = self._entry_for_view(w) if isinstance(w, QWebEngineView) else None
+        self._tab_widget.removeTab(target_idx)
+        if entry is not None:
+            self._tab_entries.pop(id(entry.web_view), None)
+            entry.web_view.removeEventFilter(self)
+            try:
+                entry.web_view.stop()
+            except Exception:
+                pass
+            entry.web_view.setPage(None)
+            entry.page.deleteLater()
+            entry.web_view.deleteLater()
+        self.tabs_changed.emit(self.browser_id)
+        return True
+
+    def set_source_context(self, source_label: str = "", origin_viz_id: str | None = None) -> None:
+        """Mark why this Browser HUD was navigated (e.g. clicked from a HUD source)."""
+        self._source_context = (source_label or "").strip()
+        if origin_viz_id:
+            self._origin_viz_id = origin_viz_id.strip()
+            if not self.originating_hud_id:
+                self.originating_hud_id = self._origin_viz_id
+        if self._source_context and not self.originating_hud_title:
+            self._pane_badge.setText(self._source_context[:14].upper())
 
     def current_url(self) -> str:
-        return self._web_view.url().toString()
+        entry = self._active_tab_entry()
+        if entry is not None:
+            return entry.current_url or entry.source_url or entry.web_view.url().toString() or self._url_edit.text().strip()
+        return self._target_url or self._web_view.url().toString() or self._url_edit.text().strip()
+
+    def page_title(self) -> str:
+        return self._page_title_text or self._web_view.title() or self._title_text
+
+    def can_go_back(self) -> bool:
+        try:
+            return bool(self._web_view.history().canGoBack())
+        except Exception:
+            return False
+
+    def can_go_forward(self) -> bool:
+        try:
+            return bool(self._web_view.history().canGoForward())
+        except Exception:
+            return False
+
+    def go_back(self) -> bool:
+        if self.can_go_back():
+            self._web_view.back()
+            return True
+        return False
+
+    def go_forward(self) -> bool:
+        if self.can_go_forward():
+            self._web_view.forward()
+            return True
+        return False
+
+    def reload_page(self) -> None:
+        self._web_view.reload()
+
+    def extract_page_snapshot(self, max_chars: int = 3500, timeout_ms: int = 1200) -> dict[str, Any]:
+        """Extract visible text and top links from the loaded webpage for agent inspection."""
+        from PySide6.QtCore import QEventLoop
+
+        result: dict[str, Any] = {
+            "url": self.current_url(),
+            "title": self.page_title(),
+            "text": "",
+            "links": [],
+        }
+        if os.environ.get("QT_QPA_PLATFORM") == "offscreen":
+            return result
+        loop = QEventLoop(self)
+        timer = QTimer(self)
+        timer.setSingleShot(True)
+        timer.timeout.connect(loop.quit)
+
+        js = (
+            "(function(){"
+            "var t=(document.body && document.body.innerText)||'';"
+            f"t=t.replace(/\\s+/g,' ').trim().slice(0,{int(max_chars)});"
+            "var ls=Array.from(document.querySelectorAll('a[href^=\"http\"]')).slice(0,25).map(function(a){"
+            "return {title:(a.innerText||'').trim().slice(0,120), url:a.href};"
+            "}).filter(function(x){return x.url;});"
+            "return {text:t, links:ls};"
+            "})()"
+        )
+
+        def _done(val: Any) -> None:
+            if isinstance(val, dict):
+                result["text"] = str(val.get("text") or "")
+                result["links"] = list(val.get("links") or [])
+            if loop.isRunning():
+                loop.quit()
+
+        self._page.runJavaScript(js, _done)
+        timer.start(max(200, int(timeout_ms)))
+        loop.exec()
+        return result
+
+    def get_snapshot(self, include_content: bool = False) -> dict[str, Any]:
+        """Return full live state snapshot of this Browser HUD."""
+        g = self.geometry()
+        tab_records = self.get_tab_records()
+        active_tab = next((t for t in tab_records if t.is_active), None)
+        snap: dict[str, Any] = {
+            "browser_id": self.browser_id,
+            "viz_id": self.viz_id,
+            "originating_hud_id": self.originating_hud_id,
+            "originating_hud_title": self.originating_hud_title,
+            "research_session_id": self.research_session_id,
+            "source_ids": [t.source_id for t in tab_records if t.source_id],
+            "tab_ids": [t.tab_id for t in tab_records],
+            "active_tab_id": active_tab.tab_id if active_tab else "",
+            "tab_count": len(tab_records),
+            "tabs": [t.model_dump() for t in tab_records],
+            "created_at": self.created_at,
+            "last_used_at": self.last_used_at,
+            "instance_state": self.instance_state,
+            "title": self._title_text,
+            "page_title": self.page_title(),
+            "url": self.current_url(),
+            "zoom": float(self._web_view.zoomFactor()),
+            "pinned": self.is_frozen(),
+            "collapsed": self.is_collapsed,
+            "visible": self.isVisible(),
+            "minimized": self.isMinimized(),
+            "is_loading": self._is_loading,
+            "density_state": self._density_state,
+            "can_go_back": self.can_go_back(),
+            "can_go_forward": self.can_go_forward(),
+            "source_context": self._source_context,
+            "origin_viz_id": self._origin_viz_id,
+            "is_multi_search": (self in self.workspace.primary_browsers) or (self in self.workspace.extra_browsers),
+            "geometry": {"x": g.x(), "y": g.y(), "width": g.width(), "height": g.height()},
+        }
+        if include_content:
+            snap["page_content"] = self.extract_page_snapshot()
+        return snap
 
     def is_frozen(self) -> bool:
-        return self._btn_pin.isChecked()
+        return bool(self._is_frozen)
 
     def set_frozen(self, frozen: bool) -> None:
-        self._btn_pin.setChecked(bool(frozen))
+        self._is_frozen = bool(frozen)
+        self._btn_pin.setChecked(self._is_frozen)
         self.freezer_effect()
 
     def set_pinned(self, pinned: bool) -> None:
@@ -397,6 +1023,7 @@ class BrowserWindow(QMainWindow):
             self.show()
 
     def set_zoom(self, factor: float) -> None:
+        self._default_zoom = float(factor)
         self._web_view.setZoomFactor(factor)
 
     def set_density_state(self, state: str, *, manual: bool = False) -> None:
@@ -407,8 +1034,11 @@ class BrowserWindow(QMainWindow):
             self._toggle_maximize()
 
     def freezer_effect(self) -> None:
-        self._is_pinned = self._btn_pin.isChecked()
-        if self._is_pinned:
+        self._is_frozen = self._btn_pin.isChecked()
+        self._is_pinned = self._is_frozen or bool(
+            getattr(self._hud_settings, "always_on_top_default", False)
+        )
+        if self._is_frozen:
             self._pane_badge.setStyleSheet(
                 "color: #FF9D35; background: rgba(255, 157, 53, 0.14); "
                 "border: 1px solid #FF9D35; border-radius: 3px; padding: 1px 6px; "
@@ -433,7 +1063,7 @@ class BrowserWindow(QMainWindow):
             self._expanded_height = self.height()
             self._toolbar.hide()
             self._draft_bar.hide()
-            self._web_view.hide()
+            self._tab_widget.hide()
             self.setMinimumHeight(42)
             self.resize(self.width(), 42)
             self._collapse_btn.setText("▸")
@@ -441,7 +1071,7 @@ class BrowserWindow(QMainWindow):
             self._toolbar.show()
             if self._draft_mode:
                 self._draft_bar.show()
-            self._web_view.show()
+            self._tab_widget.show()
             self.setMinimumHeight(200)
             self.resize(self.width(), max(240, self._expanded_height or 440))
             self._collapse_btn.setText("▾")
@@ -478,6 +1108,9 @@ class BrowserWindow(QMainWindow):
         super().showEvent(event)
         self._hiding_animated = False
         self._fade_action = None
+        if not self._is_closed:
+            self.instance_state = "active"
+            self.state_changed.emit(self.browser_id, "active")
         if (
             self._hud_settings.animations_enabled
             and not self._hud_settings.low_gpu_mode
@@ -492,6 +1125,12 @@ class BrowserWindow(QMainWindow):
             self._fade_anim.setEndValue(0.98)
             self._fade_anim.start()
             self._glass.trigger_scan(850)
+
+    def hideEvent(self, event) -> None:
+        super().hideEvent(event)
+        if not self._is_closed:
+            self.instance_state = "hidden"
+            self.state_changed.emit(self.browser_id, "hidden")
 
     def animated_show(self) -> None:
         self._hiding_animated = False
@@ -572,7 +1211,8 @@ class BrowserWindow(QMainWindow):
         super().leaveEvent(event)
 
     def eventFilter(self, watched, event) -> bool:
-        if watched is not None and watched in (self._web_view, self._top_bar, self._drag_grip):
+        is_web_tab = isinstance(watched, QWebEngineView)
+        if watched is not None and (is_web_tab or watched in (self._top_bar, self._drag_grip)):
             if event.type() in (QEvent.Type.Enter, QEvent.Type.HoverEnter):
                 self._show_hover_controls()
             elif event.type() == QEvent.Type.Leave:
@@ -780,6 +1420,9 @@ class BrowserWindow(QMainWindow):
             self._btn_finish_draft.setVisible(True)
 
     def closeEvent(self, event) -> None:
+        self._is_closed = True
+        self.instance_state = "closed"
+        self.state_changed.emit(self.browser_id, "closed")
         self._hover_hide_timer.stop()
         if hasattr(self, "_glass") and hasattr(self._glass, "_anim_timer"):
             self._glass._anim_timer.stop()
@@ -790,7 +1433,15 @@ class BrowserWindow(QMainWindow):
             self.workspace.extra_browsers.remove(self)
         if self.viz_id:
             self.closed_with_id.emit(self.viz_id)
-        self._web_view.removeEventFilter(self)
         self._top_bar.removeEventFilter(self)
         self._drag_grip.removeEventFilter(self)
+        for entry in list(self._tab_entries.values()):
+            entry.web_view.removeEventFilter(self)
+            try:
+                entry.web_view.stop()
+            except Exception:
+                pass
+            entry.web_view.setPage(None)
+            entry.page.deleteLater()
+        self._tab_entries.clear()
         super().closeEvent(event)

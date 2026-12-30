@@ -6,6 +6,11 @@
 
 ## What Changed in v1.72 / Neural Command Center & Browser HUD Upgrade (Handoff Summary)
 
+- **Source-Aware Visual Intelligence & First-Class Browser HUD (`models.py`, `viz_manager.py`, `workspace_manager.py`, `browser_window.py`, `viz_window.py`, `core.js`, `hud/`, `mcp_server/tools.py`, `agent_orchestrator.py`, `contextual_knowledge.py`)**:
+  - Enriched `SourceLink` and added `sources` + item-level `source_url` across all relevant HUD payloads (`validate_viz_payload` normalizes/deduplicates `sources` across all supported `VizType`s).
+  - Clicking any source reference in WebEngine HUDs (`core.js` `OctopusViz.openSourceUrl` / `_VizWebPage`) or Native HUDs (`BaseHoloHud.source_clicked`, `SourceCardWidget`, `SourceAttributionWidget`, `HudCoordinator`) routes to `VisualizationManager.open_source_in_browser(...)`, opening the exact URL inside Octopus's existing unfrozen Multi-Search `BrowserWindow` (or creating/reusing `multisearch-browser`).
+  - Added 4 FastMCP Browser HUD tools (`open_source_in_browser`, `control_browser_hud`, `launch_multi_search`, `get_browser_state`, bringing total to **91 tools**) and propagated retrieved `sources` through `AgentOrchestrator` and `ContextualKnowledgeEngine`.
+  - Added `tests/test_source_aware_browser_hud.py` (**73 tests** passing across `tests/`).
 - **Neural Command Center Console Redesign (`octopus/ui/nexus_console.py`, `console_shell.py`, `command_palette.py`, `console_components.py`, `console_pages/`, `theme.py`, `icons.py`)**:
   - Replaced the 2,990-line monolithic console with a modular shell (`NavigationSidebar`, `GlobalCommandBar`, `ActivityDrawer`, `Ctrl+K` `CommandPaletteDialog`), centralized design tokens/QSS (`ThemeSpec` in `theme.py`), reusable component library (`console_components.py`), and 8 purpose-built pages (`overview_page.py`, `visualizations_page.py`, `multisearch_page.py`, `research_page.py`, `agentops_page.py`, `mcp_page.py`, `system_monitor_page.py`, `settings_page.py`).
   - Added `get_search_history_records` and `delete_search_history_item` to `StateStore` (`octopus/core/storage.py`) and persisted sidebar collapse & activity drawer open/width state.
@@ -28,11 +33,11 @@
   - Implemented across both `VisualizationWindow` (`viz/viz_window.py`) and `BaseHoloHud` / `ResearchHud` (`hud/base_hud.py`, `hud/research_hud.py`) plus `OctopusViz.setDensity(...)` (`core.js`, `hud.css`).
   - `LayoutEngine.compute_hover_expansion_rect(...)` avoids overlapping pinned/priority sibling HUDs via `peer_rects_provider`.
   - Includes `280ms` hover-exit delay, `_is_interaction_locked()` (blocks collapse while dragging, resizing, in menus, or focused inputs), `_is_hover_animating` re-entrancy guard, and `low_gpu_mode` bypass.
-- **FastMCP Integration (87 Tools Total)**:
-  - Added 20 typed `show_*` tools + `show_webpages` + `expand_visualization`, `collapse_visualization`, `pin_visualization`, `switch_visualization_type`, `update_visualization_section`, `filter_visualization`, and `get_presentation_capabilities` (`mcp_server/tools.py`, `app.py` bridge handlers `viz.expand`, `viz.filter`, `viz.update_section`, `viz.switch_type`, `viz.capabilities`, `viz.show_webpages`), plus 11 contextual knowledge & knowledge graph tools.
+- **FastMCP Integration (91 Tools Total)**:
+  - Added 20 typed `show_*` tools + `show_webpages` + `open_source_in_browser`, `control_browser_hud`, `launch_multi_search`, `get_browser_state` + `expand_visualization`, `collapse_visualization`, `pin_visualization`, `switch_visualization_type`, `update_visualization_section`, `filter_visualization`, and `get_presentation_capabilities` (`mcp_server/tools.py`, `app.py` bridge handlers `viz.expand`, `viz.filter`, `viz.update_section`, `viz.switch_type`, `viz.capabilities`, `viz.show_webpages`, `browser.*`), plus 11 contextual knowledge & knowledge graph tools.
 - **Tests**:
   - Shared `QWebEngineProfile` configured with 32 MB `MemoryHttpCache`; selective per-type vendor JS loading in `viz_shell.html`; timer/animation cleanup on close.
-  - Added `tests/test_v172_overhaul.py`, `tests/test_contextual_knowledge.py`, `tests/test_knowledge_graph_overhaul.py`, and `tests/test_console_redesign.py` (**67 tests** across `tests/`).
+  - Added `tests/test_v172_overhaul.py`, `tests/test_contextual_knowledge.py`, `tests/test_knowledge_graph_overhaul.py`, `tests/test_console_redesign.py`, and `tests/test_source_aware_browser_hud.py` (**73 tests** across `tests/`).
 - **Circular Scanner HUD Polish (`viz_window.py`, `hud.css`, `circular_scanner.js`)**:
   - Disabled WebEngine scrollbars (`ShowScrollBars=False`) and hid CSS scrollbars in `body.circular-mode`.
   - Centered `_pill_wrap` in `_top_bar`, upgraded SVG `viewBox` to `520×520` (`cx=260, cy=260`), added radial metric progress arcs, dynamically sized orbital pods, 2-line `core_subtitle` wrapping, and hover/click `.scanner-detail-bar` telemetry inspection.
@@ -48,7 +53,7 @@
 - **Validation & Persistence**: `pydantic` (`>=2.7.0`) v2 + `sqlite3` (`octopus_state.db`) + legacy CSV/JSON adapters
 - **Voice Intelligence**: `edge-tts` (`>=7.0.0`, bilingual English + Hindi neural voices), `SpeechRecognition`
 - **Visual Libraries (Bundled Offline)**: `plotly.min.js`, `mermaid.min.js`, `cytoscape.min.js`, `highlight.min.js`, `marked.min.js`, `purify.min.js`, `qwebchannel.js`
-- **Tests**: `pytest` (`>=8.0.0`) — **55 tests** in `tests/` (including `test_v172_overhaul.py`)
+- **Tests**: `pytest` (`>=8.0.0`) — **73 tests** in `tests/` (including `test_v172_overhaul.py`, `test_console_redesign.py`, and `test_source_aware_browser_hud.py`)
 
 ---
 

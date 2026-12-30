@@ -814,3 +814,65 @@ body.hud-hovered .hud-card {
 @media (max-width: 520px) {
   .hud-split, .diff-grid { grid-template-columns: 1fr; }
 }
+
+/* Source Attribution Bar & Clickable Source Chips */
+.hud-sources-bar {
+  margin-top: 10px;
+  padding: 8px 10px;
+  background: rgba(3, 18, 28, 0.62);
+  border: 1px solid rgba(0, 229, 255, 0.25);
+  border-left: 2px solid var(--accent-mint);
+  border-radius: 5px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.hud-sources-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-family: var(--font-mono);
+  font-size: 9.5px;
+  color: var(--text-muted);
+  letter-spacing: 0.08em;
+}
+.hud-sources-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.hud-source-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 3px 8px;
+  border-radius: 4px;
+  background: rgba(0, 229, 255, 0.08);
+  border: 1px solid rgba(0, 229, 255, 0.34);
+  color: var(--accent-cyan);
+  font-family: var(--font-sans);
+  font-size: 10.5px;
+  font-weight: 600;
+  cursor: pointer;
+  text-decoration: none;
+  transition: background 150ms ease, border-color 150ms ease, color 150ms ease;
+}
+.hud-source-chip:hover {
+  background: rgba(0, 255, 209, 0.16);
+  border-color: var(--accent-mint);
+  color: #E8FCFF;
+}
+.hud-source-host {
+  font-family: var(--font-mono);
+  font-size: 9.5px;
+  color: var(--accent-amber);
+}
+.hud-source-badge {
+  font-family: var(--font-mono);
+  font-size: 8.5px;
+  padding: 0 4px;
+  border-radius: 3px;
+  border: 1px solid rgba(0, 255, 145, 0.55);
+  color: var(--accent-success);
+}

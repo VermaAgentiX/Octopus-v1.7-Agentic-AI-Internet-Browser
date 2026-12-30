@@ -49,11 +49,12 @@
 
   window.OctopusViz.register("chart", {
     render(root, payload) {
-      const { escapeHtml } = window.OctopusViz;
+      const { escapeHtml, renderSourcesBar } = window.OctopusViz;
       const initialType = payload.chart_type || "bar";
       const cartesian = ["bar", "line", "area"].includes(initialType);
       let activeType = initialType;
       const stats = computeStats(payload.series);
+      const sourcesHtml = renderSourcesBar(payload.sources || []);
 
       const modeButtons = cartesian
         ? ["bar", "line", "area"]
@@ -76,6 +77,7 @@
             ${statsHtml}
           </div>
           <div id="plotly-canvas" style="flex:1;width:100%;min-height:180px;"></div>
+          ${sourcesHtml ? `<div style="flex-shrink:0;">${sourcesHtml}</div>` : ""}
         </div>
       `;
 

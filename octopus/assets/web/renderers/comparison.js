@@ -1,7 +1,7 @@
 (function () {
   window.OctopusViz.register("comparison", {
     render(root, payload) {
-      const { escapeHtml, renderMarkdown } = window.OctopusViz;
+      const { escapeHtml, renderMarkdown, safeHref, extractHost } = window.OctopusViz;
       const entities = payload.entities || [];
       const criteria = payload.criteria || [];
       const values = payload.values || {};
@@ -67,6 +67,7 @@
               </div>
               <div style="font-size:17px;font-weight:800;color:var(--text-main);margin-top:5px;">${escapeHtml(e.name)}</div>
               ${e.subtitle ? `<div style="font-size:11.5px;color:var(--text-muted);margin-top:3px;">${escapeHtml(e.subtitle)}</div>` : ""}
+              ${e.source_url && safeHref(e.source_url) !== "#" ? `<div style="margin-top:5px;"><a class="hud-source-chip" style="padding:1px 6px;font-size:9.5px;" href="${escapeHtml(safeHref(e.source_url))}" data-source-url="${escapeHtml(safeHref(e.source_url))}" data-source-title="${escapeHtml(e.name)}">${escapeHtml(extractHost(e.source_url))} ↗</a></div>` : ""}
               ${prosHtml}
               ${consHtml}
             </div>`;

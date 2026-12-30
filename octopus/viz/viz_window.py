@@ -6,10 +6,10 @@ import json
 import math
 import os
 import webbrowser
-from typing import Any
+from typing import Any, Callable
 from urllib.parse import quote
 
-from PySide6.QtCore import QEasingCurve, QElapsedTimer, QEvent, QPoint, QPropertyAnimation, QRect, QTimer, Qt, QUrl, Signal
+from PySide6.QtCore import QEasingCurve, QElapsedTimer, QEvent, QMetaMethod, QPoint, QPropertyAnimation, QRect, QTimer, Qt, QUrl, Signal
 from PySide6.QtGui import QColor, QCursor, QIcon, QKeySequence, QLinearGradient, QMouseEvent, QPainter, QPainterPath, QPen, QShortcut
 from PySide6.QtWebChannel import QWebChannel
 from PySide6.QtWebEngineCore import QWebEnginePage, QWebEngineProfile, QWebEngineSettings
@@ -28,7 +28,8 @@ from PySide6.QtWidgets import (
 )
 
 from octopus.config import IMAGES_DIR
-from octopus.core.models import HudSettings, PatchMode, VizType
+from octopus.core.layout_engine import LayoutEngine
+from octopus.core.models import DensityState, HudSettings, PatchMode, VizType
 from octopus.viz.channel_adapter import VizChannelAdapter
 from octopus.visual.widgets.image_gallery import ImageGalleryWidget
 
@@ -47,19 +48,46 @@ def _get_shared_viz_profile() -> QWebEngineProfile:
     return _SHARED_VIZ_PROFILE
 
 
+class _ExternalPopupBridgePage(QWebEnginePage):
+    """Intercepts target=_blank link opens and routes them to the Browser HUD signal."""
+
+    def __init__(self, profile: QWebEngineProfile, on_url: Callable[[str], None], parent=None) -> None:
+        super().__init__(profile, parent)
+        self._on_url = on_url
+
+    def acceptNavigationRequest(self, url: QUrl, nav_type, is_main_frame: bool) -> bool:
+        url_str = url.toString()
+        if url.scheme().lower() in {"http", "https"} and url_str:
+            self._on_url(url_str)
+        self.deleteLater()
+        return False
+
+
 class _VizWebPage(QWebEnginePage):
-    """Redirects external link clicks out to OS browser so HUD projection stays intact."""
+    """Redirects external link clicks to Octopus's Browser HUD so HUD projection stays intact."""
+
+    external_url_requested = Signal(str)
 
     def __init__(self, profile: QWebEngineProfile, web_base_url: str, parent=None) -> None:
         super().__init__(profile, parent)
         self._web_base_url = web_base_url.rstrip("/")
+        self._popup_pages: list[_ExternalPopupBridgePage] = []
+
+    def createWindow(self, win_type):
+        page = _ExternalPopupBridgePage(
+            self.profile(),
+            lambda u: self.external_url_requested.emit(u),
+            self,
+        )
+        self._popup_pages = self._popup_pages[-4:] + [page]
+        return page
 
     def acceptNavigationRequest(self, url: QUrl, nav_type, is_main_frame: bool) -> bool:
         url_str = url.toString()
         if url_str.startswith(self._web_base_url) or url_str == "about:blank":
             return True
         if url.scheme().lower() in {"http", "https"}:
-            webbrowser.open_new_tab(url_str)
+            self.external_url_requested.emit(url_str)
             return False
         return False
 
@@ -385,6 +413,9 @@ class VisualizationWindow(QMainWindow):
         self._expanded_height: int | None = None
         self._is_pinned = bool(initial_payload.get("pinned", True))
         self.click_through = bool(initial_payload.get("click_through", False))
+        self.research_session_id = str(
+            initial_payload.get("research_session_id") or initial_payload.get("session_id") or "default"
+        ).strip() or "default"
         self._hud_settings = HudSettings()
         self._closing_animated = False
         self._hiding_animated = False
@@ -396,6 +427,11 @@ class VisualizationWindow(QMainWindow):
         self._resize_start_pos: QPoint | None = None
         self._base_geo: QRect | None = None
         self._is_hover_expanded: bool = False
+        self._is_hover_animating: bool = False
+        self._context_menu_open: bool = False
+        self._density_state: DensityState = "compact"
+        self._peer_rects_provider: Any = None
+        self._open_url_handler: Any = None
         self._geo_anim: QPropertyAnimation | None = None
 
         self._pending_dispatches: list[dict[str, Any]] = [
@@ -431,6 +467,7 @@ class VisualizationWindow(QMainWindow):
         self._geo_anim = QPropertyAnimation(self, b"geometry", self)
         self._geo_anim.setEasingCurve(QEasingCurve.Type.InOutCubic)
         self._geo_anim.setDuration(200)
+        self._geo_anim.finished.connect(lambda: setattr(self, "_is_hover_animating", False))
 
         self._hover_hide_timer = QTimer(self)
         self._hover_hide_timer.setSingleShot(True)
@@ -628,6 +665,7 @@ class VisualizationWindow(QMainWindow):
         self._profile = _get_shared_viz_profile()
         self._page = _VizWebPage(self._profile, self._web_base_url, self._web_view)
         self._page.setBackgroundColor(QColor(0, 0, 0, 0))
+        self._page.external_url_requested.connect(self._handle_external_url)
         self._web_view.setPage(self._page)
 
         self._channel = QWebChannel(self._page)
@@ -779,6 +817,10 @@ class VisualizationWindow(QMainWindow):
         """Push an incremental or full update to the live holographic projection."""
         self._title = title
         self._version = version
+        if isinstance(payload, dict) and (payload.get("research_session_id") or payload.get("session_id")):
+            self.research_session_id = str(
+                payload.get("research_session_id") or payload.get("session_id")
+            ).strip() or self.research_session_id
         if mode == "replace":
             self._latest_payload = dict(payload)
         else:
@@ -897,6 +939,84 @@ class VisualizationWindow(QMainWindow):
                 lambda: self._version_badge and self._version_badge.setText(f"v{self._version}"),
             )
 
+    def set_peer_rects_provider(self, provider: Any) -> None:
+        self._peer_rects_provider = provider
+
+    def set_open_url_handler(self, handler: Any) -> None:
+        """Register handler(url, title=..., originating_hud_id=..., ...) for clicked source URLs."""
+        self._open_url_handler = handler
+
+    def set_research_session_id(self, session_id: str) -> None:
+        self.research_session_id = (session_id or "default").strip() or "default"
+
+    def set_density_state(self, state: DensityState, *, manual: bool = False) -> None:
+        if state not in ("compact", "expanded", "maximized"):
+            return
+        self._density_state = state
+        if self._is_ready:
+            self._page.runJavaScript(
+                f"window.OctopusViz && window.OctopusViz.setDensity && window.OctopusViz.setDensity({json.dumps(state)});"
+            )
+        if manual and state == "maximized" and not self._is_maximized:
+            self._toggle_maximize()
+        elif manual and state in ("compact", "expanded") and self._is_maximized:
+            self._toggle_maximize()
+
+    def apply_filter(self, *, query: str = "", filters: dict[str, Any] | None = None) -> None:
+        if self._is_ready:
+            q_js = json.dumps(query or "")
+            f_js = json.dumps(filters or {})
+            self._page.runJavaScript(
+                f"window.OctopusViz && window.OctopusViz.applyFilter && window.OctopusViz.applyFilter({q_js}, {f_js});"
+            )
+
+    def run_graph_action(self, action_payload: dict[str, Any]) -> None:
+        if self._is_ready:
+            enc = json.dumps(action_payload or {}, ensure_ascii=False)
+            self._page.runJavaScript(
+                f"window.OctopusViz && window.OctopusViz.handleGraphAction && window.OctopusViz.handleGraphAction({enc});"
+            )
+
+    def _handle_external_url(
+        self,
+        raw_url: str,
+        title: str = "",
+        *,
+        source_id: str = "",
+        originating_hud_id: str | None = None,
+        research_session_id: str | None = None,
+    ) -> None:
+        qurl = QUrl(raw_url)
+        if qurl.scheme().lower() not in {"http", "https"}:
+            return
+        hud_id = (originating_hud_id or self.viz_id or "").strip()
+        session_id = (research_session_id or self.research_session_id or "default").strip() or "default"
+        if callable(self._open_url_handler):
+            self._open_url_handler(
+                raw_url,
+                title=title,
+                source_viz_id=hud_id,
+                originating_hud_id=hud_id,
+                originating_hud_title=self._title,
+                research_session_id=session_id,
+                source_id=source_id,
+            )
+        elif not self.isSignalConnected(QMetaMethod.fromSignal(self.ui_event_received)):
+            webbrowser.open_new_tab(raw_url)
+        self.ui_event_received.emit(
+            self.viz_id,
+            {
+                "event": "open_url",
+                "data": {
+                    "url": raw_url,
+                    "title": title,
+                    "source_id": source_id,
+                    "originating_hud_id": hud_id,
+                    "research_session_id": session_id,
+                },
+            },
+        )
+
     def _on_js_ui_event(self, data: dict[str, Any]) -> None:
         evt = str(data.get("event") or "")
         payload = data.get("data") if isinstance(data.get("data"), dict) else {}
@@ -906,10 +1026,19 @@ class VisualizationWindow(QMainWindow):
             if cb is not None and txt:
                 cb.setText(txt)
         elif evt == "open_url":
-            raw_url = str(payload.get("url") or "")
-            qurl = QUrl(raw_url)
-            if qurl.scheme().lower() in {"http", "https"}:
-                webbrowser.open_new_tab(raw_url)
+            raw_url = str(payload.get("source_url") or payload.get("url") or "")
+            title = str(payload.get("source_title") or payload.get("title") or "")
+            source_id = str(payload.get("source_id") or "")
+            hud_id = str(payload.get("originating_hud_id") or self.viz_id or "")
+            session_id = str(payload.get("research_session_id") or self.research_session_id or "default")
+            self._handle_external_url(
+                raw_url,
+                title=title,
+                source_id=source_id,
+                originating_hud_id=hud_id,
+                research_session_id=session_id,
+            )
+            return
         self.ui_event_received.emit(self.viz_id, data)
 
     def _toggle_fullscreen(self) -> None:
@@ -961,31 +1090,44 @@ class VisualizationWindow(QMainWindow):
             or self._hud_settings.low_gpu_mode
             or os.environ.get("QT_QPA_PLATFORM") == "offscreen"
         ):
+            self._is_hover_animating = False
             self.setGeometry(target)
             return
+        self._is_hover_animating = True
         self._geo_anim.stop()
         self._geo_anim.setStartValue(self.geometry())
         self._geo_anim.setEndValue(target)
         self._geo_anim.start()
 
     def _compute_hover_geometry(self, base: QRect) -> QRect:
-        """Return a clamped QRect with ~15% larger area (sqrt(1.15) per dimension)."""
-        scale = math.sqrt(1.15)
-        new_w = max(base.width() + 2, int(round(base.width() * scale)))
-        new_h = max(base.height() + 2, int(round(base.height() * scale)))
-        new_x = base.x() - (new_w - base.width()) // 2
-        new_y = base.y() - (new_h - base.height()) // 2
-
+        """Return a collision-aware clamped QRect with ~15% larger area."""
+        neighbors: list[tuple[QRect, bool]] = []
+        if callable(self._peer_rects_provider):
+            try:
+                neighbors = list(self._peer_rects_provider(self.viz_id) or [])
+            except Exception:
+                neighbors = []
         screen = QApplication.primaryScreen()
-        if screen is not None:
-            avail = screen.availableGeometry()
-            new_w = min(new_w, avail.width())
-            new_h = min(new_h, avail.height())
-            new_x = max(avail.x(), min(new_x, avail.x() + avail.width() - new_w))
-            new_y = max(avail.y(), min(new_y, avail.y() + avail.height() - new_h))
-        return QRect(new_x, new_y, new_w, new_h)
+        avail = screen.availableGeometry() if screen is not None else None
+        return LayoutEngine.compute_hover_expansion_rect(
+            base,
+            screen_bounds=avail,
+            neighbor_rects=neighbors,
+        )
+
+    def _is_interaction_locked(self) -> bool:
+        if self._drag_offset is not None or self._resize_edges or self._context_menu_open:
+            return True
+        if os.environ.get("QT_QPA_PLATFORM") != "offscreen":
+            if self.rect().contains(self.mapFromGlobal(QCursor.pos())):
+                return True
+            if QApplication.mouseButtons() != Qt.MouseButton.NoButton:
+                return True
+        return False
 
     def _show_hover_controls(self) -> None:
+        if self._is_hover_animating:
+            return
         self._hover_hide_timer.stop()
         self._glass.set_hovered(True)
         if self._is_ready:
@@ -1005,6 +1147,8 @@ class VisualizationWindow(QMainWindow):
             self._is_hover_expanded = True
             self._animate_geometry(self._compute_hover_geometry(self._base_geo))
             self.raise_()
+        if not self._is_maximized:
+            self.set_density_state("expanded")
 
         self._apply_top_bar_style(hovered=True)
         self._position_hover_bar()
@@ -1012,12 +1156,7 @@ class VisualizationWindow(QMainWindow):
         self._top_bar.raise_()
 
     def _hide_hover_controls(self) -> None:
-        if self.is_collapsed:
-            return
-        if (
-            os.environ.get("QT_QPA_PLATFORM") != "offscreen"
-            and self.rect().contains(self.mapFromGlobal(QCursor.pos()))
-        ):
+        if self.is_collapsed or self._is_hover_animating or self._is_interaction_locked():
             return
         self._glass.set_hovered(False)
         if self._is_ready:
@@ -1027,6 +1166,8 @@ class VisualizationWindow(QMainWindow):
             self._is_hover_expanded = False
             self._base_geo = None
             self._animate_geometry(restore_geo)
+        if not self._is_maximized:
+            self.set_density_state("compact")
         self._apply_top_bar_style(hovered=False)
 
     def enterEvent(self, event) -> None:

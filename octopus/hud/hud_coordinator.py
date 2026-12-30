@@ -49,6 +49,7 @@ class HudCoordinator(QObject):
         voice_controller: Any = None,
         visual_engine: Any = None,
         animation_manager: Optional[AnimationManager] = None,
+        source_opener: Any = None,
         parent: QObject | None = None,
     ) -> None:
         super().__init__(parent)
@@ -62,6 +63,7 @@ class HudCoordinator(QObject):
         self.voice_controller = voice_controller
         self.visual_engine = visual_engine
         self.anim = animation_manager or AnimationManager(parent=self)
+        self._source_opener = source_opener
 
         self._huds: dict[str, BaseHoloHud] = {}
         self._last_request_id: str = ""
@@ -168,8 +170,55 @@ class HudCoordinator(QObject):
             )
         if self.visual_engine is not None:
             hud.visuals_toggled.connect(self._toggle_visuals)
+        hud.source_link_clicked.connect(self._on_source_link_clicked)
         hud.hud_switch_requested.connect(self._on_switch_hud)
         hud.closed_with_id.connect(lambda hid: self._cleanup_closed(hid))
+
+    def set_source_opener(self, opener: Any) -> None:
+        self._source_opener = opener
+
+    def _on_source_link_clicked(self, payload: dict[str, Any]) -> None:
+        url = str(payload.get("source_url") or "")
+        title = str(payload.get("source_title") or "")
+        hud_id = str(payload.get("originating_hud_id") or "")
+        hud_title = str(payload.get("originating_hud_title") or "")
+        session_id = str(payload.get("research_session_id") or "default")
+        source_id = str(payload.get("source_id") or "")
+        if callable(self._source_opener):
+            self._source_opener(
+                url,
+                title=title,
+                source_viz_id=hud_id,
+                originating_hud_id=hud_id,
+                originating_hud_title=hud_title,
+                research_session_id=session_id,
+                source_id=source_id,
+            )
+            return
+        from octopus.core.workspace_manager import WorkspaceManager
+
+        WorkspaceManager.dispatch_active_source_url(
+            url,
+            title=title,
+            source_viz_id=hud_id,
+            originating_hud_id=hud_id,
+            originating_hud_title=hud_title,
+            research_session_id=session_id,
+            source_id=source_id,
+        )
+
+    def _on_source_clicked(self, url: str, title: str, hud_id: str) -> None:
+        hud = next((h for h in self._huds.values() if h.hud_id == hud_id), None)
+        self._on_source_link_clicked(
+            {
+                "source_url": url,
+                "source_title": title,
+                "originating_hud_id": hud_id,
+                "originating_hud_title": getattr(hud, "_title", "") if hud is not None else "",
+                "research_session_id": getattr(hud, "research_session_id", "default") if hud is not None else "default",
+                "source_id": "",
+            }
+        )
 
     def _toggle_visuals(self) -> None:
         if self.visual_engine is None:
@@ -178,9 +227,17 @@ class HudCoordinator(QObject):
         self.visual_engine.apply_settings(cur.model_copy(update={"enabled": not cur.enabled}))
 
     def _cleanup_closed(self, hud_id: str) -> None:
+        removed_hud = None
         for k, v in list(self._huds.items()):
             if v.hud_id == hud_id:
-                self._huds.pop(k, None)
+                removed_hud = self._huds.pop(k, None)
+        owner = getattr(self._source_opener, "__self__", None)
+        bim = getattr(owner, "browser_instance_manager", None)
+        if bim is not None:
+            bim.on_hud_destroyed(
+                hud_id,
+                research_session_id=getattr(removed_hud, "research_session_id", None) if removed_hud else None,
+            )
 
     def _place_hud(self, category: str, hud: BaseHoloHud) -> None:
         zone_map = {
@@ -222,6 +279,7 @@ class HudCoordinator(QObject):
             return
         self._last_request_id = evt.request_id
         self._last_query = str(evt.payload.get("query") or "")
+        self._last_session_id = str(evt.payload.get("session_id") or "default").strip() or "default"
         self._last_sources = []
 
     def _on_query_intent(self, evt: BusEvent) -> None:
@@ -236,6 +294,7 @@ class HudCoordinator(QObject):
             hud = self.get_hud("monitoring", create=True)
             if isinstance(hud, MonitoringHud):
                 hud.request_id = evt.request_id
+                hud.set_research_session_id(getattr(self, "_last_session_id", "default"))
                 hud.animated_show()
             return
 
@@ -243,12 +302,14 @@ class HudCoordinator(QObject):
             hud = self.get_hud("research", create=True)
             if isinstance(hud, ResearchHud):
                 hud.request_id = evt.request_id
+                hud.set_research_session_id(getattr(self, "_last_session_id", "default"))
                 hud.set_topic(self._last_query, mode=mode)
                 hud.animated_show()
         else:
             hud = self.get_hud("command", create=True)
             if isinstance(hud, CommandHud):
                 hud.request_id = evt.request_id
+                hud.set_research_session_id(getattr(self, "_last_session_id", "default"))
                 hud.set_query_context(self._last_query, cat, mode)
                 hud.animated_show()
 
@@ -314,13 +375,15 @@ class HudCoordinator(QObject):
         bundle: PresentationBundle,
         sources: list[dict[str, Any]],
     ) -> None:
+        effective_sources = list(sources or bundle.sources or [])
         if isinstance(hud, CommandHud):
             hud.set_title(bundle.title)
             hud.set_streaming_text(bundle.summary_text, is_final=True)
+            hud.set_sources(effective_sources)
         elif isinstance(hud, ResearchHud):
             hud.set_title(bundle.title)
-            if sources:
-                hud.set_sources(sources)
+            if effective_sources:
+                hud.set_sources(effective_sources)
             findings = []
             for b in bundle.blocks:
                 if b.block_type == "text" and b.data.get("findings"):
@@ -328,6 +391,7 @@ class HudCoordinator(QObject):
             hud.set_findings(bundle.summary_text, findings=findings, is_final=True)
         elif isinstance(hud, AnalyticsHud):
             hud.set_title(bundle.title)
+            hud.set_sources(effective_sources)
             for b in bundle.blocks:
                 if b.block_type == "kpi":
                     hud.set_kpis(b.data.get("items") or [])
@@ -345,6 +409,7 @@ class HudCoordinator(QObject):
                     )
         elif isinstance(hud, TechnicalHud):
             hud.set_title(bundle.title)
+            hud.set_sources(effective_sources)
             for b in bundle.blocks:
                 if b.block_type == "code":
                     hud.set_code(b.data.get("files") or [])
@@ -362,7 +427,7 @@ class HudCoordinator(QObject):
             hud.set_navigation_data(
                 destination=self._last_query,
                 summary_markdown=bundle.summary_text,
-                sources=sources,
+                sources=effective_sources,
             )
         elif isinstance(hud, MonitoringHud):
             hud.refresh_metrics(include_gpu=True)

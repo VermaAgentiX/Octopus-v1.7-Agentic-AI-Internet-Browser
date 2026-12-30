@@ -21,6 +21,8 @@ from octopus.config import (
 )
 from octopus.core.models import (
     AgentSettings,
+    BrowserInstanceRecord,
+    BrowserTabRecord,
     HudSettings,
     InformationPreferences,
     VisualSettings,
@@ -95,8 +97,29 @@ class StateStore:
                     value_json TEXT NOT NULL,
                     updated_at TEXT NOT NULL
                 );
+
+                CREATE TABLE IF NOT EXISTS hud_browser_registry (
+                    registry_key TEXT PRIMARY KEY,
+                    browser_id TEXT NOT NULL,
+                    originating_hud_id TEXT NOT NULL,
+                    originating_hud_title TEXT NOT NULL DEFAULT '',
+                    research_session_id TEXT NOT NULL DEFAULT 'default',
+                    source_ids_json TEXT NOT NULL DEFAULT '[]',
+                    tab_ids_json TEXT NOT NULL DEFAULT '[]',
+                    active_tab_id TEXT NOT NULL DEFAULT '',
+                    tabs_json TEXT NOT NULL DEFAULT '[]',
+                    instance_state TEXT NOT NULL DEFAULT 'active',
+                    created_at TEXT NOT NULL,
+                    last_used_at TEXT NOT NULL
+                );
                 """
             )
+            try:
+                conn.execute(
+                    "ALTER TABLE visualizations ADD COLUMN research_session_id TEXT NOT NULL DEFAULT 'default'"
+                )
+            except sqlite3.OperationalError:
+                pass
 
     # --- Visualizations ---
 
@@ -106,8 +129,8 @@ class StateStore:
                 """
                 INSERT INTO visualizations (
                     viz_id, viz_type, title, payload_json, geometry_json,
-                    window_mode, pinned, is_open, version, created_at, updated_at
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    window_mode, pinned, is_open, version, created_at, updated_at, research_session_id
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 ON CONFLICT(viz_id) DO UPDATE SET
                     viz_type = excluded.viz_type,
                     title = excluded.title,
@@ -117,7 +140,8 @@ class StateStore:
                     pinned = excluded.pinned,
                     is_open = excluded.is_open,
                     version = excluded.version,
-                    updated_at = excluded.updated_at
+                    updated_at = excluded.updated_at,
+                    research_session_id = excluded.research_session_id
                 """,
                 (
                     record.viz_id,
@@ -131,6 +155,7 @@ class StateStore:
                     record.version,
                     record.created_at,
                     record.updated_at,
+                    record.research_session_id,
                 ),
             )
 
@@ -157,6 +182,7 @@ class StateStore:
                     title=row["title"],
                     window_mode=row["window_mode"],
                     geometry=WindowGeometry.model_validate_json(row["geometry_json"]),
+                    research_session_id=str(row["research_session_id"] or "default") if "research_session_id" in row.keys() else "default",
                     pinned=bool(row["pinned"]),
                     version=int(row["version"]),
                     created_at=row["created_at"],
@@ -165,6 +191,112 @@ class StateStore:
                 )
             )
         return records
+
+    # --- HUD-Scoped Browser Instance Registry ---
+
+    @staticmethod
+    def _hud_browser_key(research_session_id: str, originating_hud_id: str) -> str:
+        sid = (research_session_id or "default").strip() or "default"
+        hid = (originating_hud_id or "").strip()
+        return f"{sid}::{hid}"
+
+    def save_hud_browser_association(self, record: BrowserInstanceRecord) -> None:
+        reg_key = self._hud_browser_key(record.research_session_id, record.originating_hud_id)
+        with self._connect() as conn:
+            conn.execute(
+                """
+                INSERT INTO hud_browser_registry (
+                    registry_key, browser_id, originating_hud_id, originating_hud_title,
+                    research_session_id, source_ids_json, tab_ids_json, active_tab_id,
+                    tabs_json, instance_state, created_at, last_used_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                ON CONFLICT(registry_key) DO UPDATE SET
+                    browser_id = excluded.browser_id,
+                    originating_hud_title = excluded.originating_hud_title,
+                    source_ids_json = excluded.source_ids_json,
+                    tab_ids_json = excluded.tab_ids_json,
+                    active_tab_id = excluded.active_tab_id,
+                    tabs_json = excluded.tabs_json,
+                    instance_state = excluded.instance_state,
+                    created_at = excluded.created_at,
+                    last_used_at = excluded.last_used_at
+                """,
+                (
+                    reg_key,
+                    record.browser_id,
+                    record.originating_hud_id,
+                    record.originating_hud_title,
+                    record.research_session_id,
+                    json.dumps(record.source_ids, ensure_ascii=False),
+                    json.dumps(record.tab_ids, ensure_ascii=False),
+                    record.active_tab_id,
+                    json.dumps([t.model_dump() for t in record.tabs], ensure_ascii=False),
+                    record.instance_state,
+                    record.created_at,
+                    record.last_used_at,
+                ),
+            )
+
+    def get_hud_browser_association(
+        self,
+        research_session_id: str,
+        originating_hud_id: str,
+    ) -> BrowserInstanceRecord | None:
+        reg_key = self._hud_browser_key(research_session_id, originating_hud_id)
+        with self._connect() as conn:
+            row = conn.execute(
+                "SELECT * FROM hud_browser_registry WHERE registry_key = ?",
+                (reg_key,),
+            ).fetchone()
+        if row is None:
+            return None
+        return self._row_to_browser_record(row)
+
+    def list_hud_browser_associations(
+        self,
+        research_session_id: str | None = None,
+    ) -> list[BrowserInstanceRecord]:
+        with self._connect() as conn:
+            if research_session_id:
+                rows = conn.execute(
+                    "SELECT * FROM hud_browser_registry WHERE research_session_id = ? ORDER BY last_used_at DESC",
+                    ((research_session_id or "default").strip() or "default",),
+                ).fetchall()
+            else:
+                rows = conn.execute(
+                    "SELECT * FROM hud_browser_registry ORDER BY last_used_at DESC"
+                ).fetchall()
+        return [self._row_to_browser_record(r) for r in rows]
+
+    def delete_hud_browser_association(
+        self,
+        research_session_id: str,
+        originating_hud_id: str,
+    ) -> None:
+        reg_key = self._hud_browser_key(research_session_id, originating_hud_id)
+        with self._connect() as conn:
+            conn.execute(
+                "DELETE FROM hud_browser_registry WHERE registry_key = ?",
+                (reg_key,),
+            )
+
+    @staticmethod
+    def _row_to_browser_record(row: sqlite3.Row) -> BrowserInstanceRecord:
+        tabs_raw = json.loads(row["tabs_json"] or "[]")
+        tabs = [BrowserTabRecord.model_validate(t) for t in tabs_raw if isinstance(t, dict)]
+        return BrowserInstanceRecord(
+            browser_id=row["browser_id"],
+            originating_hud_id=row["originating_hud_id"],
+            originating_hud_title=row["originating_hud_title"],
+            research_session_id=row["research_session_id"],
+            source_ids=list(json.loads(row["source_ids_json"] or "[]")),
+            tab_ids=list(json.loads(row["tab_ids_json"] or "[]")),
+            active_tab_id=row["active_tab_id"] or "",
+            tabs=tabs,
+            instance_state=row["instance_state"],
+            created_at=row["created_at"],
+            last_used_at=row["last_used_at"],
+        )
 
     # --- Search History & Bookmarks ---
 

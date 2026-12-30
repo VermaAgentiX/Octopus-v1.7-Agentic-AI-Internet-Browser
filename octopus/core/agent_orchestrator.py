@@ -79,6 +79,9 @@ Available viz_types and content fields:
 - "decision_matrix": {"alternatives": [{"id","name"}], "criteria": [{"key","label","weight"}], "scores": {}, "measured_fields": [], "estimated_fields": []}
 - "workflow_simulator": {"workflow_name","states": [{"id","label","kind"}], "transitions": [{"from_state","to_state"}]}
 - "document_viewer": {"document_title","summary","sections": [{"heading","content"}], "citations": []}
+- "webpage": {"url": "https://...", "zoom": 0.85, "pinned": false}  (Opens live webpage inside Octopus Multi-Search Browser HUD)
+
+Source Attribution: Attach "sources": [{"title", "url", "source", "snippet", "credibility", "verified"}] on any panel (and "source_url" on findings/facts/timeline events/graph nodes) so users can click to inspect the original online source inside Octopus's Browser HUD.
 
 Zones: "center", "top_left", "top_center", "top_right", "left", "right", "bottom_left", "bottom", "bottom_right".
 Presentation Policy: Simple questions use 1 compact HUD; research tasks prioritize evidence/sources/document_viewer; coding tasks prioritize code/code_diff/debugger/architecture_map/api_explorer; analytics tasks prioritize dashboard/chart/data_table/decision_matrix.
@@ -973,7 +976,7 @@ class AgentOrchestrator(QObject):
             try:
                 PresentVisualizationRequest.model_validate(req_payload)
             except Exception:
-                req_payload = self._fallback_info_request(query, clean_raw)
+                req_payload = self._fallback_info_request(query, clean_raw, sources=sources)
         elif intent and intent.needs_knowledge_briefing:
             prefs = self.store.load_info_preferences()
             plan = self.knowledge_engine.plan_knowledge(
@@ -982,15 +985,19 @@ class AgentOrchestrator(QObject):
                 preferences=prefs,
                 sources=sources,
             )
-            req_payload = dict(plan.hud_plan or self._fallback_info_request(query, clean_raw))
+            req_payload = dict(plan.hud_plan or self._fallback_info_request(query, clean_raw, sources=sources))
             if clean_raw and req_payload.get("panels"):
                 p0 = req_payload["panels"][0]
                 if isinstance(p0.get("content"), dict) and not p0["content"].get("summary"):
                     p0["content"]["summary"] = clean_raw[:2500]
             spoken_summary = clean_raw[:320] or f"Projected contextual briefing for {plan.subject}."
         else:
-            req_payload = self._fallback_info_request(query, clean_raw)
+            req_payload = self._fallback_info_request(query, clean_raw, sources=sources)
             spoken_summary = clean_raw[:320]
+
+        if sources:
+            self._attach_sources_to_request(req_payload, sources)
+        req_payload.setdefault("research_session_id", session_id or "default")
 
         bundle = self.presentation_engine.build_bundle(
             title=req_payload["title"],
@@ -1067,22 +1074,82 @@ class AgentOrchestrator(QObject):
         }
 
     @staticmethod
-    def _fallback_info_request(query: str, text: str) -> dict[str, Any]:
+    def _normalize_sources_for_hud(sources: list[dict[str, Any]] | None) -> list[dict[str, Any]]:
+        out: list[dict[str, Any]] = []
+        seen: set[str] = set()
+        for s in sources or []:
+            if not isinstance(s, dict):
+                continue
+            url = str(s.get("url") or s.get("source_url") or "").strip()
+            if not url.lower().startswith(("http://", "https://")):
+                continue
+            key = url.rstrip("/").lower()
+            if key in seen:
+                continue
+            seen.add(key)
+            out.append(
+                {
+                    "source_id": str(s.get("source_id") or s.get("id") or f"source_{len(out) + 1:03d}"),
+                    "title": str(s.get("title") or s.get("source") or url),
+                    "url": url,
+                    "source": str(s.get("source") or s.get("source_name") or ""),
+                    "snippet": str(s.get("snippet") or s.get("excerpt") or ""),
+                    "credibility": str(s.get("credibility") or "web"),
+                    "verified": bool(s.get("verified", False)),
+                }
+            )
+        return out
+
+    @classmethod
+    def _attach_sources_to_request(
+        cls, req_payload: dict[str, Any], sources: list[dict[str, Any]]
+    ) -> None:
+        norm = cls._normalize_sources_for_hud(sources)
+        if not norm:
+            return
+        if not req_payload.get("sources"):
+            req_payload["sources"] = norm
+        for panel in req_payload.get("panels") or []:
+            if not isinstance(panel, dict):
+                continue
+            vtype = str(panel.get("viz_type") or "")
+            if vtype in {"webpage", "circular_scanner", "custom_hud"}:
+                continue
+            content = panel.setdefault("content", {})
+            if isinstance(content, dict):
+                if not content.get("sources"):
+                    content["sources"] = norm
+                if vtype == "research" and not content.get("results"):
+                    content["results"] = norm
+
+    @classmethod
+    def _fallback_info_request(
+        cls,
+        query: str,
+        text: str,
+        *,
+        sources: list[dict[str, Any]] | None = None,
+    ) -> dict[str, Any]:
         clean = (text or "No response returned by agent.").strip()
+        norm_sources = cls._normalize_sources_for_hud(sources)
+        content: dict[str, Any] = {
+            "summary": clean[:3000],
+            "tags": ["jarvis-agent"],
+        }
+        if norm_sources:
+            content["sources"] = norm_sources
         return {
             "title": query[:64],
             "plan_summary": "Direct agent response HUD.",
             "layout": "spatial",
+            "sources": norm_sources,
             "panels": [
                 {
                     "viz_type": "information",
                     "title": f"J.A.R.V.I.S. // {query[:42]}",
                     "zone": "center",
                     "emphasis": "primary",
-                    "content": {
-                        "summary": clean[:3000],
-                        "tags": ["jarvis-agent"],
-                    },
+                    "content": content,
                 }
             ],
         }

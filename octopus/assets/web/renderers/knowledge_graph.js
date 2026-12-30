@@ -1030,6 +1030,10 @@
             ? `<button id="kg-toggle-cluster" class="hud-btn" style="padding:2px 8px;font-size:9.5px;">${isExpanded && hiddenCnt === 0 ? "COLLAPSE BRANCH" : `EXPAND CLUSTER (+${hiddenCnt})`}</button>`
             : "";
         const canOpenHud = Boolean(meta.plan_id || meta.dimension_id || meta.concept || meta.expandable);
+        const nodeSourceUrl = d.source_url || meta.source_url || "";
+        const nodeSourceBtn = nodeSourceUrl
+          ? `<button id="kg-open-source" class="hud-btn" style="padding:2px 8px;font-size:9.5px;border-color:var(--accent-mint);color:var(--accent-mint);">SOURCE ↗</button>`
+          : "";
 
         inspector.style.display = "block";
         inspector.innerHTML = `
@@ -1043,6 +1047,7 @@
           <div style="margin-top:8px;display:flex;gap:5px;flex-wrap:wrap;">
             ${clusterBtn}
             <button id="kg-isolate-btn" class="hud-btn ${isolateMode ? "active" : ""}" style="padding:2px 8px;font-size:9.5px;">${isolateMode ? "SHOW ALL" : "HIDE UNRELATED"}</button>
+            ${nodeSourceBtn}
             ${canOpenHud ? `<button id="kg-open-hud" class="hud-btn" style="padding:2px 8px;font-size:9.5px;">OPEN HUD ↗</button>` : ""}
             ${canOpenHud && !isCluster ? `<button id="kg-expand-node" class="hud-btn" style="padding:2px 8px;font-size:9.5px;">EXPAND RELATED +</button>` : ""}
           </div>
@@ -1086,6 +1091,14 @@
             if (cur && cur.length) {
               highlightNodeNeighborhood(cur, false);
               showInspectorForNode(cur);
+            }
+          };
+        }
+        const srcBtn = document.getElementById("kg-open-source");
+        if (srcBtn && nodeSourceUrl) {
+          srcBtn.onclick = () => {
+            if (window.OctopusViz && window.OctopusViz.openSourceUrl) {
+              window.OctopusViz.openSourceUrl(nodeSourceUrl, d.source_name || meta.source_name || d.fullLabel);
             }
           };
         }

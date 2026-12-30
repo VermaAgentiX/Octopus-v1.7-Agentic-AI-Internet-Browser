@@ -49,7 +49,8 @@ True translucent overlays (`rgba(3, 20, 30, 0.38)`) allowing underlying workspac
   - **Data & Information (6)**: `data_table`, `geospatial_map`, `workflow_simulator`, `document_viewer`, `media_inspector`, `decision_matrix`
 
 ### Control Console & Classic Multi-Search Preserved
-- **Main Control Console (`NexusConsoleWindow`)**: Unified **Neural Command Center** shell with collapsible grouped sidebar (`Overview`, `Visualizations`, `Multi-Search`, `Research & History`, `AgentOps`, `MCP Connections`, `System Monitor`, `HUD & Settings`), `Ctrl+K` Command Palette, on-demand resizable Activity Drawer, multi-select HUD Manager, Multi-Search Workspace Builder, 5-tab Research Library, 87-tool MCP Connection Center, live System Monitor, and 3-tab HUD/Voice/Visual Settings.
+- **Main Control Console (`NexusConsoleWindow`)**: Unified **Neural Command Center** shell with collapsible grouped sidebar (`Overview`, `Visualizations`, `Multi-Search`, `Research & History`, `AgentOps`, `MCP Connections`, `System Monitor`, `HUD & Settings`), `Ctrl+K` Command Palette, on-demand resizable Activity Drawer, multi-select HUD Manager, Multi-Search Workspace Builder, 5-tab Research Library, 91-tool MCP Connection Center, live System Monitor, and 3-tab HUD/Voice/Visual Settings.
+- **Source-Aware HUDs & First-Class Browser HUD**: Every relevant information HUD displays clickable source references (`sources` / item-level `source_url`) that open the exact URL directly inside Octopus's Multi-Search Browser HUD (`BrowserWindow`), while external FastMCP agents can also control, search, tile, and inspect Browser HUDs autonomously (`show_webpage`, `show_webpages`, `control_browser_hud`, `launch_multi_search`, `get_browser_state`, `open_source_in_browser`).
 - **Classic Octopus Workflows**: Parallel multi-engine search (`DuckDuckGo`, `Wikipedia`, `YouTube`, `Bing`, `Google`, `Google Images`, `ChatGPT Web`) rendered inside frameless translucent J.A.R.V.I.S. Browser HUDs, floating Commander HUD (`--hud`), legacy Intro UI (`--legacy`), voice search, rich-text drag-and-drop Notes Maker, screenshot capture, and PDF export.
 
 ---
@@ -73,12 +74,12 @@ flowchart LR
 
 ---
 
-## FastMCP Tool Reference (87 Tools)
+## FastMCP Tool Reference (91 Tools)
 
 | Category | Tools | Purpose |
 |---|---|---|
 | **Autonomous Orchestrator** | `present_visualization`, `get_presentation_capabilities` | Single- or multi-panel spatial presentation across 33 `VizType`s and runtime capability discovery |
-| **Core HUD Projections (14)** | `show_information`, `show_circular_scanner`, `show_comparison`, `show_dashboard`, `show_chart`, `show_knowledge_graph`, `show_diagram`, `show_timeline`, `show_research`, `show_code`, `show_image_gallery`, `show_webpage`, `show_webpages`, `show_custom_hud` | Create or replace core holographic HUD types (including multi-browser tiled `show_webpages`) |
+| **Core HUD & Browser Projections (18)** | `show_information`, `show_circular_scanner`, `show_comparison`, `show_dashboard`, `show_chart`, `show_knowledge_graph`, `show_diagram`, `show_timeline`, `show_research`, `show_code`, `show_image_gallery`, `show_webpage`, `show_webpages`, `open_source_in_browser`, `control_browser_hud`, `launch_multi_search`, `get_browser_state`, `show_custom_hud` | Create/replace core holographic HUDs and autonomously navigate, search, tile, and inspect floating Multi-Search Browser HUDs |
 | **Agent Intelligence HUDs (7)** | `show_agent_intent`, `show_execution_plan`, `show_agent_activity`, `show_context_explorer`, `show_agent_neural_graph`, `show_terminal`, `show_agent_performance` | Project agent intent, plans, context, live tool activity, graphs, logs, and performance |
 | **Developer & Data HUDs (13)** | `show_api_explorer`, `show_database_explorer`, `show_file_explorer`, `show_code_diff`, `show_debugger`, `show_architecture_map`, `show_network_monitor`, `show_data_table`, `show_geospatial_map`, `show_workflow_simulator`, `show_document_viewer`, `show_media_inspector`, `show_decision_matrix` | Engineering inspectors, diffs, debuggers, tables, maps, workflows, documents, media, and weighted decision matrices |
 | **Lifecycle, Density & Filter (11)** | `update_visualization`, `update_visualization_section`, `expand_visualization`, `collapse_visualization`, `pin_visualization`, `switch_visualization_type`, `filter_visualization`, `close_visualization`, `close_all_visualizations`, `list_visualizations`, `get_visualization_status`, `arrange_workspace` | Adaptive density (`compact`/`expanded`/`maximized`), in-place type switching, section updates, filtering, and spatial arrangement |
@@ -141,7 +142,7 @@ Add Octopus to your MCP client configuration (e.g., Antigravity `mcp_config.json
 .\.venv\Scripts\python.exe -m pytest -v tests/
 ```
 
-Covers Pydantic schema validation for all 33 visualization types & secret redaction, SQLite persistence & Developer Mode migration, spatial `LayoutEngine` & hover collision avoidance, thread-safe FastMCP HTTP round-trips (87 tools), `LocalWebAssetServer` asset delivery, voice/visual engines, `circular_scanner` telemetry UI, the Neural Command Center console redesign, and J.A.R.V.I.S. Browser HUDs (`tests/test_console_redesign.py`).
+Covers Pydantic schema validation for all 33 visualization types & secret redaction, SQLite persistence & Developer Mode migration, spatial `LayoutEngine` & hover collision avoidance, thread-safe FastMCP HTTP round-trips (91 tools), `LocalWebAssetServer` asset delivery, voice/visual engines, `circular_scanner` telemetry UI, the Neural Command Center console redesign, and source-aware HUDs / J.A.R.V.I.S. Browser HUDs (`tests/test_console_redesign.py`, `tests/test_source_aware_browser_hud.py` — 73 tests).
 
 ---
 

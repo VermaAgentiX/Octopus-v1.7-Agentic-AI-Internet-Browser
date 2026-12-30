@@ -9,18 +9,24 @@
 
   window.OctopusViz.register("information", {
     render(root, payload) {
-      const { escapeHtml, renderMarkdown, safeHref, renderIndicators } = window.OctopusViz;
+      const { escapeHtml, renderMarkdown, safeHref, renderIndicators, renderSourcesBar, extractHost } = window.OctopusViz;
       const tags = (payload.tags || [])
         .map((t) => `<span class="hud-tag hud-interactive-tag" data-tag="${escapeHtml(t)}" title="Click to copy tag">${escapeHtml(t)}</span>`)
         .join("");
 
       const facts = (payload.facts || [])
         .map(
-          (f, idx) => `
+          (f, idx) => {
+            const fSrc = f.source_url && safeHref(f.source_url) !== "#"
+              ? `<a class="hud-source-chip" style="margin-top:4px;padding:1px 6px;font-size:9px;" href="${escapeHtml(safeHref(f.source_url))}" data-source-url="${escapeHtml(safeHref(f.source_url))}" data-source-title="${escapeHtml(f.source_name || f.label)}" onclick="event.stopPropagation();">${escapeHtml(f.source_name || extractHost(f.source_url))} ↗</a>`
+              : "";
+            return `
           <div class="fact-box hud-copy-fact ${idx >= 4 ? "hud-reveal-extra" : ""}" data-fact="${escapeHtml(`${f.label}: ${f.value}`)}" title="Click to copy" style="cursor:pointer;border-top:2px solid ${idx % 2 === 0 ? "var(--accent-cyan)" : "var(--accent-mint)"};">
             <div class="fact-label">◈ ${escapeHtml(f.label)}</div>
             <div class="fact-value">${escapeHtml(f.value)}</div>
-          </div>`
+            ${fSrc}
+          </div>`;
+          }
         )
         .join("");
 
@@ -56,6 +62,7 @@
               <div class="holo-sec-body" data-sec-body="${idx}">
                 ${sec.body_markdown ? `<div style="line-height:1.55;font-size:12.5px;color:#D5F4FA;">${renderMarkdown(sec.body_markdown)}</div>` : ""}
                 ${bullets}
+                ${sec.source_url && safeHref(sec.source_url) !== "#" ? `<div style="margin-top:6px;"><a class="hud-source-chip" style="font-size:9.5px;padding:1px 7px;" href="${escapeHtml(safeHref(sec.source_url))}" data-source-url="${escapeHtml(safeHref(sec.source_url))}" data-source-title="${escapeHtml(sec.source_name || sec.heading)}">${escapeHtml(sec.source_name || extractHost(sec.source_url))} ↗</a></div>` : ""}
               </div>
             </section>`;
         })
@@ -107,18 +114,7 @@
           ${nextHtml}`;
       }
 
-      const sources = (payload.sources || []).length
-        ? `<div style="margin-top:10px;padding-top:8px;border-top:1px solid rgba(0,229,255,0.2);display:flex;flex-wrap:wrap;gap:6px;align-items:center;">
-             <span style="font-family:var(--font-mono);font-size:9.5px;color:var(--text-muted);letter-spacing:0.1em;">SOURCES //</span>
-             ${payload.sources
-               .map((s) => {
-                 const href = safeHref(s.url);
-                 const host = extractHost(href);
-                 return `<a class="hud-btn" style="text-decoration:none;color:var(--accent-cyan);font-size:10px;padding:2px 8px;" href="${escapeHtml(href)}" target="_blank" rel="noopener">${escapeHtml(s.title || host)} <span style="color:var(--accent-amber);">[${escapeHtml(host)}]</span> ↗</a>`;
-               })
-               .join("")}
-           </div>`
-        : "";
+      const sources = renderSourcesBar(payload.sources || []);
 
       const sectionCtrl = !dims.length && rawSections.length >= 2
         ? `<div class="hud-toolbar" style="margin-top:8px;margin-bottom:4px;padding:3px 8px;">

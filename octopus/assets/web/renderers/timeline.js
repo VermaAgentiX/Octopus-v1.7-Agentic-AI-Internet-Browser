@@ -1,7 +1,7 @@
 (function () {
   window.OctopusViz.register("timeline", {
     render(root, payload) {
-      const { escapeHtml, renderMarkdown, safeHref } = window.OctopusViz;
+      const { escapeHtml, renderMarkdown, safeHref, renderSourcesBar, extractHost } = window.OctopusViz;
       const events = payload.events || [];
       const categories = Array.from(new Set(events.map((e) => e.category).filter(Boolean)));
       let activeCat = "ALL";
@@ -35,15 +35,17 @@
           )
           .join("");
 
-        const detailHtml = selected && (selected.details || selected.summary)
+        const detailHtml = selected && (selected.details || selected.summary || selected.source_url)
           ? `<div class="hud-callout" style="margin-top:8px;border-left-color:var(--accent-amber);font-size:12px;">
                <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
                  <span class="hud-tag amber">${escapeHtml(selected.date)}</span>
                  <span style="font-weight:700;color:#E8FCFF;">${escapeHtml(selected.title)}</span>
+                 ${selected.source_url && safeHref(selected.source_url) !== "#" ? `<a class="hud-source-chip" style="padding:1px 6px;font-size:9.5px;" href="${escapeHtml(safeHref(selected.source_url))}" data-source-url="${escapeHtml(safeHref(selected.source_url))}" data-source-title="${escapeHtml(selected.source_name || selected.title)}">${escapeHtml(selected.source_name || extractHost(selected.source_url))} ↗</a>` : ""}
                </div>
                <div style="color:#D5F4FA;margin-top:5px;line-height:1.5;">${renderMarkdown(selected.details || selected.summary || "")}</div>
              </div>`
           : "";
+        const sourcesBarHtml = renderSourcesBar(payload.sources || []);
 
         root.innerHTML = `
           <div class="hud-toolbar">
@@ -59,6 +61,7 @@
           </div>
           <div class="${orientation}">${items || `<div class="hud-panel">No timeline events.</div>`}</div>
           ${detailHtml}
+          ${sourcesBarHtml}
         `;
 
         root.querySelectorAll("[data-cat]").forEach((btn) => {

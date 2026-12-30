@@ -254,6 +254,65 @@ def _register_bridge_handlers(
             window_mode=data.get("window_mode"),
         )
 
+    def handle_browser_open_source(data: dict) -> dict:
+        return viz_manager.open_source_in_browser(
+            url=str(data.get("url") or ""),
+            title=str(data.get("title") or ""),
+            source_viz_id=data.get("source_viz_id"),
+            originating_hud_id=data.get("originating_hud_id"),
+            originating_hud_title=str(data.get("originating_hud_title") or ""),
+            research_session_id=data.get("research_session_id"),
+            source_id=str(data.get("source_id") or ""),
+            new_window=bool(data.get("new_window", False)),
+        )
+
+    def handle_browser_control(data: dict) -> dict:
+        geo_raw = data.get("geometry")
+        geo = WindowGeometry.model_validate(geo_raw) if isinstance(geo_raw, dict) else None
+        return viz_manager.control_browser_hud(
+            action=str(data.get("action") or "navigate"),
+            viz_id=data.get("viz_id"),
+            originating_hud_id=data.get("originating_hud_id"),
+            research_session_id=data.get("research_session_id"),
+            source_id=str(data.get("source_id") or ""),
+            tab_id=data.get("tab_id"),
+            tab_index=int(data["tab_index"]) if data.get("tab_index") is not None else None,
+            new_tab=bool(data.get("new_tab", False)),
+            url=data.get("url"),
+            query=data.get("query"),
+            engine=str(data.get("engine") or "duckduckgo"),
+            title=data.get("title"),
+            zoom=float(data["zoom"]) if data.get("zoom") is not None else None,
+            pinned=data.get("pinned"),
+            collapsed=data.get("collapsed"),
+            geometry=geo,
+            window_mode=data.get("window_mode"),
+        )
+
+    def handle_browser_multi_search(data: dict) -> dict:
+        return viz_manager.launch_multi_search(
+            query=str(data.get("query") or ""),
+            engines=list(data["engines"]) if data.get("engines") is not None else None,
+            layout=str(data.get("layout") or "grid"),
+            window_mode=data.get("window_mode"),
+            use_existing_browsers=bool(data.get("use_existing_browsers", True)),
+        )
+
+    def handle_browser_state(data: dict) -> dict:
+        return viz_manager.get_browser_state(
+            viz_id=data.get("viz_id"),
+            originating_hud_id=data.get("originating_hud_id"),
+            research_session_id=data.get("research_session_id"),
+            browser_id=data.get("browser_id"),
+            include_content=bool(data.get("include_content", False)),
+        )
+
+    def handle_browser_registry(data: dict) -> dict:
+        entries = viz_manager.browser_instance_manager.list_registry(
+            research_session_id=data.get("research_session_id"),
+        )
+        return {"ok": True, "count": len(entries), "registry": entries}
+
     def handle_notify(data: dict) -> dict:
         note = NotificationPayload.model_validate(data)
         bridge.notification_requested.emit(note.title, note.message, note.level, note.duration_ms)
@@ -657,6 +716,11 @@ def _register_bridge_handlers(
     bridge.register_handler("viz.capabilities", handle_viz_capabilities)
     bridge.register_handler("viz.show_webpages", handle_show_webpages)
     bridge.register_handler("viz.present", handle_present)
+    bridge.register_handler("browser.open_source", handle_browser_open_source)
+    bridge.register_handler("browser.control", handle_browser_control)
+    bridge.register_handler("browser.multi_search", handle_browser_multi_search)
+    bridge.register_handler("browser.state", handle_browser_state)
+    bridge.register_handler("browser.registry", handle_browser_registry)
     bridge.register_handler("app.status", handle_status)
     bridge.register_handler("app.notify", handle_notify)
     bridge.register_handler("app.system_info", handle_system_info)
@@ -827,6 +891,7 @@ def run_app(ui_mode: str = "nexus", argv: list[str] | None = None) -> int:
             voice_controller=voice_controller,
             visual_engine=visual_engine,
             animation_manager=anim_mgr,
+            source_opener=viz_manager.open_source_in_browser,
         )
         workspace.hud_coordinator = hud_coordinator
 

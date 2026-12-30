@@ -43,7 +43,9 @@ class ResearchHud(BaseHoloHud):
 
         self._summary_view = QTextBrowser(self._body_host)
         self._summary_view.setMinimumHeight(110)
-        self._summary_view.setOpenExternalLinks(True)
+        self._summary_view.setOpenExternalLinks(False)
+        self._summary_view.setOpenLinks(False)
+        self._summary_view.anchorClicked.connect(lambda url: self.emit_source_click(url.toString(), ""))
         self._summary_view.setStyleSheet(
             "QTextBrowser { background: rgba(5, 18, 28, 215); color: #DFFCF8; border: 1px solid #13475E; "
             "border-radius: 6px; padding: 8px; font-family: 'Segoe UI', sans-serif; font-size: 12.5px; }"
@@ -96,6 +98,7 @@ class ResearchHud(BaseHoloHud):
             title = str(s.get("title") or "")
             url = str(s.get("url") or "")
             snip = str(s.get("snippet") or "")
+            src_id = str(s.get("source_id") or s.get("id") or "").strip()
             card = SourceCardWidget(
                 title,
                 url,
@@ -103,6 +106,11 @@ class ResearchHud(BaseHoloHud):
                 source=str(s.get("source") or ""),
                 credibility=str(s.get("credibility") or "web"),
                 verified=bool(s.get("verified", False)),
+                source_id=src_id,
+                originating_hud_id=self.hud_id,
+                originating_hud_title=self._title,
+                research_session_id=self.research_session_id,
+                on_open=lambda u, t, sid=src_id: self.emit_source_click(u, t, source_id=sid),
                 parent=self._sources_box,
             )
             self._sources_lay.addWidget(card)

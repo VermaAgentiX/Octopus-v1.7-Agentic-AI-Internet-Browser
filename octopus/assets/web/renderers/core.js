@@ -78,6 +78,70 @@
     return "#";
   }
 
+  function extractHost(url) {
+    try {
+      return new URL(String(url)).hostname.replace(/^www\./, "");
+    } catch (_) {
+      return "source";
+    }
+  }
+
+  function normalizeSources(payloadOrList) {
+    const raw = Array.isArray(payloadOrList)
+      ? payloadOrList
+      : (payloadOrList && (payloadOrList.sources || payloadOrList.results || payloadOrList.citations)) || [];
+    const seen = new Set();
+    const out = [];
+    for (const item of raw) {
+      if (!item || typeof item !== "object") continue;
+      const href = safeHref(item.url || item.source_url || "");
+      if (href === "#") continue;
+      const key = href.replace(/\/+$/, "").toLowerCase();
+      if (seen.has(key)) continue;
+      seen.add(key);
+      const host = item.source || item.source_name || extractHost(href);
+      out.push({
+        source_id: String(item.source_id || item.id || ""),
+        title: String(item.title || host || href),
+        url: href,
+        source: String(host),
+        snippet: String(item.snippet || item.excerpt || item.quote || ""),
+        credibility: String(item.credibility || "web"),
+        verified: Boolean(item.verified),
+      });
+    }
+    return out;
+  }
+
+  function renderSourcesBar(payloadOrList, opts) {
+    const items = normalizeSources(payloadOrList);
+    if (!items.length) return "";
+    const options = opts || {};
+    const label = String(options.label || "VERIFIED SOURCES");
+    const extraClass = options.revealExtra ? " hud-reveal-extra" : "";
+    const chips = items
+      .map((s) => {
+        const badge = s.verified
+          ? `<span class="hud-source-badge">✓ ${escapeHtml(String(s.credibility || "VERIFIED").toUpperCase())}</span>`
+          : "";
+        const tip = s.snippet ? `${s.title} — ${s.snippet.slice(0, 140)}` : `${s.title} (${s.url})`;
+        return `<a class="hud-source-chip" href="${escapeHtml(s.url)}" data-source-id="${escapeHtml(s.source_id || "")}" data-source-url="${escapeHtml(s.url)}" data-source-title="${escapeHtml(s.title)}" title="${escapeHtml(tip)}">
+          <span>${escapeHtml(s.title.slice(0, 56))}</span>
+          <span class="hud-source-host">[${escapeHtml(s.source)}]</span>
+          ${badge}
+          <span style="color:var(--accent-mint);">↗</span>
+        </a>`;
+      })
+      .join("");
+    return `<div class="hud-sources-bar${extraClass}">
+      <div class="hud-sources-head">
+        <span>◈ ${escapeHtml(label)} (${items.length})</span>
+        <span style="color:var(--accent-cyan);">CLICK ANY SOURCE TO OPEN IN BROWSER HUD</span>
+      </div>
+      <div class="hud-sources-list">${chips}</div>
+    </div>`;
+  }
+
   function startParticles() {
     if (document.body.classList.contains("circular-mode") || document.body.classList.contains("hud-no-particles")) {
       return;
@@ -201,6 +265,26 @@
     escapeHtml,
     renderMarkdown,
     safeHref,
+    extractHost,
+    normalizeSources,
+    renderSourcesBar,
+    openSourceUrl(url, title, sourceId) {
+      const href = safeHref(url);
+      if (href === "#") return false;
+      const vizId = (currentEnvelope && currentEnvelope.viz_id) || "";
+      const payload = (currentEnvelope && currentEnvelope.payload) || {};
+      const sessionId = payload.research_session_id || payload.session_id || "";
+      this.emitUiEvent("open_url", {
+        source_id: String(sourceId || ""),
+        originating_hud_id: String(vizId),
+        research_session_id: String(sessionId),
+        source_url: href,
+        source_title: String(title || extractHost(href)),
+        url: href,
+        title: String(title || extractHost(href)),
+      });
+      return true;
+    },
     renderIndicators,
     getDensity() {
       return currentDensity;
@@ -308,6 +392,18 @@
         root.classList.add("hud-materialize");
       }
       renderer.render(root, currentEnvelope.payload || {}, currentEnvelope);
+      if (
+        !["circular_scanner", "custom_hud", "webpage"].includes(String(currentEnvelope.viz_type || "")) &&
+        !root.querySelector(".hud-sources-bar")
+      ) {
+        const autoHtml = renderSourcesBar(currentEnvelope.payload || {});
+        if (autoHtml) {
+          const wrap = document.createElement("div");
+          wrap.id = "hud-auto-sources";
+          wrap.innerHTML = autoHtml;
+          root.appendChild(wrap);
+        }
+      }
     },
   };
 
@@ -336,6 +432,18 @@
 
   window.addEventListener("DOMContentLoaded", () => {
     connectQtBridge();
+    document.addEventListener("click", (e) => {
+      const target = e.target && e.target.closest ? e.target.closest("[data-source-url], a[href^='http://'], a[href^='https://']") : null;
+      if (!target) return;
+      const rawUrl = target.getAttribute("data-source-url") || target.getAttribute("href") || "";
+      const title = target.getAttribute("data-source-title") || (target.textContent || "").trim();
+      const sourceId = target.getAttribute("data-source-id") || "";
+      if (rawUrl && safeHref(rawUrl) !== "#") {
+        e.preventDefault();
+        e.stopPropagation();
+        window.OctopusViz.openSourceUrl(rawUrl, title, sourceId);
+      }
+    });
     document.addEventListener("pointerdown", (e) => {
       if (document.body.classList.contains("hud-no-anim")) return;
       const ring = document.createElement("span");

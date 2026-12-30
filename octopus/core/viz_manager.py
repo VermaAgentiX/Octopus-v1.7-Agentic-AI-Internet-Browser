@@ -5,9 +5,11 @@ from __future__ import annotations
 import copy
 import uuid
 from typing import Any
+from urllib.parse import quote_plus, urlparse
 
 from PySide6.QtCore import QObject, Signal
 
+from octopus.core.browser_instance_manager import BrowserInstanceManager
 from octopus.core.layout_engine import LayoutEngine
 from octopus.core.models import (
     ApplicationStatusResult,
@@ -20,15 +22,28 @@ from octopus.core.models import (
     VizType,
     WindowGeometry,
     WindowMode,
+    _validate_http_url,
     validate_viz_payload,
 )
 from octopus.core.storage import StateStore, utc_now_iso
 from octopus.core.workspace_manager import WorkspaceManager
 
 
-def url_to_title(url: str, idx: int = 0) -> str:
-    from urllib.parse import urlparse
+_SEARCH_ENGINE_TEMPLATES: dict[str, tuple[str, str]] = {
+    "duckduckgo": ("DuckDuckGo", "https://duckduckgo.com/?q={query}"),
+    "wikipedia": (
+        "Wikipedia",
+        "https://en.wikipedia.org/w/index.php?fulltext=1&search={query}&title=Special%3ASearch&ns0=1",
+    ),
+    "bing": ("Bing", "https://www.bing.com/search?q={query}"),
+    "youtube": ("YouTube", "https://www.youtube.com/results?search_query={query}"),
+    "google": ("Google", "https://www.google.com/search?q={query}"),
+    "github": ("GitHub", "https://github.com/search?q={query}"),
+    "arxiv": ("arXiv", "https://arxiv.org/search/?query={query}&searchtype=all"),
+}
 
+
+def url_to_title(url: str, idx: int = 0) -> str:
     host = (urlparse(url).hostname or "").replace("www.", "")
     return host or f"Web HUD {idx + 1}"
 
@@ -103,6 +118,77 @@ class VisualizationManager(QObject):
 
         self._records: dict[str, VisualizationRecord] = {}
         self._windows: dict[str, Any] = {}
+        self._active_source_browser: Any = None
+        self.browser_instance_manager = BrowserInstanceManager(
+            workspace=workspace,
+            layout_engine=layout_engine,
+            store=store,
+            viz_manager=self,
+        )
+        self.workspace.browser_instance_manager = self.browser_instance_manager
+        self.workspace.set_source_opener(self.open_source_in_browser)
+
+    def _resolve_active_session_id(
+        self,
+        payload: dict[str, Any] | None = None,
+        explicit: str | None = None,
+    ) -> str:
+        if explicit and str(explicit).strip():
+            return str(explicit).strip()
+        if isinstance(payload, dict):
+            for k in ("research_session_id", "session_id"):
+                val = payload.get(k)
+                if val and str(val).strip():
+                    return str(val).strip()
+        ctx = getattr(self.workspace, "context_manager", None)
+        if ctx is not None and getattr(ctx, "active_session_id", ""):
+            return str(ctx.active_session_id).strip() or "default"
+        return "default"
+
+    def _register_managed_browser(
+        self,
+        *,
+        browser: Any,
+        viz_id: str,
+        title: str,
+        geometry: WindowGeometry,
+        window_mode: WindowMode,
+        research_session_id: str,
+        originating_hud_id: str,
+    ) -> None:
+        """Attach a HUD-scoped BrowserWindow created by BrowserInstanceManager into VisualizationManager."""
+        now = utc_now_iso()
+        actual_mode = self.workspace.attach_window(browser, mode=window_mode)
+        payload = {
+            "url": browser.current_url() or "about:blank",
+            "browser_id": getattr(browser, "browser_id", viz_id),
+            "originating_hud_id": originating_hud_id,
+            "originating_hud_title": getattr(browser, "originating_hud_title", ""),
+            "research_session_id": research_session_id,
+            "pinned": bool(browser.is_frozen()),
+        }
+        record = VisualizationRecord(
+            viz_id=viz_id,
+            viz_type="webpage",
+            title=title,
+            window_mode=actual_mode,
+            geometry=geometry,
+            research_session_id=research_session_id,
+            auto_placed=True,
+            pinned=bool(browser.is_frozen()),
+            click_through=bool(getattr(browser, "click_through", False)),
+            version=1,
+            created_at=now,
+            updated_at=now,
+            payload=payload,
+        )
+        self._records[viz_id] = record
+        self._windows[viz_id] = browser
+        browser.url_navigated.connect(self._on_browser_url_navigated)
+        browser.title_synced.connect(self._on_browser_title_synced)
+        browser.closed_with_id.connect(self._on_window_closed)
+        self.store.save_visualization(record, is_open=True)
+        self.visualizations_changed.emit()
 
     def create_or_replace(
         self,
@@ -112,25 +198,87 @@ class VisualizationManager(QObject):
         viz_id: str | None = None,
         geometry: WindowGeometry | None = None,
         window_mode: WindowMode | None = None,
+        research_session_id: str | None = None,
         _skip_auto_visuals: bool = False,
     ) -> VisualizationResult:
         """Create a new persistent visualization window, or update if viz_id already exists."""
         target_id = (viz_id or "").strip() or f"viz-{uuid.uuid4().hex[:8]}"
+        effective_payload = dict(payload)
+        resolved_session = self._resolve_active_session_id(effective_payload, research_session_id)
 
         if target_id in self._windows:
             return self.update_visualization(
                 viz_id=target_id,
                 mode="replace",
                 title=title,
-                payload=payload,
+                payload=effective_payload,
                 geometry=geometry,
                 focus=True,
                 expected_viz_type=viz_type,
             )
 
+        # Enforce 1:1 HUD-to-Browser routing if a webpage request is explicitly scoped to an originating HUD
+        origin_hud_id = str(effective_payload.get("originating_hud_id") or "").strip()
+        if viz_type == "webpage" and origin_hud_id:
+            existing_br = self.browser_instance_manager.get_browser_for_hud(
+                origin_hud_id,
+                research_session_id=resolved_session,
+                create=False,
+            )
+            if existing_br is not None:
+                res = self.browser_instance_manager.open_source_for_hud(
+                    {
+                        "source_id": str(effective_payload.get("source_id") or ""),
+                        "originating_hud_id": origin_hud_id,
+                        "originating_hud_title": str(effective_payload.get("originating_hud_title") or ""),
+                        "research_session_id": resolved_session,
+                        "source_url": str(effective_payload.get("url") or ""),
+                        "source_title": title,
+                    }
+                )
+                b_vid = str(res.get("viz_id") or existing_br.viz_id)
+                rec = self._records.get(b_vid)
+                return VisualizationResult(
+                    ok=True,
+                    viz_id=b_vid,
+                    viz_type="webpage",
+                    title=rec.title if rec else existing_br.windowTitle(),
+                    version=rec.version if rec else 1,
+                    window_mode=rec.window_mode if rec else "floating",
+                    geometry=rec.geometry if rec else WindowGeometry(),
+                    message=f"Reused dedicated browser '{b_vid}' for HUD '{origin_hud_id}'.",
+                )
+            br = self.browser_instance_manager.create_browser_for_hud(
+                origin_hud_id,
+                research_session_id=resolved_session,
+                hud_title=str(effective_payload.get("originating_hud_title") or ""),
+                window_mode=window_mode,
+                geometry=geometry,
+                zoom=float(effective_payload.get("zoom", 0.85)),
+                pinned=bool(effective_payload.get("pinned", False)),
+            )
+            br.open_source_tab(
+                str(effective_payload.get("url") or ""),
+                title=title,
+                source_id=str(effective_payload.get("source_id") or ""),
+                focus=True,
+            )
+            self.browser_instance_manager._sync_browser_record(br.browser_id)
+            rec = self._records[br.viz_id]
+            return VisualizationResult(
+                ok=True,
+                viz_id=br.viz_id,
+                viz_type="webpage",
+                title=rec.title,
+                version=rec.version,
+                window_mode=rec.window_mode,
+                geometry=rec.geometry,
+                message=f"Created dedicated browser '{br.viz_id}' for HUD '{origin_hud_id}'.",
+            )
+
         auto_placed = geometry is None
         resolved_mode: WindowMode = window_mode or self.workspace.window_mode
-        if geometry is None and resolved_mode == "floating" and viz_type != "webpage":
+        if geometry is None and resolved_mode == "floating":
             existing_geos = [
                 rec.geometry
                 for rec in self._records.values()
@@ -149,14 +297,20 @@ class VisualizationManager(QObject):
                 prefer_large=(viz_type in {"dashboard", "comparison", "knowledge_graph"} and len(self._windows) == 0),
             )
         now = utc_now_iso()
-        effective_payload = dict(payload)
-        if self.workspace.hud_settings.always_on_top_default and "pinned" not in effective_payload:
+        if (
+            self.workspace.hud_settings.always_on_top_default
+            and "pinned" not in effective_payload
+            and viz_type != "webpage"
+        ):
             effective_payload["pinned"] = True
 
         if viz_type == "webpage":
             win = self._create_webpage_window(target_id, title, effective_payload, resolved_geo)
         else:
+            effective_payload.setdefault("research_session_id", resolved_session)
             win = self._create_viz_window(target_id, viz_type, title, effective_payload, resolved_geo)
+            if hasattr(win, "set_research_session_id"):
+                win.set_research_session_id(resolved_session)
 
         actual_mode = self.workspace.attach_window(win, mode=resolved_mode)
 
@@ -166,6 +320,7 @@ class VisualizationManager(QObject):
             title=title,
             window_mode=actual_mode,
             geometry=resolved_geo,
+            research_session_id=resolved_session,
             auto_placed=auto_placed,
             pinned=bool(effective_payload.get("pinned", False)),
             click_through=bool(effective_payload.get("click_through", False)),
@@ -176,6 +331,14 @@ class VisualizationManager(QObject):
         )
         self._records[target_id] = record
         self._windows[target_id] = win
+
+        if viz_type != "webpage":
+            self.browser_instance_manager.register_hud(
+                target_id,
+                title=title,
+                research_session_id=resolved_session,
+                sources=effective_payload.get("sources") if isinstance(effective_payload.get("sources"), list) else None,
+            )
 
         self.store.save_visualization(self._records[target_id], is_open=True)
         self.visualizations_changed.emit()
@@ -228,11 +391,28 @@ class VisualizationManager(QObject):
     ) -> Any:
         from octopus.ui.browser_window import BrowserWindow
 
-        win = BrowserWindow(self.workspace, viz_id=viz_id)
+        origin_hud_id = str(payload.get("originating_hud_id") or "").strip()
+        origin_hud_title = str(payload.get("originating_hud_title") or "").strip()
+        session_id = str(payload.get("research_session_id") or "default").strip() or "default"
+        win = BrowserWindow(
+            self.workspace,
+            viz_id=viz_id,
+            browser_id=viz_id,
+            originating_hud_id=origin_hud_id,
+            originating_hud_title=origin_hud_title,
+            research_session_id=session_id,
+        )
         win.configure_runtime_mode()
         if hasattr(win, "apply_hud_settings"):
             win.apply_hud_settings(self.workspace.hud_settings)
-        win.setWindowTitle(title)
+        if origin_hud_id:
+            win.set_originating_hud(
+                origin_hud_id,
+                hud_title=origin_hud_title,
+                research_session_id=session_id,
+            )
+        else:
+            win.setWindowTitle(title)
         win.setGeometry(geometry.x or 40, geometry.y or 40, geometry.width, geometry.height)
         win.navigate_to(payload["url"])
         win.set_zoom(float(payload.get("zoom", 0.85)))
@@ -240,8 +420,21 @@ class VisualizationManager(QObject):
             win.set_frozen(bool(payload.get("pinned")))
         if payload.get("click_through") and hasattr(win, "set_click_through"):
             win.set_click_through(True)
+        win.url_navigated.connect(self._on_browser_url_navigated)
+        win.title_synced.connect(self._on_browser_title_synced)
         win.closed_with_id.connect(self._on_window_closed)
         return win
+
+    def _on_browser_url_navigated(self, viz_id: str, url: str) -> None:
+        rec = self._records.get(viz_id)
+        if rec is not None and rec.viz_type == "webpage":
+            rec.payload["url"] = url
+            rec.updated_at = utc_now_iso()
+
+    def _on_browser_title_synced(self, viz_id: str, page_title: str) -> None:
+        rec = self._records.get(viz_id)
+        if rec is not None and rec.viz_type == "webpage" and page_title:
+            rec.payload["page_title"] = page_title
 
     def _create_viz_window(
         self,
@@ -265,6 +458,8 @@ class VisualizationManager(QObject):
             win.apply_hud_settings(self.workspace.hud_settings)
         if hasattr(win, "set_peer_rects_provider"):
             win.set_peer_rects_provider(self._get_peer_rects_for)
+        if hasattr(win, "set_open_url_handler"):
+            win.set_open_url_handler(self.open_source_in_browser)
         win.setGeometry(geometry.x or 40, geometry.y or 40, geometry.width, geometry.height)
         win.closed_with_id.connect(self._on_window_closed)
         if hasattr(win, "ui_event_received"):
@@ -511,7 +706,11 @@ class VisualizationManager(QObject):
             ids = list(self._windows.keys())
             for vid in ids:
                 win = self._windows.pop(vid, None)
-                self._records.pop(vid, None)
+                rec = self._records.pop(vid, None)
+                if rec is not None and rec.viz_type != "webpage":
+                    self.browser_instance_manager.on_hud_destroyed(
+                        vid, research_session_id=rec.research_session_id
+                    )
                 if win is not None:
                     win.close()
                 self.store.mark_visualization_closed(vid)
@@ -522,7 +721,11 @@ class VisualizationManager(QObject):
             raise KeyError(f"Visualization '{viz_id}' not found.")
 
         win = self._windows.pop(viz_id)
-        self._records.pop(viz_id, None)
+        rec = self._records.pop(viz_id, None)
+        if rec is not None and rec.viz_type != "webpage":
+            self.browser_instance_manager.on_hud_destroyed(
+                viz_id, research_session_id=rec.research_session_id
+            )
         win.close()
         self.store.mark_visualization_closed(viz_id)
         self.visualizations_changed.emit()
@@ -651,6 +854,444 @@ class VisualizationManager(QObject):
             "webpages": created,
         }
 
+    # --- Source-Aware Browser HUD & Autonomous Multi-Search Controls ---
+
+    def _iter_all_browsers(self) -> list[Any]:
+        """Return deduplicated live BrowserWindow instances across Multi-Search and managed HUDs."""
+        seen: set[int] = set()
+        out: list[Any] = []
+        candidates = (
+            list(self.workspace.extra_browsers)
+            + list(self.workspace.primary_browsers)
+            + [
+                win
+                for vid, win in self._windows.items()
+                if self._records.get(vid) is not None and self._records[vid].viz_type == "webpage"
+            ]
+        )
+        for br in candidates:
+            try:
+                _ = br.isVisible()
+            except RuntimeError:
+                continue
+            ident = id(br)
+            if ident not in seen:
+                seen.add(ident)
+                out.append(br)
+        return out
+
+    def _is_live_unfrozen_browser(self, br: Any) -> bool:
+        if br is None:
+            return False
+        try:
+            _ = br.isVisible()
+            return not br.is_frozen()
+        except RuntimeError:
+            return False
+
+    def _resolve_target_browser(
+        self,
+        *,
+        viz_id: str | None = None,
+        originating_hud_id: str | None = None,
+        research_session_id: str | None = None,
+        browser_id: str | None = None,
+        new_window: bool = False,
+    ) -> Any | None:
+        if originating_hud_id and str(originating_hud_id).strip():
+            return self.browser_instance_manager.get_browser_for_hud(
+                str(originating_hud_id).strip(),
+                research_session_id=research_session_id,
+                create=False,
+            )
+
+        lookup_id = (viz_id or browser_id or "").strip()
+        if lookup_id:
+            if lookup_id in self._windows:
+                win = self._windows[lookup_id]
+                rec = self._records.get(lookup_id)
+                if rec is not None and rec.viz_type == "webpage":
+                    return win
+            managed = self.browser_instance_manager.get_browser_by_id(lookup_id)
+            if managed is not None:
+                return managed
+            for idx, br in enumerate(self.workspace.primary_browsers + self.workspace.extra_browsers):
+                try:
+                    if (
+                        getattr(br, "viz_id", None) == lookup_id
+                        or getattr(br, "browser_id", None) == lookup_id
+                        or lookup_id == f"browser-{idx}"
+                    ):
+                        return br
+                except RuntimeError:
+                    continue
+            return None
+
+        if new_window:
+            return None
+
+        # Without an explicit originating_hud_id or viz_id, never hijack another HUD's dedicated browser.
+        if self._is_live_unfrozen_browser(self._active_source_browser) and not getattr(
+            self._active_source_browser, "originating_hud_id", ""
+        ):
+            if self._active_source_browser in self._iter_all_browsers():
+                return self._active_source_browser
+
+        for br in self._iter_all_browsers():
+            if self._is_live_unfrozen_browser(br) and not getattr(br, "originating_hud_id", ""):
+                return br
+        return None
+
+    def open_source_in_browser(
+        self,
+        url: str,
+        *,
+        title: str = "",
+        source_viz_id: str | None = None,
+        originating_hud_id: str | None = None,
+        originating_hud_title: str = "",
+        research_session_id: str | None = None,
+        source_id: str = "",
+        new_window: bool = False,
+    ) -> dict[str, Any]:
+        """Open a clicked source reference URL inside the originating HUD's dedicated Browser HUD."""
+        clean_url = _validate_http_url(url)
+        hud_id = (originating_hud_id or source_viz_id or "").strip() or "__standalone__"
+        display_title = (title or "").strip() or url_to_title(clean_url)
+        session_id = self.browser_instance_manager.resolve_session_for_hud(
+            hud_id, research_session_id
+        )
+        hud_title = (originating_hud_title or "").strip()
+        if not hud_title and hud_id != "__standalone__":
+            hud_title = self.browser_instance_manager.resolve_hud_title(
+                hud_id, research_session_id=session_id
+            )
+        elif hud_id == "__standalone__" and not hud_title:
+            hud_title = "Standalone Sources"
+
+        result = self.browser_instance_manager.open_source_for_hud(
+            {
+                "source_id": source_id,
+                "originating_hud_id": hud_id,
+                "originating_hud_title": hud_title,
+                "research_session_id": session_id,
+                "source_url": clean_url,
+                "source_title": display_title,
+            }
+        )
+        b_vid = result.get("viz_id")
+        if b_vid and b_vid in self._windows:
+            self._active_source_browser = self._windows[b_vid]
+        return result
+
+    def control_browser_hud(
+        self,
+        *,
+        action: str = "navigate",
+        viz_id: str | None = None,
+        originating_hud_id: str | None = None,
+        research_session_id: str | None = None,
+        source_id: str = "",
+        tab_id: str | None = None,
+        tab_index: int | None = None,
+        new_tab: bool = False,
+        url: str | None = None,
+        query: str | None = None,
+        engine: str = "duckduckgo",
+        title: str | None = None,
+        zoom: float | None = None,
+        pinned: bool | None = None,
+        collapsed: bool | None = None,
+        geometry: WindowGeometry | None = None,
+        window_mode: WindowMode | None = None,
+    ) -> dict[str, Any]:
+        """Autonomously create, navigate, search, or control a floating Browser HUD."""
+        act = (action or "navigate").strip().lower()
+        target_url = (url or "").strip()
+        if act == "search" or (query and not target_url):
+            q = (query or "").strip()
+            if not q:
+                return {"ok": False, "error": "Provide 'query' or 'url' for browser action."}
+            eng_key = (engine or "duckduckgo").strip().lower()
+            eng_label, tpl = _SEARCH_ENGINE_TEMPLATES.get(
+                eng_key, _SEARCH_ENGINE_TEMPLATES["duckduckgo"]
+            )
+            target_url = tpl.replace("{query}", quote_plus(q))
+            if not title:
+                title = f"{eng_label}: {q[:36]}"
+
+        if target_url:
+            target_url = _validate_http_url(target_url)
+
+        hud_scope = (originating_hud_id or "").strip()
+        if hud_scope:
+            sid = self.browser_instance_manager.resolve_session_for_hud(
+                hud_scope, research_session_id
+            )
+            if act in {"open", "new_tab"} or (new_tab and act in {"navigate", "search"}):
+                if not target_url:
+                    return {"ok": False, "error": "Provide 'url' or 'query' to open a tab in HUD browser."}
+                res = self.open_source_in_browser(
+                    target_url,
+                    title=title or url_to_title(target_url),
+                    originating_hud_id=hud_scope,
+                    research_session_id=sid,
+                    source_id=source_id,
+                )
+                target = self._windows.get(res.get("viz_id") or "")
+                if target is not None:
+                    if zoom is not None:
+                        target.set_zoom(max(0.25, min(3.0, float(zoom))))
+                    if pinned is not None:
+                        target.set_frozen(bool(pinned))
+                    if collapsed is not None:
+                        target.set_collapsed(bool(collapsed))
+                return {**res, "action": act}
+
+        target = self._resolve_target_browser(
+            viz_id=viz_id,
+            originating_hud_id=hud_scope or None,
+            research_session_id=research_session_id,
+        )
+        if target is None and act in {"navigate", "search", "open", "new_tab"}:
+            if not target_url:
+                return {"ok": False, "error": "Provide 'url' or 'query' to open a Browser HUD."}
+            if hud_scope:
+                sid = self.browser_instance_manager.resolve_session_for_hud(
+                    hud_scope, research_session_id
+                )
+                target = self.browser_instance_manager.create_browser_for_hud(
+                    hud_scope,
+                    research_session_id=sid,
+                    window_mode=window_mode,
+                    geometry=geometry,
+                    zoom=float(zoom if zoom is not None else 0.85),
+                    pinned=bool(pinned) if pinned is not None else False,
+                )
+                target.open_source_tab(
+                    target_url,
+                    title=title or url_to_title(target_url),
+                    source_id=source_id,
+                    focus=True,
+                )
+                self.browser_instance_manager._sync_browser_record(target.browser_id)
+                return {
+                    "ok": True,
+                    "action": act,
+                    "viz_id": target.viz_id,
+                    "browser_id": target.browser_id,
+                    "originating_hud_id": hud_scope,
+                    "research_session_id": sid,
+                    "browser": target.get_snapshot(),
+                }
+            res = self.create_or_replace(
+                viz_type="webpage",
+                title=title or url_to_title(target_url),
+                payload={
+                    "url": target_url,
+                    "zoom": float(zoom if zoom is not None else 0.85),
+                    "pinned": bool(pinned) if pinned is not None else False,
+                },
+                viz_id=viz_id or ("multisearch-browser" if "multisearch-browser" not in self._windows else None),
+                geometry=geometry,
+                window_mode=window_mode,
+            )
+            target = self._windows.get(res.viz_id)
+            if target is not None:
+                self._active_source_browser = target
+            return {
+                "ok": True,
+                "action": act,
+                "viz_id": res.viz_id,
+                "browser": target.get_snapshot() if target is not None and hasattr(target, "get_snapshot") else {},
+            }
+
+        if target is None:
+            raise KeyError(f"Browser HUD '{hud_scope or viz_id or 'active'}' not found.")
+
+        vid = getattr(target, "viz_id", None)
+        if act in {"open", "new_tab"} and target_url and hasattr(target, "open_source_tab"):
+            if hasattr(target, "is_collapsed") and target.is_collapsed:
+                target.set_collapsed(False)
+            target.open_source_tab(target_url, title=title or "", source_id=source_id, focus=True)
+            target.showNormal()
+            target.raise_()
+            target.activateWindow()
+        elif act == "switch_tab" and hasattr(target, "focus_tab"):
+            if not target.focus_tab(tab_id=tab_id, index=tab_index):
+                return {"ok": False, "action": act, "error": "Requested tab not found."}
+        elif act == "close_tab" and hasattr(target, "close_tab"):
+            if not target.close_tab(tab_id=tab_id, index=tab_index):
+                return {"ok": False, "action": act, "error": "Requested tab not found."}
+        elif act in {"navigate", "search", "open"} and target_url:
+            if hasattr(target, "is_collapsed") and target.is_collapsed:
+                target.set_collapsed(False)
+            if title and not getattr(target, "originating_hud_title", ""):
+                target.setWindowTitle(title)
+            target.navigate_to(target_url)
+            target.showNormal()
+            target.raise_()
+            target.activateWindow()
+        elif act == "back":
+            moved = target.go_back() if hasattr(target, "go_back") else False
+            if not moved:
+                return {"ok": False, "action": act, "error": "No back history entry available."}
+        elif act == "forward":
+            moved = target.go_forward() if hasattr(target, "go_forward") else False
+            if not moved:
+                return {"ok": False, "action": act, "error": "No forward history entry available."}
+        elif act == "reload":
+            if hasattr(target, "reload_page"):
+                target.reload_page()
+            else:
+                target._web_view.reload()
+        elif act == "zoom" and zoom is not None:
+            target.set_zoom(max(0.25, min(3.0, float(zoom))))
+        elif act in {"pin", "unpin"}:
+            target.set_frozen(act == "pin")
+        elif act == "collapse":
+            target.set_collapsed(True)
+        elif act == "expand":
+            target.set_collapsed(False)
+            target.set_density_state("expanded", manual=True)
+        elif act == "maximize":
+            target.set_density_state("maximized", manual=True)
+        elif act == "restore":
+            target.set_density_state("compact", manual=True)
+        elif act == "focus":
+            target.showNormal()
+            target.raise_()
+            target.activateWindow()
+        elif act == "close":
+            if vid and vid in self._windows:
+                return self.close_visualization(viz_id=vid)
+            target.close()
+            return {"ok": True, "action": "close", "closed_ids": [vid or "browser"]}
+
+        if zoom is not None and act != "zoom":
+            target.set_zoom(max(0.25, min(3.0, float(zoom))))
+        if pinned is not None and act not in {"pin", "unpin"}:
+            target.set_frozen(bool(pinned))
+        if collapsed is not None and act not in {"collapse", "expand"}:
+            target.set_collapsed(bool(collapsed))
+        if geometry is not None:
+            geo = self.layout_engine.resolve_geometry(geometry, active_count=len(self._windows))
+            target.setGeometry(geo.x or target.x(), geo.y or target.y(), geo.width, geo.height)
+
+        if vid and vid in self._records:
+            rec = self._records[vid]
+            if title:
+                rec.title = title
+            if target_url:
+                rec.payload["url"] = target_url
+            if zoom is not None:
+                rec.payload["zoom"] = float(zoom)
+            rec.pinned = target.is_frozen()
+            rec.version += 1
+            rec.updated_at = utc_now_iso()
+            self.store.save_visualization(rec, is_open=True)
+            self.visualizations_changed.emit()
+
+        if hasattr(target, "originating_hud_id") and getattr(target, "originating_hud_id", ""):
+            self.browser_instance_manager._sync_browser_record(target.browser_id)
+        if not getattr(target, "originating_hud_id", ""):
+            self._active_source_browser = target
+        return {
+            "ok": True,
+            "action": act,
+            "viz_id": vid,
+            "browser_id": getattr(target, "browser_id", vid),
+            "originating_hud_id": getattr(target, "originating_hud_id", ""),
+            "browser": target.get_snapshot() if hasattr(target, "get_snapshot") else {},
+        }
+
+    def launch_multi_search(
+        self,
+        *,
+        query: str,
+        engines: list[str] | None = None,
+        layout: str = "grid",
+        window_mode: WindowMode | None = None,
+        use_existing_browsers: bool = True,
+    ) -> dict[str, Any]:
+        """Execute a synchronized multi-engine search across Browser HUDs."""
+        cleaned = (query or "").strip()
+        if not cleaned:
+            return {"ok": False, "error": "Query cannot be empty."}
+        encoded = quote_plus(cleaned)
+        self.store.add_search_query(cleaned, mode="agent_multi_search")
+
+        if use_existing_browsers and not engines and self.workspace.primary_browsers:
+            updated: list[dict[str, Any]] = []
+            for idx, (br, tpl) in enumerate(zip(self.workspace.primary_browsers, self.workspace.url_templates)):
+                try:
+                    if not br.is_frozen():
+                        url = tpl.replace("{query}", encoded)
+                        br.navigate_to(url)
+                        br.show()
+                        br.raise_()
+                        updated.append(br.get_snapshot() if hasattr(br, "get_snapshot") else {"index": idx, "url": url})
+                except RuntimeError:
+                    continue
+            if updated:
+                return {"ok": True, "query": cleaned, "mode": "existing_primary_browsers", "count": len(updated), "webpages": updated}
+
+        selected_engines = [e.strip().lower() for e in (engines or ["duckduckgo", "wikipedia", "bing", "youtube"]) if e.strip()]
+        pages: list[dict[str, Any]] = []
+        for eng in selected_engines:
+            label, tpl = _SEARCH_ENGINE_TEMPLATES.get(eng, (eng.title(), "https://duckduckgo.com/?q={query}"))
+            pages.append(
+                {
+                    "viz_id": f"multisearch-{eng}",
+                    "title": f"{label}: {cleaned[:28]}",
+                    "url": tpl.replace("{query}", encoded),
+                }
+            )
+        res = self.show_webpages(pages, layout=layout, window_mode=window_mode)
+        res["query"] = cleaned
+        res["engines"] = selected_engines
+        return res
+
+    def get_browser_state(
+        self,
+        *,
+        viz_id: str | None = None,
+        originating_hud_id: str | None = None,
+        research_session_id: str | None = None,
+        browser_id: str | None = None,
+        include_content: bool = False,
+    ) -> dict[str, Any]:
+        """Inspect live Browser HUD state (URL, title, tabs, history, HUD registry, optional page text/links)."""
+        if viz_id or originating_hud_id or browser_id:
+            target = self._resolve_target_browser(
+                viz_id=viz_id,
+                originating_hud_id=originating_hud_id,
+                research_session_id=research_session_id,
+                browser_id=browser_id,
+            )
+            if target is None:
+                raise KeyError(
+                    f"Browser HUD '{originating_hud_id or viz_id or browser_id}' not found."
+                )
+            return {
+                "ok": True,
+                "browser": target.get_snapshot(include_content=include_content) if hasattr(target, "get_snapshot") else {},
+            }
+
+        browsers = [
+            br.get_snapshot(include_content=include_content)
+            for br in self._iter_all_browsers()
+            if hasattr(br, "get_snapshot")
+        ]
+        return {
+            "ok": True,
+            "count": len(browsers),
+            "browsers": browsers,
+            "registry": self.browser_instance_manager.list_registry(
+                research_session_id=research_session_id
+            ),
+        }
+
     @staticmethod
     def _live_geometry(win: Any, fallback: WindowGeometry) -> WindowGeometry:
         if bool(getattr(win, "is_collapsed", False)):
@@ -686,6 +1327,9 @@ class VisualizationManager(QObject):
             "created_at": rec.created_at,
             "updated_at": rec.updated_at,
         }
+        if rec.viz_type == "webpage" and hasattr(win, "current_url"):
+            entry["current_url"] = win.current_url()
+            entry["page_title"] = win.page_title() if hasattr(win, "page_title") else rec.title
         if include_payload:
             entry["payload"] = rec.payload
         return entry
@@ -855,6 +1499,11 @@ class VisualizationManager(QObject):
         results: list[dict[str, Any]] = []
         auto_panels: list[tuple[str, PresentationPanelSpec]] = []
 
+        request_session = (
+            request.research_session_id
+            or (str(request.interactions.get("research_session_id")) if request.interactions.get("research_session_id") else None)
+        )
+
         for panel, clean_payload in validated_specs:
             target_id = (panel.viz_id or "").strip() or None
             resolved_mode = panel.window_mode or request.window_mode
@@ -879,6 +1528,7 @@ class VisualizationManager(QObject):
                     viz_id=target_id,
                     geometry=panel.geometry,
                     window_mode=resolved_mode,
+                    research_session_id=request_session,
                     _skip_auto_visuals=True,
                 )
 
@@ -961,6 +1611,10 @@ class VisualizationManager(QObject):
     def _on_window_closed(self, viz_id: str) -> None:
         if viz_id in self._windows:
             self._windows.pop(viz_id, None)
-            self._records.pop(viz_id, None)
+            rec = self._records.pop(viz_id, None)
+            if rec is not None and rec.viz_type != "webpage":
+                self.browser_instance_manager.on_hud_destroyed(
+                    viz_id, research_session_id=rec.research_session_id
+                )
             self.store.mark_visualization_closed(viz_id)
             self.visualizations_changed.emit()

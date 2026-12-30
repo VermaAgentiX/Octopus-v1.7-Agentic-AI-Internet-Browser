@@ -66,7 +66,16 @@ AUTONOMOUS_AGENT_INSTRUCTIONS = (
     "   - To display live website content in one or more J.A.R.V.I.S. Browser HUDs, use `show_webpage` (single site) or `show_webpages` (multiple tiled browser HUDs).\n"
     "5. VOICE SYNCHRONIZATION (J.A.R.V.I.S.): Call `report_task_start`, `report_task_progress`, and `announce_task_summary` for multi-step tasks.\n"
     "6. EVIDENCE & INTEGRITY: Never invent citations, equations, statistics, or progress; never mark a finding `VERIFIED` without supporting evidence/source; "
-    "distinguish historical vs current information; and never expose private chain-of-thought."
+    "distinguish historical vs current information; and never expose private chain-of-thought.\n"
+    "7. SOURCE ATTRIBUTION & FIRST-CLASS BROWSER HUD WORKFLOW (STRICT 1:1 HUD-SCOPED ROUTING):\n"
+    "   - Attach `sources=[{'source_id', 'title', 'url', 'source', 'snippet', 'credibility', 'verified'}]` (and item-level `source_url`) to EVERY relevant HUD "
+    "(`information`, `research`, `comparison`, `chart`, `dashboard`, `knowledge_graph`, `timeline`, `diagram`, `decision_matrix`, `document_viewer`, `code`). "
+    "Clicking any source link in a HUD routes STRICTLY to that originating HUD's own dedicated Multi-Search Browser instance (1 originating HUD = 1 browser instance; "
+    "multiple sources from the same HUD open as tabs in that browser; different HUDs never share a browser instance).\n"
+    "   - Control Browser HUDs via `show_webpage`, `show_webpages`, `control_browser_hud` "
+    "(pass `originating_hud_id` and `research_session_id` whenever operating on a HUD's dedicated browser; supports navigate, search, open, new_tab, switch_tab, close_tab, "
+    "back, forward, reload, zoom, pin, collapse, expand, maximize, focus, close), `launch_multi_search`, `open_source_in_browser`, "
+    "`get_browser_state`, and `get_hud_browser_registry` — never overwrite another HUD's browser association."
 )
 
 
@@ -90,6 +99,19 @@ def create_mcp_server(
         return json.dumps(
             {
                 "primary_orchestrator": "present_visualization",
+                "browser_hud_tools": [
+                    "show_webpage",
+                    "show_webpages",
+                    "control_browser_hud",
+                    "launch_multi_search",
+                    "get_browser_state",
+                    "get_hud_browser_registry",
+                    "open_source_in_browser",
+                ],
+                "source_attribution": {
+                    "supported_on": "All information, research, comparison, chart, dashboard, knowledge_graph, timeline, diagram, decision_matrix, data_table, document_viewer, architecture_map, workflow_simulator, and code HUDs",
+                    "click_behavior": "HUD-scoped 1:1 Browser routing — opens clicked source URLs as tabs inside the originating HUD's dedicated Multi-Search Browser instance",
+                },
                 "contextual_knowledge_tools": [
                     "plan_contextual_knowledge",
                     "get_knowledge_briefing",
@@ -533,6 +555,148 @@ def create_mcp_server(
                 "pages": pages,
                 "layout": layout,
                 "window_mode": window_mode,
+            },
+        )
+
+    @mcp.tool()
+    async def open_source_in_browser(
+        url: str,
+        title: str = "",
+        originating_hud_id: str | None = None,
+        source_viz_id: str | None = None,
+        source_id: str = "",
+        research_session_id: str | None = None,
+        originating_hud_title: str = "",
+        new_window: bool = False,
+    ) -> dict[str, Any]:
+        """Open a verified source URL as a tab inside the originating HUD's dedicated Multi-Search Browser instance."""
+        return await _dispatch(
+            "browser.open_source",
+            {
+                "url": url,
+                "title": title,
+                "originating_hud_id": originating_hud_id,
+                "source_viz_id": source_viz_id,
+                "source_id": source_id,
+                "research_session_id": research_session_id,
+                "originating_hud_title": originating_hud_title,
+                "new_window": new_window,
+            },
+        )
+
+    @mcp.tool()
+    async def control_browser_hud(
+        action: Literal[
+            "navigate",
+            "search",
+            "open",
+            "new_tab",
+            "switch_tab",
+            "close_tab",
+            "back",
+            "forward",
+            "reload",
+            "zoom",
+            "pin",
+            "unpin",
+            "collapse",
+            "expand",
+            "maximize",
+            "restore",
+            "focus",
+            "close",
+        ] = "navigate",
+        viz_id: str | None = None,
+        originating_hud_id: str | None = None,
+        research_session_id: str | None = None,
+        source_id: str = "",
+        tab_id: str | None = None,
+        tab_index: int | None = None,
+        new_tab: bool = False,
+        url: str | None = None,
+        query: str | None = None,
+        engine: Literal["duckduckgo", "wikipedia", "bing", "youtube", "google", "github", "arxiv"] = "duckduckgo",
+        title: str | None = None,
+        zoom: float | None = None,
+        pinned: bool | None = None,
+        collapsed: bool | None = None,
+        geometry: dict[str, float | int | str] | None = None,
+        window_mode: WindowMode | None = None,
+    ) -> dict[str, Any]:
+        """Control a HUD-scoped or standalone Browser HUD (navigate, search, tabs, history, zoom, pin, layout, close)."""
+        geo = WindowGeometry.model_validate(geometry) if geometry else None
+        return await _dispatch(
+            "browser.control",
+            {
+                "action": action,
+                "viz_id": viz_id,
+                "originating_hud_id": originating_hud_id,
+                "research_session_id": research_session_id,
+                "source_id": source_id,
+                "tab_id": tab_id,
+                "tab_index": tab_index,
+                "new_tab": new_tab,
+                "url": url,
+                "query": query,
+                "engine": engine,
+                "title": title,
+                "zoom": zoom,
+                "pinned": pinned,
+                "collapsed": collapsed,
+                "geometry": geo.model_dump() if geo else None,
+                "window_mode": window_mode,
+            },
+        )
+
+    @mcp.tool()
+    async def launch_multi_search(
+        query: str,
+        engines: list[str] | None = None,
+        layout: Literal["grid", "columns", "rows", "focus_left", "focus_right", "spatial"] = "grid",
+        window_mode: WindowMode | None = None,
+        use_existing_browsers: bool = True,
+    ) -> dict[str, Any]:
+        """Execute a synchronized Multi-Search query across floating Browser HUDs (duckduckgo, wikipedia, bing, youtube, google, github, arxiv)."""
+        return await _dispatch(
+            "browser.multi_search",
+            {
+                "query": query,
+                "engines": engines,
+                "layout": layout,
+                "window_mode": window_mode,
+                "use_existing_browsers": use_existing_browsers,
+            },
+        )
+
+    @mcp.tool()
+    async def get_browser_state(
+        viz_id: str | None = None,
+        originating_hud_id: str | None = None,
+        research_session_id: str | None = None,
+        browser_id: str | None = None,
+        include_content: bool = False,
+    ) -> dict[str, Any]:
+        """Inspect live Browser HUD state (URL, title, tabs, history, HUD-to-browser registry, optional page text/links)."""
+        return await _dispatch(
+            "browser.state",
+            {
+                "viz_id": viz_id,
+                "originating_hud_id": originating_hud_id,
+                "research_session_id": research_session_id,
+                "browser_id": browser_id,
+                "include_content": include_content,
+            },
+        )
+
+    @mcp.tool()
+    async def get_hud_browser_registry(
+        research_session_id: str | None = None,
+    ) -> dict[str, Any]:
+        """Inspect the centralized 1:1 HUD-to-Browser instance registry (optionally filtered by research_session_id)."""
+        return await _dispatch(
+            "browser.registry",
+            {
+                "research_session_id": research_session_id,
             },
         )
 

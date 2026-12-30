@@ -5,7 +5,7 @@ from __future__ import annotations
 import os
 from typing import Any, Optional
 
-from PySide6.QtCore import QEasingCurve, QPoint, QPropertyAnimation, QRect, Qt, QTimer, Signal
+from PySide6.QtCore import QEasingCurve, QMetaMethod, QPoint, QPropertyAnimation, QRect, Qt, QTimer, Signal
 from PySide6.QtGui import QColor, QCursor, QKeySequence, QMouseEvent, QPainter, QPen, QShortcut
 from PySide6.QtWidgets import (
     QApplication,
@@ -35,6 +35,8 @@ class BaseHoloHud(QFrame):
     continue_requested = Signal(str)        # request_id
     followup_submitted = Signal(str, str)   # request_id, follow_up_text
     hud_switch_requested = Signal(str, str) # hud_id, target_hud_category
+    source_clicked = Signal(str, str)       # url, title
+    source_link_clicked = Signal(dict)      # SourceClickEvent payload
     voice_toggled = Signal()
     visuals_toggled = Signal()
     closed_with_id = Signal(str)
@@ -75,6 +77,7 @@ class BaseHoloHud(QFrame):
         self._accent = accent_color
         self._anim = animation_manager or AnimationManager(parent=self)
         self.request_id = ""
+        self.research_session_id = "default"
         self._pinned = True
         self._collapsed = False
         self._is_maximized = False
@@ -131,6 +134,7 @@ class BaseHoloHud(QFrame):
         self._scroll.setWidget(self._body_host)
         self._root.addWidget(self._scroll, 1)
 
+        self._build_sources_strip()
         self._build_footer()
 
         QShortcut(QKeySequence("Ctrl+W"), self, activated=self.close)
@@ -243,6 +247,100 @@ class BaseHoloHud(QFrame):
         fl.addWidget(self._filter_edit, 1)
         self._filter_bar.hide()
         self._root.addWidget(self._filter_bar)
+
+    def _build_sources_strip(self) -> None:
+        self._sources_strip = QWidget(self)
+        self._sources_strip_lay = QHBoxLayout(self._sources_strip)
+        self._sources_strip_lay.setContentsMargins(2, 2, 2, 2)
+        self._sources_strip_lay.setSpacing(5)
+        self._sources_strip.hide()
+        self._root.addWidget(self._sources_strip)
+
+    def set_sources(self, sources: list[dict[str, Any]]) -> None:
+        """Display compact clickable source reference chips inside this native HUD."""
+        from urllib.parse import urlparse
+
+        while self._sources_strip_lay.count():
+            it = self._sources_strip_lay.takeAt(0)
+            if it.widget():
+                it.widget().deleteLater()
+
+        valid: list[tuple[str, str, str]] = []
+        seen: set[str] = set()
+        for s in sources or []:
+            if not isinstance(s, dict):
+                continue
+            url = str(s.get("url") or s.get("source_url") or "").strip()
+            if not url.lower().startswith(("http://", "https://")):
+                continue
+            key = url.rstrip("/").lower()
+            if key in seen:
+                continue
+            seen.add(key)
+            host = urlparse(url).netloc.replace("www.", "")
+            title = str(s.get("title") or s.get("source") or host or url).strip()
+            src_id = str(s.get("source_id") or s.get("id") or "").strip()
+            valid.append((title, url, src_id))
+
+        if not valid:
+            self._sources_strip.hide()
+            return
+
+        lbl = QLabel(f"SOURCES ({len(valid)}):", self._sources_strip)
+        lbl.setStyleSheet(
+            "color: #83BFCB; font-family: 'Cascadia Mono', Consolas, monospace; "
+            "font-size: 9px; font-weight: 700; background: transparent;"
+        )
+        self._sources_strip_lay.addWidget(lbl)
+
+        for title, url, src_id in valid[:4]:
+            btn = QPushButton(f"{title[:24]} ↗", self._sources_strip)
+            btn.setCursor(Qt.CursorShape.PointingHandCursor)
+            btn.setToolTip(f"{title}\n{url}")
+            btn.setStyleSheet(
+                "QPushButton { background: rgba(0, 229, 255, 0.10); color: #00E5FF; "
+                "border: 1px solid rgba(0, 229, 255, 0.35); border-radius: 4px; "
+                "padding: 2px 7px; font-family: 'Cascadia Mono', Consolas, monospace; font-size: 9px; }"
+                "QPushButton:hover { background: rgba(0, 255, 209, 0.22); color: #E8FCFF; border-color: #00FFD1; }"
+            )
+            btn.clicked.connect(
+                lambda _c=False, u=url, t=title, sid=src_id: self.emit_source_click(u, t, source_id=sid)
+            )
+            self._sources_strip_lay.addWidget(btn)
+        self._sources_strip_lay.addStretch(1)
+        self._sources_strip.show()
+
+    def set_research_session_id(self, session_id: str) -> None:
+        self.research_session_id = (session_id or "default").strip() or "default"
+
+    def emit_source_click(self, url: str, title: str = "", *, source_id: str = "") -> None:
+        cleaned = (url or "").strip()
+        if not cleaned.lower().startswith(("http://", "https://")):
+            return
+        event_payload = {
+            "source_id": (source_id or "").strip(),
+            "originating_hud_id": self.hud_id,
+            "originating_hud_title": self._title,
+            "research_session_id": self.research_session_id or "default",
+            "source_url": cleaned,
+            "source_title": title,
+        }
+        self.source_clicked.emit(cleaned, title)
+        self.source_link_clicked.emit(event_payload)
+        if not self.isSignalConnected(QMetaMethod.fromSignal(self.source_clicked)) and not self.isSignalConnected(
+            QMetaMethod.fromSignal(self.source_link_clicked)
+        ):
+            from octopus.core.workspace_manager import WorkspaceManager
+
+            WorkspaceManager.dispatch_active_source_url(
+                cleaned,
+                title=title,
+                source_viz_id=self.hud_id,
+                originating_hud_id=self.hud_id,
+                originating_hud_title=self._title,
+                research_session_id=self.research_session_id or "default",
+                source_id=source_id,
+            )
 
     def _build_footer(self) -> None:
         self._footer_bar = QWidget(self)
