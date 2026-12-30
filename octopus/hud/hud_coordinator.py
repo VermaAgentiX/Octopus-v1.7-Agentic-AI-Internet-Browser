@@ -135,11 +135,24 @@ class HudCoordinator(QObject):
                 hud.pause_updates_toggled.connect(self.agent_intelligence.set_paused)
         elif isinstance(hud, LiveAgentTerminalHud) and self.agent_intelligence is not None:
             hud.pause_toggled.connect(self.agent_intelligence.set_paused)
+        hud.set_peer_rects_provider(self._get_peer_rects_for)
         self._wire_hud_controls(hud)
         self._huds[category] = hud
         self._place_hud(category, hud)
         self.hud_opened.emit(hud.hud_id, category)
         return hud
+
+    def _get_peer_rects_for(self, self_hud_id: str) -> list[tuple[Any, bool]]:
+        peers: list[tuple[Any, bool]] = []
+        for h in self._huds.values():
+            if h.hud_id == self_hud_id:
+                continue
+            try:
+                if h.isVisible():
+                    peers.append((h.geometry(), bool(getattr(h, "_pinned", False))))
+            except RuntimeError:
+                continue
+        return peers
 
     def _wire_hud_controls(self, hud: BaseHoloHud) -> None:
         if self.agent_orchestrator is not None:

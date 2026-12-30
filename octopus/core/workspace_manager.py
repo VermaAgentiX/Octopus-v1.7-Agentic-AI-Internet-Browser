@@ -70,6 +70,7 @@ class WorkspaceManager:
         self.presentation_engine: InformationPresentationEngine | None = None
         self.hud_router: HUDPresentationRouter | None = None
         self.hud_coordinator: Any = None
+        self.contextual_knowledge: Any = None
         self._console_factory: Callable[[], NexusConsoleWindow] | None = None
 
         self.screen_width: int = 1920

@@ -10,7 +10,7 @@
   <script>
     (function () {
       var t = new URLSearchParams(window.location.search).get("type") || "";
-      if (t === "code" || !t) {
+      if (t === "code" || t === "code_diff" || t === "debugger" || t === "file_explorer" || !t) {
         document.write('<link rel="stylesheet" href="vendor/highlight-atom-one-dark.min.css" />');
       }
     })();
@@ -55,7 +55,27 @@
         code: ["vendor/purify.min.js", "vendor/marked.min.js", "vendor/highlight.min.js"],
         image_gallery: [],
         circular_scanner: [],
-        custom_hud: []
+        custom_hud: [],
+        agent_intent: ["vendor/purify.min.js", "vendor/marked.min.js"],
+        execution_plan: [],
+        agent_activity: [],
+        context_explorer: [],
+        agent_neural_graph: ["vendor/cytoscape.min.js"],
+        terminal: [],
+        agent_performance: ["vendor/plotly.min.js"],
+        api_explorer: [],
+        database_explorer: [],
+        file_explorer: ["vendor/highlight.min.js"],
+        code_diff: ["vendor/highlight.min.js"],
+        debugger: ["vendor/highlight.min.js"],
+        architecture_map: ["vendor/cytoscape.min.js"],
+        network_monitor: [],
+        data_table: [],
+        geospatial_map: [],
+        workflow_simulator: [],
+        document_viewer: ["vendor/purify.min.js", "vendor/marked.min.js"],
+        media_inspector: [],
+        decision_matrix: ["vendor/purify.min.js", "vendor/marked.min.js"]
       };
       var allVendors = [
         "vendor/purify.min.js",
@@ -77,7 +97,27 @@
         "renderers/research.js",
         "renderers/code.js",
         "renderers/image_gallery.js",
-        "renderers/custom_hud.js"
+        "renderers/custom_hud.js",
+        "renderers/agent_intent.js",
+        "renderers/execution_plan.js",
+        "renderers/agent_activity.js",
+        "renderers/context_explorer.js",
+        "renderers/agent_neural_graph.js",
+        "renderers/terminal.js",
+        "renderers/agent_performance.js",
+        "renderers/api_explorer.js",
+        "renderers/database_explorer.js",
+        "renderers/file_explorer.js",
+        "renderers/code_diff.js",
+        "renderers/debugger.js",
+        "renderers/architecture_map.js",
+        "renderers/network_monitor.js",
+        "renderers/data_table.js",
+        "renderers/geospatial_map.js",
+        "renderers/workflow_simulator.js",
+        "renderers/document_viewer.js",
+        "renderers/media_inspector.js",
+        "renderers/decision_matrix.js"
       ];
       var hasKnown = Object.prototype.hasOwnProperty.call(vendorMap, t);
       var scripts = (hasKnown ? vendorMap[t] : allVendors).concat(

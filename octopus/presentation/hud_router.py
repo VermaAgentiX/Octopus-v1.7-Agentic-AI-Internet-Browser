@@ -66,7 +66,7 @@ class HUDPresentationRouter:
             has_errors=has_errors,
         )
 
-        if intent.compact_only and not (has_sources or has_images) and (
+        if intent.compact_only and not intent.needs_knowledge_briefing and not (has_sources or has_images) and (
             bundle is None or len(bundle.blocks) <= 1
         ):
             return RoutingDecision(
@@ -82,12 +82,30 @@ class HUDPresentationRouter:
         # Enrich HUD selection based on verified runtime artifacts
         if bundle is not None:
             block_types = {b.block_type for b in bundle.blocks}
-            if block_types & {"chart", "kpi", "comparison"} and "analytics" not in selected:
+            if block_types & {"chart", "kpi", "comparison", "data_table", "decision_matrix"} and "analytics" not in selected:
                 selected.append("analytics")
-            if block_types & {"code", "diff", "diagram", "error"} and "technical" not in selected:
+            if block_types & {
+                "code",
+                "diff",
+                "code_diff",
+                "diagram",
+                "error",
+                "debugger",
+                "api_explorer",
+                "database_explorer",
+                "file_explorer",
+                "architecture_map",
+                "workflow_simulator",
+            } and "technical" not in selected:
                 selected.append("technical")
-            if "navigation" in block_types and "navigation" not in selected:
+            if block_types & {"network_monitor"} and "monitoring" not in selected:
+                selected.append("monitoring")
+            if block_types & {"navigation", "geospatial_map"} and "navigation" not in selected:
                 selected.insert(0, "navigation")
+            if block_types & {"document_viewer"} and "research" not in selected:
+                selected.append("research")
+            if block_types & {"media_inspector"} and "image" not in selected:
+                selected.append("image")
 
         if (
             has_sources

@@ -362,12 +362,65 @@ body.circular-mode .holo-topline {
   min-height: calc(100% - 34px);
 }
 
+body.circular-mode,
 body.circular-mode .hud-root {
-  padding: 4px;
-  min-height: 100%;
+  overflow: hidden !important;
+  height: 100%;
+  width: 100%;
+  padding: 0;
+  margin: 0;
+}
+
+body.circular-mode::-webkit-scrollbar,
+body.circular-mode *::-webkit-scrollbar {
+  display: none;
+  width: 0;
+  height: 0;
+}
+
+body.circular-mode .hud-root {
   display: flex;
   align-items: center;
   justify-content: center;
+}
+
+.scanner-shell {
+  position: relative;
+  width: 100%;
+  height: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  overflow: hidden;
+}
+
+.scanner-svg {
+  width: 100%;
+  height: 100%;
+  max-width: 100%;
+  max-height: 100%;
+  display: block;
+}
+
+.scanner-detail-bar {
+  position: absolute;
+  left: 50%;
+  bottom: 4px;
+  transform: translateX(-50%);
+  max-width: 92%;
+  padding: 2px 10px;
+  border-radius: 999px;
+  background: rgba(3, 18, 28, 0.84);
+  border: 1px solid rgba(0, 229, 255, 0.35);
+  font-family: var(--font-mono);
+  font-size: 9.5px;
+  color: #00FFD1;
+  text-align: center;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  pointer-events: none;
+  opacity: 0.92;
 }
 
 .hud-loading {
@@ -705,4 +758,59 @@ pre {
   font-family: var(--font-mono);
   font-size: 12px;
   line-height: 1.48;
+}
+
+/* Adaptive Information Density (COMPACT -> EXPANDED -> MAXIMIZED) */
+.hud-reveal-extra {
+  transition: opacity 220ms cubic-bezier(0.22, 1, 0.36, 1), transform 220ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+body.hud-density-compact .hud-reveal-extra,
+body.hud-density-compact .hud-max-only {
+  display: none !important;
+}
+body.hud-density-expanded .hud-max-only {
+  display: none !important;
+}
+body.hud-density-expanded .hud-reveal-extra,
+body.hud-density-maximized .hud-reveal-extra,
+body.hud-density-maximized .hud-max-only {
+  animation: holoReveal 220ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+/* Stage 3 Staggered Reveal for Sections/Cards on Hover Expand */
+body.hud-hovered .holo-section,
+body.hud-hovered .hud-card {
+  border-color: rgba(0, 229, 255, 0.48);
+}
+
+/* Shared Badges & Developer Renderers */
+.hud-method {
+  font-family: var(--font-mono);
+  font-size: 9.5px;
+  font-weight: 700;
+  padding: 2px 6px;
+  border-radius: 3px;
+  border: 1px solid currentColor;
+}
+.hud-method.GET { color: #00FF91; background: rgba(0, 255, 145, 0.10); }
+.hud-method.POST { color: #00E5FF; background: rgba(0, 229, 255, 0.10); }
+.hud-method.PUT, .hud-method.PATCH { color: #FFB547; background: rgba(255, 181, 71, 0.10); }
+.hud-method.DELETE { color: #FF5263; background: rgba(255, 82, 99, 0.10); }
+
+.diff-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+}
+.diff-line-add { background: rgba(0, 255, 145, 0.14); color: #B9FFE0; display: block; padding: 0 6px; }
+.diff-line-del { background: rgba(255, 82, 99, 0.16); color: #FFD0D5; display: block; padding: 0 6px; }
+.diff-line-ctx { color: #A6D7E2; display: block; padding: 0 6px; }
+
+.hud-split {
+  display: grid;
+  grid-template-columns: minmax(170px, 34%) 1fr;
+  gap: 10px;
+}
+@media (max-width: 520px) {
+  .hud-split, .diff-grid { grid-template-columns: 1fr; }
 }

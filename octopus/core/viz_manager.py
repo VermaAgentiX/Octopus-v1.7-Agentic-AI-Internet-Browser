@@ -11,6 +11,7 @@ from PySide6.QtCore import QObject, Signal
 from octopus.core.layout_engine import LayoutEngine
 from octopus.core.models import (
     ApplicationStatusResult,
+    DensityState,
     PatchMode,
     PresentationPanelSpec,
     PresentVisualizationRequest,
@@ -23,6 +24,13 @@ from octopus.core.models import (
 )
 from octopus.core.storage import StateStore, utc_now_iso
 from octopus.core.workspace_manager import WorkspaceManager
+
+
+def url_to_title(url: str, idx: int = 0) -> str:
+    from urllib.parse import urlparse
+
+    host = (urlparse(url).hostname or "").replace("www.", "")
+    return host or f"Web HUD {idx + 1}"
 
 
 def _deep_merge(base: dict[str, Any], patch: dict[str, Any]) -> dict[str, Any]:
@@ -222,12 +230,16 @@ class VisualizationManager(QObject):
 
         win = BrowserWindow(self.workspace, viz_id=viz_id)
         win.configure_runtime_mode()
+        if hasattr(win, "apply_hud_settings"):
+            win.apply_hud_settings(self.workspace.hud_settings)
         win.setWindowTitle(title)
         win.setGeometry(geometry.x or 40, geometry.y or 40, geometry.width, geometry.height)
         win.navigate_to(payload["url"])
         win.set_zoom(float(payload.get("zoom", 0.85)))
-        if payload.get("pinned"):
-            win.set_frozen(True)
+        if "pinned" in payload:
+            win.set_frozen(bool(payload.get("pinned")))
+        if payload.get("click_through") and hasattr(win, "set_click_through"):
+            win.set_click_through(True)
         win.closed_with_id.connect(self._on_window_closed)
         return win
 
@@ -251,9 +263,147 @@ class VisualizationManager(QObject):
         )
         if hasattr(win, "apply_hud_settings"):
             win.apply_hud_settings(self.workspace.hud_settings)
+        if hasattr(win, "set_peer_rects_provider"):
+            win.set_peer_rects_provider(self._get_peer_rects_for)
         win.setGeometry(geometry.x or 40, geometry.y or 40, geometry.width, geometry.height)
         win.closed_with_id.connect(self._on_window_closed)
+        if hasattr(win, "ui_event_received"):
+            win.ui_event_received.connect(self._on_viz_ui_event)
         return win
+
+    def _on_viz_ui_event(self, viz_id: str, data: dict[str, Any]) -> None:
+        """Handle interactive knowledge dimension & graph node exploration clicks from HUDs."""
+        ke = getattr(self.workspace, "contextual_knowledge", None)
+        if ke is None or not isinstance(data, dict):
+            return
+        evt = str(data.get("event") or "")
+        payload = data.get("data") if isinstance(data.get("data"), dict) else {}
+        plan_id = str(payload.get("plan_id") or "") or None
+        try:
+            if evt == "explore_dimension":
+                dim_id = str(payload.get("dimension_id") or "")
+                level = int(payload.get("level") or 2)
+                if dim_id:
+                    res = ke.expand_dimension(plan_id, dim_id, level=level)
+                    hud = res.get("hud") or {}
+                    if hud.get("viz_type") and hud.get("content") is not None:
+                        self.create_or_replace(
+                            viz_type=hud["viz_type"],
+                            title=str(hud.get("title") or dim_id),
+                            payload=validate_viz_payload(hud["viz_type"], hud["content"]),
+                            viz_id=hud.get("viz_id"),
+                        )
+            elif evt in {"explore_concept", "open_node_hud"}:
+                concept = str(payload.get("concept") or payload.get("label") or "").strip()
+                dim_id = str(payload.get("dimension_id") or "").strip()
+                if evt == "open_node_hud" and dim_id and not concept:
+                    res = ke.expand_dimension(plan_id, dim_id, level=2)
+                    hud = res.get("hud") or {}
+                elif concept:
+                    res = ke.explore_related_concept(plan_id, concept, node_id=payload.get("node_id"))
+                    hud = res.get("concept_hud") or {}
+                else:
+                    return
+                if hud.get("viz_type") and hud.get("content") is not None:
+                    self.create_or_replace(
+                        viz_type=hud["viz_type"],
+                        title=str(hud.get("title") or concept or "Concept"),
+                        payload=validate_viz_payload(hud["viz_type"], hud["content"]),
+                        viz_id=hud.get("viz_id"),
+                    )
+            elif evt == "expand_graph_node":
+                concept = str(payload.get("concept") or payload.get("label") or "").strip()
+                if concept:
+                    res = ke.explore_related_concept(plan_id, concept, node_id=payload.get("node_id"))
+                    g_id = res.get("graph_viz_id") or viz_id
+                    if g_id in self._windows and res.get("updated_graph"):
+                        self.update_visualization(
+                            viz_id=g_id,
+                            mode="replace",
+                            payload=res["updated_graph"],
+                            focus=False,
+                        )
+        except Exception:
+            return
+
+    def _get_peer_rects_for(self, self_viz_id: str) -> list[tuple[Any, bool]]:
+        peers: list[tuple[Any, bool]] = []
+        for vid, w in self._windows.items():
+            if vid == self_viz_id:
+                continue
+            try:
+                if not w.isVisible():
+                    continue
+                rec = self._records.get(vid)
+                is_prio = bool(rec.pinned) if rec else False
+                peers.append((w.geometry(), is_prio))
+            except RuntimeError:
+                continue
+        return peers
+
+    def set_density_state(self, viz_id: str, state: DensityState) -> dict[str, Any]:
+        win = self._windows.get(viz_id)
+        if win is None:
+            raise KeyError(f"Visualization '{viz_id}' not found.")
+        if hasattr(win, "set_density_state"):
+            win.set_density_state(state, manual=True)
+        return self.get_visualization_status(viz_id)
+
+    def filter_visualization(
+        self,
+        viz_id: str,
+        *,
+        query: str = "",
+        filters: dict[str, Any] | None = None,
+    ) -> dict[str, Any]:
+        win = self._windows.get(viz_id)
+        if win is None:
+            raise KeyError(f"Visualization '{viz_id}' not found.")
+        if hasattr(win, "apply_filter"):
+            win.apply_filter(query=query, filters=filters)
+        return {"ok": True, "viz_id": viz_id, "query": query, "filters": filters or {}}
+
+    def run_graph_action(self, viz_id: str, action_payload: dict[str, Any]) -> bool:
+        win = self._windows.get(viz_id)
+        if win is not None and hasattr(win, "run_graph_action"):
+            win.run_graph_action(action_payload)
+            return True
+        return False
+
+    def update_section(
+        self,
+        viz_id: str,
+        *,
+        section_key: str,
+        content: Any,
+        mode: PatchMode = "merge",
+    ) -> VisualizationResult:
+        return self.update_visualization(
+            viz_id=viz_id,
+            mode=mode,
+            payload={section_key: content},
+            focus=False,
+        )
+
+    def switch_viz_type(
+        self,
+        viz_id: str,
+        *,
+        new_viz_type: VizType,
+        payload: dict[str, Any] | None = None,
+        title: str | None = None,
+    ) -> VisualizationResult:
+        rec = self._records.get(viz_id)
+        if rec is None:
+            raise KeyError(f"Visualization '{viz_id}' not found.")
+        clean_payload = validate_viz_payload(new_viz_type, payload if payload is not None else rec.payload)
+        return self.update_visualization(
+            viz_id=viz_id,
+            mode="replace",
+            title=title or rec.title,
+            payload=clean_payload,
+            expected_viz_type=new_viz_type,
+        )
 
     def update_visualization(
         self,
@@ -318,6 +468,12 @@ class VisualizationManager(QObject):
                 win.navigate_to(payload["url"])
             if payload and "zoom" in payload:
                 win.set_zoom(float(payload["zoom"]))
+            if payload and "pinned" in payload:
+                record.pinned = bool(payload["pinned"])
+                win.set_frozen(record.pinned)
+            if payload and "click_through" in payload and hasattr(win, "set_click_through"):
+                record.click_through = bool(payload["click_through"])
+                win.set_click_through(record.click_through)
         else:
             win.apply_update(
                 title=new_title,
@@ -420,12 +576,80 @@ class VisualizationManager(QObject):
         return self.get_visualization_status(viz_id)
 
     def apply_hud_settings(self, settings: Any) -> None:
-        """Apply updated HudSettings across workspace and all live HUD windows."""
+        """Apply updated HudSettings across workspace, HUDs, and Multi-Search browser HUDs."""
         self.workspace.hud_settings = settings
         self.store.save_hud_settings(settings)
         for win in self._windows.values():
             if hasattr(win, "apply_hud_settings"):
                 win.apply_hud_settings(settings)
+        for br in self.workspace.primary_browsers + self.workspace.extra_browsers:
+            if hasattr(br, "apply_hud_settings"):
+                br.apply_hud_settings(settings)
+
+    def show_webpages(
+        self,
+        pages: list[dict[str, Any]],
+        *,
+        layout: str = "grid",
+        window_mode: WindowMode | None = None,
+    ) -> dict[str, Any]:
+        """Open or update one or more J.A.R.V.I.S. Browser HUDs and tile them cleanly."""
+        from octopus.core.models import WebpagePayload
+
+        if not pages:
+            return {"ok": False, "error": "Provide at least one page in 'pages'."}
+
+        validated_items: list[tuple[dict[str, Any], dict[str, Any], WindowGeometry | None]] = []
+        for idx, item in enumerate(pages):
+            url = str(item.get("url") or "").strip()
+            validated = WebpagePayload(
+                url=url,
+                zoom=float(item.get("zoom", 0.85)),
+                pinned=bool(item.get("pinned", False)),
+            ).model_dump()
+            if item.get("click_through"):
+                validated["click_through"] = True
+            geo_raw = item.get("geometry")
+            geo = WindowGeometry.model_validate(geo_raw) if isinstance(geo_raw, dict) else None
+            validated_items.append((item, validated, geo))
+
+        created: list[dict[str, Any]] = []
+        auto_ids: list[str] = []
+        for idx, (item, validated, geo) in enumerate(validated_items):
+            title = str(item.get("title") or url_to_title(validated["url"], idx)).strip()
+            vid = str(item.get("viz_id") or "").strip() or None
+            res = self.create_or_replace(
+                viz_type="webpage",
+                title=title,
+                payload=validated,
+                viz_id=vid,
+                geometry=geo,
+                window_mode=window_mode,
+            )
+            created.append(res.model_dump())
+            if geo is None and res.window_mode == "floating":
+                auto_ids.append(res.viz_id)
+
+        if auto_ids and layout != "spatial":
+            widgets = [self._windows[vid] for vid in auto_ids if vid in self._windows]
+            if len(widgets) > 1:
+                geos = self.layout_engine.tile_widgets(widgets, layout=layout)  # type: ignore[arg-type]
+                for vid, geo in zip(auto_ids, geos):
+                    if vid in self._records:
+                        self._records[vid].geometry = geo
+                        self.store.save_visualization(self._records[vid], is_open=True)
+                for entry in created:
+                    vid = entry.get("viz_id")
+                    if vid in self._records:
+                        entry["geometry"] = self._records[vid].geometry.model_dump()
+                self.visualizations_changed.emit()
+
+        return {
+            "ok": True,
+            "count": len(created),
+            "layout": layout,
+            "webpages": created,
+        }
 
     @staticmethod
     def _live_geometry(win: Any, fallback: WindowGeometry) -> WindowGeometry:
@@ -457,6 +681,7 @@ class VisualizationManager(QObject):
             "visible": win.isVisible(),
             "minimized": win.isMinimized(),
             "collapsed": bool(getattr(win, "is_collapsed", False)),
+            "density_state": getattr(win, "_density_state", "compact"),
             "geometry": geo.model_dump(),
             "created_at": rec.created_at,
             "updated_at": rec.updated_at,

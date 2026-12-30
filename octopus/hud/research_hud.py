@@ -67,6 +67,18 @@ class ResearchHud(BaseHoloHud):
         self._body_layout.addWidget(self._timeline)
 
         self._source_cards: list[tuple[str, SourceCardWidget]] = []
+        self._has_timeline_events = False
+
+    def apply_density_state(self, state: str) -> None:
+        """Show compact essentials at rest and reveal full sources + timeline on expand/maximize."""
+        is_compact = state == "compact"
+        for idx, (_hay, card) in enumerate(self._source_cards):
+            if is_compact and idx >= 3:
+                card.hide()
+            else:
+                card.show()
+        if self._has_timeline_events:
+            self._timeline.setVisible(not is_compact)
 
     def set_topic(self, topic: str, *, mode: str = "parallel_search_and_llm") -> None:
         self.set_title(f"Research // {topic[:42]}")
@@ -118,7 +130,8 @@ class ResearchHud(BaseHoloHud):
                     }
                 )
             self._timeline.set_events(norm_events)
-            self._timeline.show()
+            self._has_timeline_events = True
+            self._timeline.setVisible(self._density_state != "compact")
         self.set_status("COMPLETE" if is_final else "SYNTHESIZING", "#00FF91" if is_final else "#00E5FF")
 
     def apply_search_filter(self, query: str) -> None:

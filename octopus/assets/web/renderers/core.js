@@ -191,6 +191,9 @@
     return statusHtml + progressHtml;
   }
 
+  let currentDensity = "compact";
+  let currentFilter = { query: "", filters: {} };
+
   window.OctopusViz = {
     register(vizType, renderer) {
       renderers[vizType] = renderer;
@@ -199,6 +202,49 @@
     renderMarkdown,
     safeHref,
     renderIndicators,
+    getDensity() {
+      return currentDensity;
+    },
+    getFilter() {
+      return currentFilter;
+    },
+    setDensity(density) {
+      const d = ["compact", "expanded", "maximized"].includes(density) ? density : "compact";
+      currentDensity = d;
+      document.body.classList.remove("hud-density-compact", "hud-density-expanded", "hud-density-maximized");
+      document.body.classList.add(`hud-density-${d}`);
+      if (currentEnvelope) {
+        const renderer = renderers[currentEnvelope.viz_type];
+        const root = document.getElementById("hud-root");
+        if (renderer && root && renderer.onDensityChange) {
+          renderer.onDensityChange(root, d, currentEnvelope.payload || {}, currentEnvelope);
+        }
+      }
+    },
+    applyFilter(query, filters) {
+      currentFilter = { query: String(query || ""), filters: filters || {} };
+      if (currentEnvelope) {
+        const renderer = renderers[currentEnvelope.viz_type];
+        const root = document.getElementById("hud-root");
+        if (renderer && root) {
+          if (renderer.applyFilter) {
+            renderer.applyFilter(root, currentFilter, currentEnvelope.payload || {});
+          } else {
+            renderer.render(root, currentEnvelope.payload || {}, currentEnvelope);
+          }
+        }
+      }
+    },
+    handleGraphAction(actionPayload) {
+      if (currentEnvelope) {
+        const renderer = renderers[currentEnvelope.viz_type];
+        const root = document.getElementById("hud-root");
+        if (renderer && root && renderer.onGraphAction) {
+          return renderer.onGraphAction(root, actionPayload || {}, currentEnvelope.payload || {});
+        }
+      }
+      return null;
+    },
     applySettings(settings) {
       const s = settings || {};
       const lowGpu = Boolean(s.low_gpu_mode);

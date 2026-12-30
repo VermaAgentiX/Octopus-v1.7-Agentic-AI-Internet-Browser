@@ -232,6 +232,27 @@ class LayoutEngine:
             "chart": ["bottom_right", "top_right", "right", "bottom_left", "top_center", "center"],
             "dashboard": ["center", "left", "right", "top_center", "bottom"],
             "custom_hud": ["center", "top_center", "left", "right", "bottom_left", "bottom_right"],
+            "webpage": ["right", "left", "center", "top_right", "top_left", "bottom_right", "bottom_left"],
+            "agent_intent": ["top_left", "left", "top_center", "center"],
+            "execution_plan": ["left", "top_left", "bottom_left", "center"],
+            "agent_activity": ["top_right", "top_left", "right", "bottom_right"],
+            "context_explorer": ["bottom_left", "left", "right", "bottom_right"],
+            "agent_neural_graph": ["center", "right", "top_center", "left"],
+            "terminal": ["bottom_right", "bottom", "bottom_left", "right"],
+            "agent_performance": ["top_center", "top_right", "right", "bottom_right"],
+            "api_explorer": ["right", "center", "left", "bottom_right"],
+            "database_explorer": ["left", "center", "right", "bottom_left"],
+            "file_explorer": ["left", "top_left", "bottom_left", "center"],
+            "code_diff": ["center", "right", "left", "bottom"],
+            "debugger": ["center", "bottom_left", "right", "top_center"],
+            "architecture_map": ["center", "right", "top_center", "left"],
+            "network_monitor": ["top_right", "right", "bottom_right", "top_center"],
+            "data_table": ["center", "bottom", "right", "left"],
+            "geospatial_map": ["center", "left", "right", "top_center"],
+            "workflow_simulator": ["center", "right", "bottom", "left"],
+            "document_viewer": ["left", "center", "right", "top_left"],
+            "media_inspector": ["bottom_right", "right", "center", "top_right"],
+            "decision_matrix": ["right", "center", "left", "bottom"],
         }
         all_zones: list[SpatialZone] = [
             "center",
@@ -384,3 +405,67 @@ class LayoutEngine:
             widget.setGeometry(wx, wy, ww, wh)
             adjusted.append(WindowGeometry(x=wx, y=wy, width=ww, height=wh))
         return adjusted
+
+    @staticmethod
+    def compute_hover_expansion_rect(
+        base: QRect,
+        *,
+        screen_bounds: QRect | None = None,
+        neighbor_rects: list[tuple[QRect, bool]] | None = None,
+        expand_w: float = math.sqrt(1.15),
+        expand_h: float = math.sqrt(1.15),
+        min_delta_w: int = 2,
+        min_delta_h: int = 2,
+    ) -> QRect:
+        """Compute an expanded QRect anchored to free screen space while avoiding pinned HUDs."""
+        if screen_bounds is None:
+            app = QApplication.instance()
+            if app is not None and app.primaryScreen() is not None:
+                screen_bounds = app.primaryScreen().availableGeometry()
+            else:
+                screen_bounds = QRect(0, 0, 1920, 1040)
+
+        new_w = max(base.width() + min_delta_w, int(round(base.width() * expand_w)))
+        new_h = max(base.height() + min_delta_h, int(round(base.height() * expand_h)))
+        new_w = min(new_w, max(base.width(), screen_bounds.width() - 16))
+        new_h = min(new_h, max(base.height(), screen_bounds.height() - 16))
+
+        dw = new_w - base.width()
+        dh = new_h - base.height()
+
+        def _clamp(r: QRect) -> QRect:
+            x = max(screen_bounds.x() + 4, min(r.x(), screen_bounds.x() + screen_bounds.width() - r.width() - 4))
+            y = max(screen_bounds.y() + 4, min(r.y(), screen_bounds.y() + screen_bounds.height() - r.height() - 4))
+            return QRect(x, y, r.width(), r.height())
+
+        # Candidate anchor expansions: centered, expand inward/toward open space, and corner-anchored
+        scx, scy = screen_bounds.center().x(), screen_bounds.center().y()
+        bcx, bcy = base.center().x(), base.center().y()
+        inward_dx = 0 if bcx < scx else -dw
+        inward_dy = 0 if bcy < scy else -dh
+
+        candidates = [
+            _clamp(QRect(base.x() + inward_dx, base.y() + inward_dy, new_w, new_h)),  # inward toward center
+            _clamp(QRect(base.x() - dw // 2, base.y() - dh // 2, new_w, new_h)),      # symmetric centered
+            _clamp(QRect(base.x(), base.y(), new_w, new_h)),                          # top-left anchored
+            _clamp(QRect(base.x() - dw, base.y(), new_w, new_h)),                     # top-right anchored
+            _clamp(QRect(base.x(), base.y() - dh, new_w, new_h)),                     # bottom-left anchored
+            _clamp(QRect(base.x() - dw, base.y() - dh, new_w, new_h)),                # bottom-right anchored
+        ]
+
+        neighbors = neighbor_rects or []
+        best_rect = candidates[0]
+        best_score = float("inf")
+        for idx, cand in enumerate(candidates):
+            penalty = 0.0
+            for n_rect, is_priority in neighbors:
+                inter = cand.intersected(n_rect)
+                if not inter.isEmpty():
+                    area = float(inter.width() * inter.height())
+                    penalty += area * (100.0 if is_priority else 10.0)
+            # Tiny preference for inward/centered expansion on ties
+            score = penalty + idx * 0.5
+            if score < best_score:
+                best_score = score
+                best_rect = cand
+        return best_rect

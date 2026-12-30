@@ -6,6 +6,7 @@ import re
 from dataclasses import dataclass, field
 from typing import Any
 
+from octopus.core.models import ALL_VIZ_TYPES
 from octopus.presentation.data_validator import DataValidator
 
 _CODE_BLOCK_RE = re.compile(r"```([a-zA-Z0-9_+-]*)\n([\s\S]*?)```")
@@ -19,6 +20,7 @@ class PresentationBlock:
     block_type: str
     title: str = ""
     data: dict[str, Any] = field(default_factory=dict)
+    density: str = "compact"  # compact | expanded | maximized
 
 
 @dataclass
@@ -197,4 +199,8 @@ class InformationPresentationEngine:
                         },
                     )
                 )
+        elif viz_type in ALL_VIZ_TYPES:
+            res = self.validator.validate_block({"type": viz_type, "title": title, **content})
+            if res.valid:
+                out.append(PresentationBlock(viz_type, title, res.normalized))
         return out

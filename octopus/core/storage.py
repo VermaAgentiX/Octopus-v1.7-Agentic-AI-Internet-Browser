@@ -221,6 +221,28 @@ class StateStore:
                 pass
         return []
 
+    def get_search_history_records(
+        self,
+        limit: int = 200,
+        csv_path: Path = SEARCHES_CSV_PATH,
+    ) -> list[dict[str, Any]]:
+        """Return search history entries with id, query, mode, and created_at."""
+        with self._connect() as conn:
+            rows = conn.execute(
+                "SELECT id, query, mode, created_at FROM search_history ORDER BY id DESC LIMIT ?",
+                (limit,),
+            ).fetchall()
+        if rows:
+            return [dict(row) for row in rows if row["query"]]
+        return [
+            {"id": idx, "query": q, "mode": "multi_search", "created_at": ""}
+            for idx, q in enumerate(self.get_search_history(limit=limit, csv_path=csv_path), start=1)
+        ]
+
+    def delete_search_history_item(self, query: str) -> None:
+        with self._connect() as conn:
+            conn.execute("DELETE FROM search_history WHERE query = ?", (query,))
+
     def clear_search_history(self, csv_path: Path = SEARCHES_CSV_PATH) -> None:
         with self._connect() as conn:
             conn.execute("DELETE FROM search_history")
@@ -324,17 +346,45 @@ class StateStore:
     def save_agent_settings(self, settings: AgentSettings) -> None:
         self.set_setting("agent_settings_v1", settings.model_dump())
 
+    INFO_PREFS_MIGRATION_VERSION = 2
+
     def load_info_preferences(self) -> InformationPreferences:
-        raw = self.get_setting("info_preferences_v1", {})
-        if isinstance(raw, dict):
-            try:
-                return InformationPreferences.model_validate(raw)
-            except Exception:
-                pass
-        return InformationPreferences()
+        raw = self.get_setting("info_preferences_v1", None)
+        mig_ver = self.get_setting("info_preferences_migration_version", 0)
+        try:
+            mig_int = int(mig_ver or 0)
+        except (TypeError, ValueError):
+            mig_int = 0
+
+        if raw is None or not isinstance(raw, dict) or not raw:
+            prefs = InformationPreferences.for_mode("developer")
+            self.set_setting("info_preferences_v1", prefs.model_dump())
+            self.set_setting("info_preferences_migration_version", self.INFO_PREFS_MIGRATION_VERSION)
+            return prefs
+
+        if mig_int < self.INFO_PREFS_MIGRATION_VERSION:
+            preserved: dict[str, Any] = {}
+            for key in (
+                "auto_show_final_results",
+                "auto_open_huds",
+                "auto_arrange_spatial",
+                "animations_enabled",
+            ):
+                if key in raw and isinstance(raw[key], bool):
+                    preserved[key] = raw[key]
+            migrated = InformationPreferences.for_mode("developer", **preserved)
+            self.set_setting("info_preferences_v1", migrated.model_dump())
+            self.set_setting("info_preferences_migration_version", self.INFO_PREFS_MIGRATION_VERSION)
+            return migrated
+
+        try:
+            return InformationPreferences.model_validate(raw)
+        except Exception:
+            return InformationPreferences.for_mode("developer")
 
     def save_info_preferences(self, prefs: InformationPreferences) -> None:
         self.set_setting("info_preferences_v1", prefs.model_dump())
+        self.set_setting("info_preferences_migration_version", self.INFO_PREFS_MIGRATION_VERSION)
 
     # --- Legacy JSON/CSV Layout Adapters ---
 

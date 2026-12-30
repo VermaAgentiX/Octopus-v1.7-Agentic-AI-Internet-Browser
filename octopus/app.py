@@ -197,6 +197,47 @@ def _register_bridge_handlers(
             click_through=data.get("click_through"),
         )
 
+    def handle_viz_expand(data: dict) -> dict:
+        return viz_manager.set_density_state(
+            viz_id=data["viz_id"],
+            state=data.get("state", "expanded"),
+        )
+
+    def handle_viz_filter(data: dict) -> dict:
+        return viz_manager.filter_visualization(
+            viz_id=data["viz_id"],
+            query=str(data.get("query") or ""),
+            filters=data.get("filters"),
+        )
+
+    def handle_viz_update_section(data: dict) -> dict:
+        return viz_manager.update_section(
+            viz_id=data["viz_id"],
+            section_key=str(data["section_key"]),
+            content=data["content"],
+            mode=data.get("mode", "merge"),
+        ).model_dump()
+
+    def handle_viz_switch_type(data: dict) -> dict:
+        return viz_manager.switch_viz_type(
+            viz_id=data["viz_id"],
+            new_viz_type=data["new_viz_type"],
+            payload=data.get("payload"),
+            title=data.get("title"),
+        ).model_dump()
+
+    def handle_viz_capabilities(_data: dict) -> dict:
+        from octopus.presentation.visualization_registry import VisualizationRegistry
+
+        reg = VisualizationRegistry()
+        return {
+            "ok": True,
+            "viz_types": reg.list_viz_types(),
+            "hud_categories": reg.list_hud_categories(),
+            "density_states": ["compact", "expanded", "maximized"],
+            "presentation_mode": viz_manager.workspace.info_preferences.presentation_mode,
+        }
+
     def handle_present(data: dict) -> dict:
         req = PresentVisualizationRequest.model_validate(data)
         if req.plan_summary:
@@ -205,6 +246,13 @@ def _register_bridge_handlers(
         if voice_controller is not None:
             voice_controller.on_hud_event("viz.present", data, out)
         return out
+
+    def handle_show_webpages(data: dict) -> dict:
+        return viz_manager.show_webpages(
+            pages=list(data.get("pages") or []),
+            layout=str(data.get("layout") or "grid"),
+            window_mode=data.get("window_mode"),
+        )
 
     def handle_notify(data: dict) -> dict:
         note = NotificationPayload.model_validate(data)
@@ -415,6 +463,179 @@ def _register_bridge_handlers(
             return {"ok": True, "steps": []}
         return ie.get_execution_plan(data.get("task_id"))
 
+    def _knowledge_engine():
+        ws = viz_manager.workspace
+        ke = getattr(ws, "contextual_knowledge", None)
+        if ke is None:
+            from octopus.core.contextual_knowledge import ContextualKnowledgeEngine
+
+            ke = ContextualKnowledgeEngine(
+                intent_router=getattr(ws, "intent_router", None),
+                preference_engine=getattr(ws, "preference_engine", None),
+                search_service=getattr(ws, "search_service", None),
+                agent_intelligence=getattr(ws, "agent_intelligence", None),
+            )
+            ws.contextual_knowledge = ke
+        return ke
+
+    def handle_knowledge_plan(data: dict) -> dict:
+        ke = _knowledge_engine()
+        prefs = viz_manager.workspace.info_preferences
+        plan = ke.plan_knowledge(
+            query=str(data.get("query") or ""),
+            domain=data.get("domain"),
+            session_id=str(data.get("session_id") or "default"),
+            task_id=data.get("task_id"),
+            preferences=prefs,
+            dimensions_override=data.get("dimensions_override"),
+            sources=data.get("sources"),
+            gather_evidence=bool(data.get("gather_evidence", False)),
+        )
+        return {"ok": True, **plan.model_dump()}
+
+    def handle_knowledge_briefing(data: dict) -> dict:
+        ke = _knowledge_engine()
+        prefs = viz_manager.workspace.info_preferences
+        plan = ke.get_briefing(
+            query_or_plan_id=str(data.get("query_or_plan_id") or data.get("query") or ""),
+            domain=data.get("domain"),
+            dimensions_override=data.get("dimensions_override"),
+            sources=data.get("sources"),
+            preferences=prefs,
+            session_id=str(data.get("session_id") or "default"),
+        )
+        presentation: dict[str, Any] | None = None
+        if bool(data.get("project_huds", True)):
+            hud_req = dict(plan.hud_plan or {})
+            if data.get("custom_panels"):
+                hud_req["panels"] = list(data["custom_panels"])
+            if data.get("layout"):
+                hud_req["layout"] = data["layout"]
+            if hud_req.get("panels"):
+                validated = PresentVisualizationRequest.model_validate(hud_req)
+                presentation = viz_manager.present_visualization(validated)
+                plan.projected_viz_ids = [p["viz_id"] for p in presentation.get("panels", []) if "viz_id" in p]
+                if voice_controller is not None:
+                    voice_controller.on_hud_event("viz.present", hud_req, presentation)
+        return {
+            "ok": True,
+            "plan_id": plan.plan_id,
+            "subject": plan.subject,
+            "domain": plan.domain,
+            "should_open_briefing": plan.should_open_briefing,
+            "briefing": plan.briefing.model_dump() if plan.briefing else None,
+            "coverage": plan.coverage_metrics,
+            "projected_viz_ids": plan.projected_viz_ids,
+            "presentation": presentation,
+        }
+
+    def handle_knowledge_expand(data: dict) -> dict:
+        ke = _knowledge_engine()
+        res = ke.expand_dimension(
+            plan_id=data.get("plan_id"),
+            dimension_id=str(data.get("dimension_id") or ""),
+            level=int(data.get("level") or 2),
+            detail_content=data.get("detail_content"),
+            sources=data.get("sources"),
+        )
+        hud_res: dict[str, Any] | None = None
+        if bool(data.get("open_hud", True)) and res.get("hud"):
+            hud = res["hud"]
+            from octopus.core.models import validate_viz_payload
+
+            clean = validate_viz_payload(hud["viz_type"], hud["content"])
+            hud_res = viz_manager.create_or_replace(
+                viz_type=hud["viz_type"],
+                title=str(hud.get("title") or "Dimension"),
+                payload=clean,
+                viz_id=hud.get("viz_id"),
+            ).model_dump()
+        res["hud_result"] = hud_res
+        return res
+
+    def handle_knowledge_explore_concept(data: dict) -> dict:
+        ke = _knowledge_engine()
+        res = ke.explore_related_concept(
+            plan_id=data.get("plan_id"),
+            concept=str(data.get("concept") or ""),
+            node_id=data.get("node_id"),
+            relation_label=str(data.get("relation_label") or "related_to"),
+        )
+        if bool(data.get("update_graph", True)) and res.get("updated_graph"):
+            g_id = res.get("graph_viz_id")
+            if g_id and g_id in viz_manager._windows:
+                viz_manager.update_visualization(
+                    viz_id=g_id,
+                    mode="replace",
+                    payload=res["updated_graph"],
+                    focus=False,
+                )
+        hud_res: dict[str, Any] | None = None
+        if bool(data.get("open_hud", True)) and res.get("concept_hud"):
+            hud = res["concept_hud"]
+            from octopus.core.models import validate_viz_payload
+
+            clean = validate_viz_payload(hud["viz_type"], hud["content"])
+            hud_res = viz_manager.create_or_replace(
+                viz_type=hud["viz_type"],
+                title=str(hud.get("title") or res.get("concept") or "Concept"),
+                payload=clean,
+                viz_id=hud.get("viz_id"),
+            ).model_dump()
+        res["hud_result"] = hud_res
+        return res
+
+    def handle_knowledge_coverage(data: dict) -> dict:
+        ke = _knowledge_engine()
+        return ke.get_coverage(plan_id=data.get("plan_id"))
+
+    def _apply_graph_action(res: dict, explicit_viz_id: str | None) -> dict:
+        target_vid = explicit_viz_id or res.get("graph_viz_id")
+        if target_vid and res.get("graph_action"):
+            dispatched = viz_manager.run_graph_action(str(target_vid), res["graph_action"])
+            res["dispatched_to_hud"] = dispatched
+        return res
+
+    def handle_kg_expand_cluster(data: dict) -> dict:
+        ke = _knowledge_engine()
+        res = ke.expand_cluster(plan_id=data.get("plan_id"), cluster_id=str(data.get("cluster_id") or ""))
+        return _apply_graph_action(res, data.get("viz_id"))
+
+    def handle_kg_collapse_cluster(data: dict) -> dict:
+        ke = _knowledge_engine()
+        res = ke.collapse_cluster(plan_id=data.get("plan_id"), cluster_id=str(data.get("cluster_id") or ""))
+        return _apply_graph_action(res, data.get("viz_id"))
+
+    def handle_kg_focus_node(data: dict) -> dict:
+        ke = _knowledge_engine()
+        res = ke.focus_node(
+            plan_id=data.get("plan_id"),
+            node_id=str(data.get("node_id") or ""),
+            isolate=bool(data.get("isolate", False)),
+        )
+        return _apply_graph_action(res, data.get("viz_id"))
+
+    def handle_kg_search(data: dict) -> dict:
+        ke = _knowledge_engine()
+        res = ke.search_nodes(plan_id=data.get("plan_id"), query=str(data.get("query") or ""))
+        return _apply_graph_action(res, data.get("viz_id"))
+
+    def handle_kg_filter(data: dict) -> dict:
+        ke = _knowledge_engine()
+        res = ke.filter_graph(
+            plan_id=data.get("plan_id"),
+            category=data.get("category"),
+            layout=data.get("layout"),
+            relation_type=data.get("relation_type"),
+        )
+        return _apply_graph_action(res, data.get("viz_id"))
+
+    def handle_kg_state(data: dict) -> dict:
+        ke = _knowledge_engine()
+        return ke.get_graph_state(plan_id=data.get("plan_id"))
+
+    _knowledge_engine()
+
     if voice_controller is not None:
         bridge.tool_error_recorded.connect(
             lambda action, err: voice_controller.on_hud_event(
@@ -429,6 +650,12 @@ def _register_bridge_handlers(
     bridge.register_handler("viz.list", handle_list)
     bridge.register_handler("viz.status", handle_viz_status)
     bridge.register_handler("viz.state", handle_viz_state)
+    bridge.register_handler("viz.expand", handle_viz_expand)
+    bridge.register_handler("viz.filter", handle_viz_filter)
+    bridge.register_handler("viz.update_section", handle_viz_update_section)
+    bridge.register_handler("viz.switch_type", handle_viz_switch_type)
+    bridge.register_handler("viz.capabilities", handle_viz_capabilities)
+    bridge.register_handler("viz.show_webpages", handle_show_webpages)
     bridge.register_handler("viz.present", handle_present)
     bridge.register_handler("app.status", handle_status)
     bridge.register_handler("app.notify", handle_notify)
@@ -449,6 +676,17 @@ def _register_bridge_handlers(
     bridge.register_handler("intel.activity_state", handle_intel_activity_state)
     bridge.register_handler("intel.context_state", handle_intel_context_state)
     bridge.register_handler("intel.execution_plan", handle_intel_execution_plan)
+    bridge.register_handler("knowledge.plan", handle_knowledge_plan)
+    bridge.register_handler("knowledge.briefing", handle_knowledge_briefing)
+    bridge.register_handler("knowledge.expand_dimension", handle_knowledge_expand)
+    bridge.register_handler("knowledge.explore_concept", handle_knowledge_explore_concept)
+    bridge.register_handler("knowledge.coverage", handle_knowledge_coverage)
+    bridge.register_handler("knowledge.graph.expand_cluster", handle_kg_expand_cluster)
+    bridge.register_handler("knowledge.graph.collapse_cluster", handle_kg_collapse_cluster)
+    bridge.register_handler("knowledge.graph.focus_node", handle_kg_focus_node)
+    bridge.register_handler("knowledge.graph.search", handle_kg_search)
+    bridge.register_handler("knowledge.graph.filter", handle_kg_filter)
+    bridge.register_handler("knowledge.graph.state", handle_kg_state)
 
 
 def run_app(ui_mode: str = "nexus", argv: list[str] | None = None) -> int:
@@ -571,6 +809,8 @@ def run_app(ui_mode: str = "nexus", argv: list[str] | None = None) -> int:
         workspace.presentation_engine = agent_orchestrator.presentation_engine
         workspace.hud_router = agent_orchestrator.hud_router
         workspace.preference_engine = agent_orchestrator.hud_router.preference_engine
+        agent_orchestrator.knowledge_engine.agent_intelligence = agent_intelligence
+        workspace.contextual_knowledge = agent_orchestrator.knowledge_engine
         agent_orchestrator.agent_log.connect(bridge.log_event)
 
         anim_mgr = AnimationManager(

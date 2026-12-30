@@ -56,19 +56,20 @@
             const st = String(f.status || "verified").toLowerCase();
             const tagCls = st === "verified" ? "" : st === "probable" ? "amber" : st === "disputed" ? "danger" : "warn";
             const pct = typeof f.confidence === "number" ? ` · ${Math.round(f.confidence * 100)}%` : "";
+            const densityCls = idx >= 3 ? "hud-reveal-extra" : "";
             return `
-              <div class="holo-section" style="animation-delay:${idx * 40}ms;">
+              <div class="holo-section ${densityCls}" style="animation-delay:${idx * 40}ms;">
                 <span class="hud-tag ${tagCls}">${escapeHtml(st.toUpperCase() + pct)}</span>
                 <div style="font-size:12.5px;font-weight:600;color:var(--text-main);margin-top:4px;line-height:1.45;">${escapeHtml(f.claim)}</div>
-                ${f.evidence ? `<div style="font-size:11.5px;color:var(--text-muted);margin-top:3px;">${renderMarkdown(f.evidence)}</div>` : ""}
+                ${f.evidence ? `<div class="hud-reveal-extra" style="font-size:11.5px;color:var(--text-muted);margin-top:3px;">${renderMarkdown(f.evidence)}</div>` : ""}
               </div>`;
           })
           .join("");
 
         const resultsHtml = results
           .map(
-            (r) => `
-            <div style="padding:6px 0;border-bottom:1px solid rgba(0,229,255,0.16);display:flex;justify-content:space-between;align-items:center;gap:8px;">
+            (r, rIdx) => `
+            <div class="${rIdx >= 3 ? "hud-max-only" : "hud-reveal-extra"}" style="padding:6px 0;border-bottom:1px solid rgba(0,229,255,0.16);display:flex;justify-content:space-between;align-items:center;gap:8px;">
               <div style="min-width:0;">
                 <a class="source-link" style="font-weight:600;" href="${escapeHtml(safeHref(r.url))}" target="_blank" rel="noopener">${escapeHtml(r.title)} ↗</a>
                 <div style="font-family:var(--font-mono);font-size:9.5px;color:var(--accent-amber);">${escapeHtml(r.source || r.url)}</div>
@@ -90,8 +91,8 @@
           </div>
           ${filterBar}
           ${findingsHtml}
-          ${resultsHtml ? `<div style="margin-top:10px;"><div class="fact-label" style="margin-bottom:4px;">VERIFIED SOURCES (${results.length})</div>${resultsHtml}</div>` : ""}
-          ${topicsHtml ? `<div class="hud-tags">${topicsHtml}</div>` : ""}
+          ${resultsHtml ? `<div class="hud-reveal-extra" style="margin-top:10px;"><div class="fact-label" style="margin-bottom:4px;">VERIFIED SOURCES (${results.length})</div>${resultsHtml}</div>` : ""}
+          ${topicsHtml ? `<div class="hud-tags hud-max-only">${topicsHtml}</div>` : ""}
         `;
 
         root.querySelectorAll("[data-rf]").forEach((btn) => {

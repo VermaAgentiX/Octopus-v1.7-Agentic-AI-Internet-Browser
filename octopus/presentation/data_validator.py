@@ -8,6 +8,7 @@ from typing import Any
 from urllib.parse import urlparse
 
 from octopus.config import ALLOWED_WEB_SCHEMES
+from octopus.core.models import ALL_VIZ_TYPES, validate_viz_payload
 
 
 @dataclass
@@ -73,6 +74,17 @@ class DataValidator:
         if btype == "text":
             text = str(block.get("text") or block.get("summary") or "").strip()
             return ValidationResult(valid=bool(text), normalized={"type": "text", "title": str(block.get("title") or ""), "text": text})
+        if btype in ALL_VIZ_TYPES:
+            try:
+                content = dict(block)
+                title = str(content.pop("title", "") or btype.replace("_", " ").title())
+                content.pop("type", None)
+                normalized = validate_viz_payload(btype, content)  # type: ignore[arg-type]
+                normalized["type"] = btype
+                normalized["title"] = title
+                return ValidationResult(valid=True, normalized=normalized)
+            except Exception as exc:
+                return ValidationResult(valid=False, errors=[f"Validation failed for {btype}: {exc}"])
         return ValidationResult(valid=True, normalized=dict(block))
 
     def _validate_chart(self, block: dict[str, Any]) -> ValidationResult:

@@ -273,6 +273,26 @@ class _HoloGlassCanvas(QWidget):
             painter.drawLine(mx - 8, y2, mx + 8, y2)
             painter.drawLine(x1, my - 8, x1, my + 8)
             painter.drawLine(x2, my - 8, x2, my + 8)
+        elif vt == "webpage":
+            # Holographic Web Visor Frame (chamfered top-right & bottom-left + optical corner reticles)
+            ch = 14
+            path = QPainterPath()
+            path.moveTo(x1, y1)
+            path.lineTo(x2 - ch, y1)
+            path.lineTo(x2, y1 + ch)
+            path.lineTo(x2, y2)
+            path.lineTo(x1 + ch, y2)
+            path.lineTo(x1, y2 - ch)
+            path.closeSubpath()
+            painter.setPen(Qt.PenStyle.NoPen)
+            painter.setBrush(QColor(3, 18, 30, active_alpha))
+            painter.drawPath(path)
+            painter.setBrush(Qt.BrushStyle.NoBrush)
+            painter.setPen(QPen(QColor(0, 229, 255, border_alpha), 1.25))
+            painter.drawPath(path)
+            painter.setPen(QPen(QColor("#00FFD1"), 2.2))
+            painter.drawLine(x2 - ch, y1, x2, y1 + ch)
+            painter.drawLine(x1, y2 - ch, x1 + ch, y2)
         else:
             # Default / Code / Custom HUD holographic frame
             painter.setPen(Qt.PenStyle.NoPen)
@@ -293,16 +313,22 @@ class _HoloGlassCanvas(QWidget):
         # Corner reticles (accented on hover)
         c = 12
         painter.setPen(QPen(QColor(0, 255, 209, 210 if self._hovered else 150), 1.6))
-        if vt not in ("information", "research"):
+        if vt not in ("information", "research", "webpage"):
             painter.drawLine(x1, y1, x1 + c, y1)
             painter.drawLine(x1, y1, x1, y1 + c)
             painter.drawLine(x2, y2, x2 - c, y2)
             painter.drawLine(x2, y2, x2, y2 - c)
-        painter.drawLine(x1, y2, x1 + c, y2)
-        painter.drawLine(x1, y2, x1, y2 - c)
-        painter.setPen(QPen(QColor(255, 157, 53, 200 if self._hovered else 140), 1.6))
-        painter.drawLine(x2, y1, x2 - c, y1)
-        painter.drawLine(x2, y1, x2, y1 + c)
+        if vt != "webpage":
+            painter.drawLine(x1, y2, x1 + c, y2)
+            painter.drawLine(x1, y2, x1, y2 - c)
+            painter.setPen(QPen(QColor(255, 157, 53, 200 if self._hovered else 140), 1.6))
+            painter.drawLine(x2, y1, x2 - c, y1)
+            painter.drawLine(x2, y1, x2, y1 + c)
+        else:
+            painter.drawLine(x1, y1, x1 + c, y1)
+            painter.drawLine(x1, y1, x1, y1 + c)
+            painter.drawLine(x2, y2, x2 - c, y2)
+            painter.drawLine(x2, y2, x2, y2 - c)
 
         # Subtle bottom-right resize grip hint on hover
         if self._hovered:
@@ -448,6 +474,7 @@ class VisualizationWindow(QMainWindow):
             "code": "#00FF91",
             "image_gallery": "#00FFD1",
             "custom_hud": "#00E5FF",
+            "webpage": "#00E5FF",
             "circular_scanner": "#00FFD1",
         }
         return accents.get(str(viz_type), "#00E5FF")

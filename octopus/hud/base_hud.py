@@ -2,10 +2,11 @@
 
 from __future__ import annotations
 
+import os
 from typing import Any, Optional
 
-from PySide6.QtCore import QPoint, QRect, Qt, QTimer, Signal
-from PySide6.QtGui import QColor, QKeySequence, QMouseEvent, QPainter, QPen, QShortcut
+from PySide6.QtCore import QEasingCurve, QPoint, QPropertyAnimation, QRect, Qt, QTimer, Signal
+from PySide6.QtGui import QColor, QCursor, QKeySequence, QMouseEvent, QPainter, QPen, QShortcut
 from PySide6.QtWidgets import (
     QApplication,
     QComboBox,
@@ -22,6 +23,8 @@ from PySide6.QtWidgets import (
 )
 
 from octopus.animations.animation_manager import AnimationManager
+from octopus.core.layout_engine import LayoutEngine
+from octopus.core.models import DensityState
 
 
 class BaseHoloHud(QFrame):
@@ -77,13 +80,28 @@ class BaseHoloHud(QFrame):
         self._is_maximized = False
         self._normal_geo: Optional[QRect] = None
         self._hovered = False
-        self._glass_opacity = 0.90
+        self._glass_opacity = 0.68
         self._expanded_height: int | None = None
+        self._base_geo: Optional[QRect] = None
+        self._is_hover_expanded = False
+        self._is_hover_animating = False
+        self._context_menu_open = False
+        self._density_state: DensityState = "compact"
+        self._peer_rects_provider: Any = None
         self._drag_offset: Optional[QPoint] = None
         self._resize_edges = Qt.Edge(0)
         self._resize_start_geo: Optional[QRect] = None
         self._resize_start_pos: Optional[QPoint] = None
         self._copy_text_cache = ""
+
+        self._geo_anim = QPropertyAnimation(self, b"geometry", self)
+        self._geo_anim.setEasingCurve(QEasingCurve.Type.OutCubic)
+        self._geo_anim.setDuration(190)
+        self._geo_anim.finished.connect(lambda: setattr(self, "_is_hover_animating", False))
+
+        self._hover_hide_timer = QTimer(self)
+        self._hover_hide_timer.setSingleShot(True)
+        self._hover_hide_timer.timeout.connect(self._collapse_hover)
 
         self.setWindowTitle(f"OCTOPUS // {title}")
         flags = Qt.WindowType.FramelessWindowHint | Qt.WindowType.Tool
@@ -342,6 +360,10 @@ class BaseHoloHud(QFrame):
             QTimer.singleShot(1400, lambda: self._btn_copy.setText("COPY"))
 
     def toggle_maximized(self) -> None:
+        if self._is_hover_expanded and self._base_geo is not None:
+            self.setGeometry(self._base_geo)
+            self._is_hover_expanded = False
+            self._base_geo = None
         if self._is_maximized:
             if self._normal_geo is not None:
                 self.setGeometry(self._normal_geo)
@@ -349,6 +371,7 @@ class BaseHoloHud(QFrame):
                 self.showNormal()
             self._is_maximized = False
             self._btn_max.setText("⤢")
+            self.set_density_state("expanded" if self._hovered else "compact")
         else:
             self._normal_geo = QRect(self.geometry())
             screen = QApplication.primaryScreen()
@@ -359,6 +382,7 @@ class BaseHoloHud(QFrame):
                 self.showMaximized()
             self._is_maximized = True
             self._btn_max.setText("⤡")
+            self.set_density_state("maximized")
 
     def set_pinned(self, pinned: bool) -> None:
         self._pinned = bool(pinned)
@@ -390,15 +414,96 @@ class BaseHoloHud(QFrame):
     def animated_hide(self) -> None:
         self._anim.fade_out(self, duration_ms=130)
 
-    def enterEvent(self, event) -> None:
+    def set_peer_rects_provider(self, provider: Any) -> None:
+        self._peer_rects_provider = provider
+
+    def set_density_state(self, state: DensityState) -> None:
+        self._density_state = state
+        self.apply_density_state(state)
+
+    def apply_density_state(self, state: DensityState) -> None:
+        """Subclasses can override to adapt visible sections/cards across compact/expanded/maximized."""
+        return
+
+    def _animate_geometry(self, target: QRect) -> None:
+        if self._anim._should_skip():
+            self._is_hover_animating = False
+            self.setGeometry(target)
+            return
+        self._is_hover_animating = True
+        self._geo_anim.stop()
+        self._geo_anim.setStartValue(self.geometry())
+        self._geo_anim.setEndValue(target)
+        self._geo_anim.start()
+
+    def _is_interaction_locked(self) -> bool:
+        if self._drag_offset is not None or self._resize_edges or self._context_menu_open:
+            return True
+        if self._followup_edit.hasFocus() or self._filter_edit.hasFocus():
+            return True
+        if os.environ.get("QT_QPA_PLATFORM") != "offscreen":
+            if self.rect().contains(self.mapFromGlobal(QCursor.pos())):
+                return True
+            if QApplication.mouseButtons() != Qt.MouseButton.NoButton:
+                return True
+        return False
+
+    def _expand_hover(self) -> None:
+        if self._is_hover_animating:
+            return
+        self._hover_hide_timer.stop()
         self._hovered = True
+        self._glass_opacity = 0.90
+        if (
+            not self._is_hover_expanded
+            and not self._collapsed
+            and not self._is_maximized
+            and self._drag_offset is None
+            and not self._resize_edges
+            and self.isWindow()
+        ):
+            self._base_geo = QRect(self.geometry())
+            self._is_hover_expanded = True
+            neighbors: list[tuple[QRect, bool]] = []
+            if callable(self._peer_rects_provider):
+                try:
+                    neighbors = list(self._peer_rects_provider(self.hud_id) or [])
+                except Exception:
+                    neighbors = []
+            screen = QApplication.primaryScreen()
+            avail = screen.availableGeometry() if screen is not None else None
+            target = LayoutEngine.compute_hover_expansion_rect(
+                self._base_geo,
+                screen_bounds=avail,
+                neighbor_rects=neighbors,
+            )
+            self._animate_geometry(target)
+            self.raise_()
+        if not self._is_maximized:
+            self.set_density_state("expanded")
         self.update()
+
+    def _collapse_hover(self) -> None:
+        if self._collapsed or self._is_hover_animating or self._is_interaction_locked():
+            return
+        self._hovered = False
+        self._glass_opacity = 0.68
+        self.setCursor(Qt.CursorShape.ArrowCursor)
+        if self._is_hover_expanded and self._base_geo is not None:
+            restore = QRect(self._base_geo)
+            self._is_hover_expanded = False
+            self._base_geo = None
+            self._animate_geometry(restore)
+        if not self._is_maximized:
+            self.set_density_state("compact")
+        self.update()
+
+    def enterEvent(self, event) -> None:
+        self._expand_hover()
         super().enterEvent(event)
 
     def leaveEvent(self, event) -> None:
-        self._hovered = False
-        self.setCursor(Qt.CursorShape.ArrowCursor)
-        self.update()
+        self._hover_hide_timer.start(280)
         super().leaveEvent(event)
 
     def wheelEvent(self, event) -> None:
@@ -412,6 +517,7 @@ class BaseHoloHud(QFrame):
 
     def contextMenuEvent(self, event) -> None:
         if event.pos().y() <= 42:
+            self._context_menu_open = True
             menu = QMenu(self)
             menu.setStyleSheet(
                 "QMenu { background: #071622; color: #E8FCFF; border: 1px solid #00E5FF; "
@@ -428,7 +534,10 @@ class BaseHoloHud(QFrame):
             menu.addAction("Expand / Restore", self.toggle_maximized)
             menu.addSeparator()
             menu.addAction("Close HUD", self.close)
-            menu.exec(event.globalPos())
+            try:
+                menu.exec(event.globalPos())
+            finally:
+                self._context_menu_open = False
             return
         super().contextMenuEvent(event)
 
@@ -503,6 +612,8 @@ class BaseHoloHud(QFrame):
             pos = event.position().toPoint()
             edges = self._hit_test_edges(pos)
             if edges:
+                self._is_hover_expanded = False
+                self._base_geo = None
                 handle = self.windowHandle()
                 if handle is not None and handle.startSystemResize(edges):
                     event.accept()
@@ -513,6 +624,8 @@ class BaseHoloHud(QFrame):
                 event.accept()
                 return
             if pos.y() <= 40:
+                self._is_hover_expanded = False
+                self._base_geo = None
                 handle = self.windowHandle()
                 if handle is not None and handle.startSystemMove():
                     event.accept()
@@ -554,5 +667,7 @@ class BaseHoloHud(QFrame):
         super().mouseReleaseEvent(event)
 
     def closeEvent(self, event) -> None:
+        self._hover_hide_timer.stop()
+        self._geo_anim.stop()
         self.closed_with_id.emit(self.hud_id)
         super().closeEvent(event)

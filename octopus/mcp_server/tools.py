@@ -15,12 +15,14 @@ from octopus.core.agent_intelligence import (
     ToolCallStatus,
 )
 from octopus.core.models import (
+    ALL_VIZ_TYPES,
     ChartPayload,
     CircularScannerPayload,
     CodePayload,
     ComparisonPayload,
     CustomHudPayload,
     DashboardPayload,
+    DensityState,
     DiagramPayload,
     ImageGalleryPayload,
     InformationPayload,
@@ -30,35 +32,41 @@ from octopus.core.models import (
     PresentVisualizationRequest,
     ResearchPayload,
     TimelinePayload,
+    VizType,
     WebpagePayload,
     WindowGeometry,
     WindowMode,
+    validate_viz_payload,
 )
 
 
 AUTONOMOUS_AGENT_INSTRUCTIONS = (
-    "Octopus is a model-independent J.A.R.V.I.S.-style Spatial Holographic Visual Intelligence Platform. "
-    "YOU (the AI agent) autonomously decide HOW many HUDs and WHICH visual perspectives to project—do NOT ask the user.\n\n"
-    "AUTONOMOUS MULTI-PERSPECTIVE PRESENTATION STRATEGY:\n"
-    "1. Scale HUD count to topic depth: Return plain text for trivial greetings; use 1-2 compact HUDs for simple facts; "
-    "use 6-9+ distinct spatial HUD projections when explaining rich systems, physics, architectures, or deep research "
-    "(covering animated simulations, telemetry rings, engineering briefs, comparison matrices, component diagrams, "
-    "knowledge graphs, characteristic charts, timelines, and verified sources simultaneously).\n"
-    "2. Think spatially across all 9 peripheral & central zones: ('center', 'top_center', 'top_left', 'top_right', "
-    "'left', 'right', 'bottom_left', 'bottom', 'bottom_right', or 'auto') so projections surround the user without colliding.\n"
-    "3. Prefer `present_visualization` with `layout='spatial'` and rich animated `custom_hud` / `circular_scanner` / "
-    "`knowledge_graph` / `diagram` / `chart` / `comparison` / `timeline` / `research` / `information` panels.\n"
-    "4. Reuse semantic `viz_id`s with `update_visualization` or `present_visualization` when updating an active topic.\n"
-    "5. VOICE SYNCHRONIZATION (J.A.R.V.I.S.): Octopus speaks context-aware updates synchronized with its HUDs. "
-    "Call `report_task_start` when starting a multi-step task, `report_task_progress` for key milestones, and "
-    "`announce_task_summary` after projecting final HUDs to deliver a crisp 10-25s spoken summary. "
-    "When the user asks in Hindi or Hinglish, write `spoken_summary` / `speech_summary` in natural Hindi (Devanagari) "
-    "or pass `language='hi'` so Octopus automatically speaks with its natural Hindi neural voice.\n"
-    "6. REAL-TIME AGENT INTELLIGENCE REPORTING: At task start, call `publish_agent_intent`, `publish_execution_plan`, "
-    "and `publish_context_selected`. During execution, report real plan changes, context updates, actual MCP tool runs "
-    "(`publish_tool_activity` with matching `call_id` on start & completion), and evidence-backed findings "
-    "(`publish_agent_finding`). On completion, call `publish_agent_completion`. Never invent progress, never claim a tool "
-    "ran unless it actually ran, never mark a finding VERIFIED without evidence/source, and never expose private reasoning."
+    "Octopus is an Autonomous Contextual Knowledge Exploration & J.A.R.V.I.S.-style Spatial Holographic Visual Intelligence Platform "
+    "(Developer Mode is enabled by default). YOU autonomously decide HOW many HUDs and WHICH visual perspectives to project.\n\n"
+    "CONTEXTUAL KNOWLEDGE EXPLORATION STRATEGY (CRITICAL FOR BROAD LEARNING QUERIES):\n"
+    "1. Classify User Intent First:\n"
+    "   - BROAD LEARNING / EXPLORATORY QUERIES (e.g., 'What is a DC motor?', 'What is a tree?', 'What is an operating system?', "
+    "'What is a transformer model?', 'Teach me electromagnetic induction'): Do NOT show only a definition + image gallery. "
+    "Call `plan_contextual_knowledge` to identify the domain-specific knowledge dimensions (definition, principles, construction/structure, "
+    "components, step-by-step working, types, equations/characteristics, comparisons, applications, limitations, relationships, and further learning). "
+    "Research and verify key dimensions, publish `publish_agent_intent`, `publish_execution_plan`, and evidence-backed `publish_agent_finding`s, "
+    "then call `get_knowledge_briefing` (or `present_visualization`) to project a non-redundant multi-HUD spatial learning experience "
+    "(Overview `information`, Structural `diagram`/`architecture_map`, Relational `knowledge_graph`, Comparative `comparison`, Quantitative `chart`, "
+    "Process `workflow_simulator`, Historical `timeline`, Evidence `research`).\n"
+    "   - FOCUSED QUESTIONS (e.g., 'What is the formula for torque?', 'Calculate motor speed', 'Show me an image of a DC motor', "
+    "'Compare DC and AC motors', 'Write Python code for motor control', 'What is the latest motor technology?'): "
+    "Answer directly using 1 focused HUD (or a targeted comparison/code/visual/research HUD) without opening an unnecessary multi-HUD knowledge workspace.\n"
+    "2. Presentation Quality Rules:\n"
+    "   - Never repeat identical information across multiple HUDs; assign distinct dimensions to distinct HUD types.\n"
+    "   - Never force irrelevant dimensions onto a domain (e.g., no electrical equations for trees; no biological reproduction for OSes).\n"
+    "   - Support progressive 3-level disclosure (`level_1_overview` -> `level_2_detailed` -> `level_3_advanced`) via `expand_knowledge_dimension` and `explore_related_concept`.\n"
+    "3. Adaptive Density & Spatial Zones: All HUDs start in COMPACT resting state and mechanically unfold on hover into EXPANDED "
+    "(or MAXIMIZED). Distribute HUDs across the 9 zones ('center', 'top_center', 'top_left', 'top_right', 'left', 'right', 'bottom_left', 'bottom', 'bottom_right', or 'auto').\n"
+    "4. Reuse semantic `viz_id`s with `update_visualization`, `update_visualization_section`, `expand_visualization`, or `switch_visualization_type`.\n"
+    "   - To display live website content in one or more J.A.R.V.I.S. Browser HUDs, use `show_webpage` (single site) or `show_webpages` (multiple tiled browser HUDs).\n"
+    "5. VOICE SYNCHRONIZATION (J.A.R.V.I.S.): Call `report_task_start`, `report_task_progress`, and `announce_task_summary` for multi-step tasks.\n"
+    "6. EVIDENCE & INTEGRITY: Never invent citations, equations, statistics, or progress; never mark a finding `VERIFIED` without supporting evidence/source; "
+    "distinguish historical vs current information; and never expose private chain-of-thought."
 )
 
 
@@ -78,25 +86,36 @@ def create_mcp_server(
 
     @mcp.resource("octopus://presentation-capabilities")
     def get_presentation_capabilities() -> str:
-        """Describe available J.A.R.V.I.S. HUD visualization types, layouts, and component schemas."""
+        """Describe available J.A.R.V.I.S. HUD visualization types, contextual knowledge tools, density states, and layouts."""
         return json.dumps(
             {
                 "primary_orchestrator": "present_visualization",
-                "viz_types": [
-                    "information",
-                    "circular_scanner",
-                    "comparison",
-                    "chart",
-                    "knowledge_graph",
-                    "diagram",
-                    "timeline",
-                    "research",
-                    "dashboard",
-                    "image_gallery",
-                    "code",
-                    "webpage",
-                    "custom_hud",
+                "contextual_knowledge_tools": [
+                    "plan_contextual_knowledge",
+                    "get_knowledge_briefing",
+                    "expand_knowledge_dimension",
+                    "explore_related_concept",
+                    "get_knowledge_coverage",
+                    "expand_knowledge_cluster",
+                    "collapse_knowledge_cluster",
+                    "focus_knowledge_node",
+                    "search_knowledge_nodes",
+                    "filter_knowledge_graph",
+                    "get_knowledge_graph_state",
                 ],
+                "knowledge_graph_layouts": ["auto", "hierarchical", "radial", "clustered", "breadthfirst", "cose"],
+                "briefing_layers": [
+                    "layer_1_overview",
+                    "layer_2_fundamental",
+                    "layer_3_functional",
+                    "layer_4_practical",
+                    "layer_5_broader_context",
+                    "layer_6_continuation",
+                ],
+                "default_presentation_mode": "developer",
+                "viz_type_count": len(ALL_VIZ_TYPES),
+                "viz_types": list(ALL_VIZ_TYPES),
+                "density_states": ["compact", "expanded", "maximized"],
                 "layouts": ["auto", "spatial", "focus_left", "focus_right", "grid", "columns", "rows", "cascade"],
                 "spatial_zones": ["auto", "center", "left", "right", "top_left", "top_center", "top_right", "bottom", "bottom_left", "bottom_right"],
                 "emphasis_levels": ["primary", "secondary", "compact"],
@@ -108,33 +127,20 @@ def create_mcp_server(
 
     @mcp.prompt()
     def autonomous_presentation_guide(user_query: str = "") -> str:
-        """Generate an autonomous J.A.R.V.I.S. presentation planning prompt for any external agent."""
+        """Generate an autonomous J.A.R.V.I.S. contextual knowledge & presentation planning prompt for any external agent."""
         focus = f"User query: {user_query}\n\n" if user_query else ""
         return (
             f"{focus}{AUTONOMOUS_AGENT_INSTRUCTIONS}\n\n"
-            "Before calling `present_visualization`, draft a concise `plan_summary` explaining "
-            "why each selected HUD panel improves comprehension."
+            "If the query asks to understand or learn a broad subject, start by calling "
+            "`plan_contextual_knowledge(query=...)` to inspect the domain and required dimensions, "
+            "gather/verify facts, and then project the structured spatial briefing via `get_knowledge_briefing` "
+            "or `present_visualization` with a clear `plan_summary`."
         )
 
     @mcp.tool()
     async def present_visualization(
         title: str,
-        viz_type: Literal[
-            "information",
-            "circular_scanner",
-            "dashboard",
-            "chart",
-            "comparison",
-            "diagram",
-            "knowledge_graph",
-            "timeline",
-            "research",
-            "code",
-            "image_gallery",
-            "webpage",
-            "custom_hud",
-        ]
-        | None = None,
+        viz_type: VizType | None = None,
         content: dict[str, Any] | None = None,
         panels: list[dict[str, Any]] | None = None,
         plan_summary: str | None = None,
@@ -377,16 +383,29 @@ def create_mcp_server(
         title: str,
         nodes: list[dict[str, Any]],
         edges: list[dict[str, Any]],
-        layout: Literal["cose", "breadthfirst", "circle", "grid"] = "cose",
+        layout: Literal[
+            "auto",
+            "hierarchical",
+            "radial",
+            "clustered",
+            "cose",
+            "breadthfirst",
+            "circle",
+            "grid",
+        ] = "auto",
+        density_mode: Literal["auto", "overview", "clustered", "full"] = "auto",
+        initial_expanded_clusters: list[str] | None = None,
         viz_id: str | None = None,
         geometry: dict[str, float | int] | None = None,
         window_mode: WindowMode | None = None,
     ) -> dict[str, Any]:
-        """Render an interactive node-link knowledge graph or network topology using Cytoscape.js."""
+        """Render an interactive hierarchical/clustered knowledge graph with label-collision avoidance and progressive disclosure."""
         validated = KnowledgeGraphPayload(
             nodes=nodes,
             edges=edges,
             layout=layout,
+            density_mode=density_mode,
+            initial_expanded_clusters=initial_expanded_clusters or [],
         )
         geo = WindowGeometry.model_validate(geometry) if geometry else None
         return await _dispatch(
@@ -483,7 +502,7 @@ def create_mcp_server(
         geometry: dict[str, float | int] | None = None,
         window_mode: WindowMode | None = None,
     ) -> dict[str, Any]:
-        """Open a live webpage inside an Octopus Qt WebEngine window."""
+        """Open a live webpage inside a J.A.R.V.I.S. Holographic Browser HUD window."""
         validated = WebpagePayload(url=url, zoom=zoom, pinned=pinned)
         geo = WindowGeometry.model_validate(geometry) if geometry else None
         return await _dispatch(
@@ -494,6 +513,25 @@ def create_mcp_server(
                 "title": title,
                 "payload": validated.model_dump(),
                 "geometry": geo.model_dump() if geo else None,
+                "window_mode": window_mode,
+            },
+        )
+
+    @mcp.tool()
+    async def show_webpages(
+        pages: list[dict[str, Any]],
+        layout: Literal["grid", "columns", "rows", "focus_left", "focus_right", "spatial"] = "grid",
+        window_mode: WindowMode | None = None,
+    ) -> dict[str, Any]:
+        """Open or update one or more J.A.R.V.I.S. Browser HUD instances with live website content and tile them cleanly.
+
+        Each entry in `pages` accepts: `url` (required), optional `title`, `viz_id`, `zoom`, `pinned`, and `geometry`.
+        """
+        return await _dispatch(
+            "viz.show_webpages",
+            {
+                "pages": pages,
+                "layout": layout,
                 "window_mode": window_mode,
             },
         )
@@ -557,6 +595,592 @@ def create_mcp_server(
                 "window_mode": window_mode,
             },
         )
+
+    async def _create_typed_viz(
+        viz_type: VizType,
+        title: str,
+        raw_payload: dict[str, Any],
+        viz_id: str | None = None,
+        geometry: dict[str, float | int | str] | None = None,
+        window_mode: WindowMode | None = None,
+    ) -> dict[str, Any]:
+        clean = validate_viz_payload(viz_type, raw_payload)
+        geo = WindowGeometry.model_validate(geometry) if geometry else None
+        return await _dispatch(
+            "viz.create",
+            {
+                "viz_id": viz_id,
+                "viz_type": viz_type,
+                "title": title,
+                "payload": clean,
+                "geometry": geo.model_dump() if geo else None,
+                "window_mode": window_mode,
+            },
+        )
+
+    @mcp.tool()
+    async def show_agent_intent(
+        title: str,
+        interpreted_intent: str,
+        user_request: str = "",
+        main_objective: str = "",
+        category: str = "research",
+        execution_mode: str = "autonomous",
+        expected_deliverables: list[str] | None = None,
+        required_capabilities: list[str] | None = None,
+        constraints: list[str] | None = None,
+        intent_changes: list[dict[str, Any]] | None = None,
+        task_id: str = "",
+        viz_id: str | None = None,
+        geometry: dict[str, float | int | str] | None = None,
+        window_mode: WindowMode | None = None,
+    ) -> dict[str, Any]:
+        """Display agent objective, category, execution mode, and intent revision history."""
+        return await _create_typed_viz(
+            "agent_intent",
+            title,
+            {
+                "task_id": task_id,
+                "user_request": user_request,
+                "interpreted_intent": interpreted_intent,
+                "main_objective": main_objective,
+                "category": category,
+                "execution_mode": execution_mode,
+                "expected_deliverables": expected_deliverables or [],
+                "required_capabilities": required_capabilities or [],
+                "constraints": constraints or [],
+                "intent_changes": intent_changes or [],
+            },
+            viz_id,
+            geometry,
+            window_mode,
+        )
+
+    @mcp.tool()
+    async def show_execution_plan(
+        title: str,
+        steps: list[dict[str, Any]],
+        plan_note: str = "",
+        progress_percent: float | None = None,
+        task_id: str = "",
+        viz_id: str | None = None,
+        geometry: dict[str, float | int | str] | None = None,
+        window_mode: WindowMode | None = None,
+    ) -> dict[str, Any]:
+        """Display an interactive execution plan with step statuses, dependencies, and progress."""
+        return await _create_typed_viz(
+            "execution_plan",
+            title,
+            {"task_id": task_id, "steps": steps, "plan_note": plan_note, "progress_percent": progress_percent},
+            viz_id,
+            geometry,
+            window_mode,
+        )
+
+    @mcp.tool()
+    async def show_agent_activity(
+        title: str,
+        activities: list[dict[str, Any]],
+        task_id: str = "",
+        viz_id: str | None = None,
+        geometry: dict[str, float | int | str] | None = None,
+        window_mode: WindowMode | None = None,
+    ) -> dict[str, Any]:
+        """Display a live filterable stream of tool invocations, operations, durations, and statuses."""
+        return await _create_typed_viz(
+            "agent_activity",
+            title,
+            {"task_id": task_id, "activities": activities},
+            viz_id,
+            geometry,
+            window_mode,
+        )
+
+    @mcp.tool()
+    async def show_context_explorer(
+        title: str,
+        items: list[dict[str, Any]],
+        filter_query: str = "",
+        task_id: str = "",
+        viz_id: str | None = None,
+        geometry: dict[str, float | int | str] | None = None,
+        window_mode: WindowMode | None = None,
+    ) -> dict[str, Any]:
+        """Display selected context files, docs, and conversation references with selection rationale."""
+        return await _create_typed_viz(
+            "context_explorer",
+            title,
+            {"task_id": task_id, "items": items, "filter_query": filter_query},
+            viz_id,
+            geometry,
+            window_mode,
+        )
+
+    @mcp.tool()
+    async def show_agent_neural_graph(
+        title: str,
+        nodes: list[dict[str, Any]],
+        edges: list[dict[str, Any]],
+        active_path: list[str] | None = None,
+        layout: Literal["cose", "breadthfirst", "circle", "grid"] = "breadthfirst",
+        task_id: str = "",
+        viz_id: str | None = None,
+        geometry: dict[str, float | int | str] | None = None,
+        window_mode: WindowMode | None = None,
+    ) -> dict[str, Any]:
+        """Display an interactive agent task/tool dependency graph with active execution path highlighting."""
+        return await _create_typed_viz(
+            "agent_neural_graph",
+            title,
+            {"task_id": task_id, "nodes": nodes, "edges": edges, "active_path": active_path or [], "layout": layout},
+            viz_id,
+            geometry,
+            window_mode,
+        )
+
+    @mcp.tool()
+    async def show_terminal(
+        title: str,
+        entries: list[dict[str, Any]],
+        auto_scroll: bool = True,
+        task_id: str = "",
+        viz_id: str | None = None,
+        geometry: dict[str, float | int | str] | None = None,
+        window_mode: WindowMode | None = None,
+    ) -> dict[str, Any]:
+        """Display a live filterable execution log with structured logs, warnings, errors, and copy."""
+        return await _create_typed_viz(
+            "terminal",
+            title,
+            {"task_id": task_id, "entries": entries, "auto_scroll": auto_scroll},
+            viz_id,
+            geometry,
+            window_mode,
+        )
+
+    @mcp.tool()
+    async def show_agent_performance(
+        title: str,
+        task_duration_ms: float | None = None,
+        model: str = "",
+        provider: str = "",
+        token_usage: dict[str, int] | None = None,
+        throughput_tps: float | None = None,
+        tool_latencies: list[dict[str, Any]] | None = None,
+        system_metrics: dict[str, Any] | None = None,
+        task_id: str = "",
+        viz_id: str | None = None,
+        geometry: dict[str, float | int | str] | None = None,
+        window_mode: WindowMode | None = None,
+    ) -> dict[str, Any]:
+        """Display agent execution metrics: task duration, tool latency chart, token usage, and model info."""
+        return await _create_typed_viz(
+            "agent_performance",
+            title,
+            {
+                "task_id": task_id,
+                "task_duration_ms": task_duration_ms,
+                "model": model,
+                "provider": provider,
+                "token_usage": token_usage or {},
+                "throughput_tps": throughput_tps,
+                "tool_latencies": tool_latencies or [],
+                "system_metrics": system_metrics or {},
+            },
+            viz_id,
+            geometry,
+            window_mode,
+        )
+
+    @mcp.tool()
+    async def show_api_explorer(
+        title: str,
+        endpoints: list[dict[str, Any]],
+        base_url: str = "",
+        viz_id: str | None = None,
+        geometry: dict[str, float | int | str] | None = None,
+        window_mode: WindowMode | None = None,
+    ) -> dict[str, Any]:
+        """Display API endpoints, HTTP methods, request/response structures, status codes, and latency."""
+        return await _create_typed_viz(
+            "api_explorer",
+            title,
+            {"base_url": base_url, "endpoints": endpoints},
+            viz_id,
+            geometry,
+            window_mode,
+        )
+
+    @mcp.tool()
+    async def show_database_explorer(
+        title: str,
+        tables: list[dict[str, Any]],
+        engine: str = "sqlite",
+        database_name: str = "",
+        relationships: list[dict[str, Any]] | None = None,
+        query: str = "",
+        query_columns: list[str] | None = None,
+        query_rows: list[Any] | None = None,
+        viz_id: str | None = None,
+        geometry: dict[str, float | int | str] | None = None,
+        window_mode: WindowMode | None = None,
+    ) -> dict[str, Any]:
+        """Display database tables, relationships, schemas, and sanitized query results (credentials redacted)."""
+        return await _create_typed_viz(
+            "database_explorer",
+            title,
+            {
+                "engine": engine,
+                "database_name": database_name,
+                "tables": tables,
+                "relationships": relationships or [],
+                "query": query,
+                "query_columns": query_columns or [],
+                "query_rows": query_rows or [],
+            },
+            viz_id,
+            geometry,
+            window_mode,
+        )
+
+    @mcp.tool()
+    async def show_file_explorer(
+        title: str,
+        files: list[dict[str, Any]],
+        root_path: str = "",
+        selected_path: str = "",
+        viz_id: str | None = None,
+        geometry: dict[str, float | int | str] | None = None,
+        window_mode: WindowMode | None = None,
+    ) -> dict[str, Any]:
+        """Display project files, directories, change statuses, and inline file inspection."""
+        return await _create_typed_viz(
+            "file_explorer",
+            title,
+            {"root_path": root_path, "files": files, "selected_path": selected_path},
+            viz_id,
+            geometry,
+            window_mode,
+        )
+
+    @mcp.tool()
+    async def show_code_diff(
+        title: str,
+        files: list[dict[str, Any]],
+        active_file: str | None = None,
+        summary: str = "",
+        viz_id: str | None = None,
+        geometry: dict[str, float | int | str] | None = None,
+        window_mode: WindowMode | None = None,
+    ) -> dict[str, Any]:
+        """Display side-by-side or unified code diff with approval and rejection controls."""
+        return await _create_typed_viz(
+            "code_diff",
+            title,
+            {"files": files, "active_file": active_file, "summary": summary},
+            viz_id,
+            geometry,
+            window_mode,
+        )
+
+    @mcp.tool()
+    async def show_debugger(
+        title: str,
+        message: str,
+        error_type: str = "Exception",
+        severity: Literal["error", "warning", "critical"] = "error",
+        frames: list[dict[str, Any]] | None = None,
+        traceback: str = "",
+        variables: dict[str, Any] | None = None,
+        suggestion: str = "",
+        viz_id: str | None = None,
+        geometry: dict[str, float | int | str] | None = None,
+        window_mode: WindowMode | None = None,
+    ) -> dict[str, Any]:
+        """Display interactive stack traces, highlighted source lines, locals, and fix hints."""
+        return await _create_typed_viz(
+            "debugger",
+            title,
+            {
+                "error_type": error_type,
+                "message": message,
+                "severity": severity,
+                "frames": frames or [],
+                "traceback": traceback,
+                "variables": variables or {},
+                "suggestion": suggestion,
+            },
+            viz_id,
+            geometry,
+            window_mode,
+        )
+
+    @mcp.tool()
+    async def show_architecture_map(
+        title: str,
+        nodes: list[dict[str, Any]],
+        edges: list[dict[str, Any]],
+        layout: Literal["cose", "breadthfirst", "circle", "grid"] = "breadthfirst",
+        viz_id: str | None = None,
+        geometry: dict[str, float | int | str] | None = None,
+        window_mode: WindowMode | None = None,
+    ) -> dict[str, Any]:
+        """Display interactive module, component, dependency, and protocol architecture map."""
+        return await _create_typed_viz(
+            "architecture_map",
+            title,
+            {"nodes": nodes, "edges": edges, "layout": layout},
+            viz_id,
+            geometry,
+            window_mode,
+        )
+
+    @mcp.tool()
+    async def show_network_monitor(
+        title: str,
+        requests: list[dict[str, Any]],
+        throughput_kbps: float | None = None,
+        active_connections: int = 0,
+        error_rate_pct: float = 0.0,
+        viz_id: str | None = None,
+        geometry: dict[str, float | int | str] | None = None,
+        window_mode: WindowMode | None = None,
+    ) -> dict[str, Any]:
+        """Display active network requests, endpoints, response times, throughput, and connection states."""
+        return await _create_typed_viz(
+            "network_monitor",
+            title,
+            {
+                "requests": requests,
+                "throughput_kbps": throughput_kbps,
+                "active_connections": active_connections,
+                "error_rate_pct": error_rate_pct,
+            },
+            viz_id,
+            geometry,
+            window_mode,
+        )
+
+    @mcp.tool()
+    async def show_data_table(
+        title: str,
+        columns: list[dict[str, Any]],
+        rows: list[dict[str, Any]],
+        page_size: int = 15,
+        searchable: bool = True,
+        default_sort: str | None = None,
+        viz_id: str | None = None,
+        geometry: dict[str, float | int | str] | None = None,
+        window_mode: WindowMode | None = None,
+    ) -> dict[str, Any]:
+        """Display a sortable, filterable, searchable, paginated table with column selection."""
+        return await _create_typed_viz(
+            "data_table",
+            title,
+            {
+                "columns": columns,
+                "rows": rows,
+                "page_size": page_size,
+                "searchable": searchable,
+                "default_sort": default_sort,
+            },
+            viz_id,
+            geometry,
+            window_mode,
+        )
+
+    @mcp.tool()
+    async def show_geospatial_map(
+        title: str,
+        markers: list[dict[str, Any]] | None = None,
+        routes: list[dict[str, Any]] | None = None,
+        center: dict[str, Any] | None = None,
+        zoom: float = 5.0,
+        viz_id: str | None = None,
+        geometry: dict[str, float | int | str] | None = None,
+        window_mode: WindowMode | None = None,
+    ) -> dict[str, Any]:
+        """Display validated geographic locations, routes, and coordinate markers."""
+        return await _create_typed_viz(
+            "geospatial_map",
+            title,
+            {"center": center, "zoom": zoom, "markers": markers or [], "routes": routes or []},
+            viz_id,
+            geometry,
+            window_mode,
+        )
+
+    @mcp.tool()
+    async def show_workflow_simulator(
+        title: str,
+        states: list[dict[str, Any]],
+        transitions: list[dict[str, Any]],
+        workflow_name: str = "",
+        initial_state: str = "",
+        active_state: str = "",
+        viz_id: str | None = None,
+        geometry: dict[str, float | int | str] | None = None,
+        window_mode: WindowMode | None = None,
+    ) -> dict[str, Any]:
+        """Display an interactive workflow state simulator with play, pause, reset, and step inspection."""
+        return await _create_typed_viz(
+            "workflow_simulator",
+            title,
+            {
+                "workflow_name": workflow_name or title,
+                "states": states,
+                "transitions": transitions,
+                "initial_state": initial_state,
+                "active_state": active_state,
+            },
+            viz_id,
+            geometry,
+            window_mode,
+        )
+
+    @mcp.tool()
+    async def show_document_viewer(
+        title: str,
+        sections: list[dict[str, Any]],
+        document_title: str = "",
+        source_url: str | None = None,
+        author: str = "",
+        published_at: str = "",
+        summary: str = "",
+        citations: list[dict[str, Any]] | None = None,
+        viz_id: str | None = None,
+        geometry: dict[str, float | int | str] | None = None,
+        window_mode: WindowMode | None = None,
+    ) -> dict[str, Any]:
+        """Display extracted document content, section outline, citations, and source references."""
+        return await _create_typed_viz(
+            "document_viewer",
+            title,
+            {
+                "document_title": document_title or title,
+                "source_url": source_url,
+                "author": author,
+                "published_at": published_at,
+                "summary": summary,
+                "sections": sections,
+                "citations": citations or [],
+            },
+            viz_id,
+            geometry,
+            window_mode,
+        )
+
+    @mcp.tool()
+    async def show_media_inspector(
+        title: str,
+        items: list[dict[str, Any]],
+        active_index: int = 0,
+        viz_id: str | None = None,
+        geometry: dict[str, float | int | str] | None = None,
+        window_mode: WindowMode | None = None,
+    ) -> dict[str, Any]:
+        """Display images with pixel dimensions, metadata, zoom, and inspection grid."""
+        return await _create_typed_viz(
+            "media_inspector",
+            title,
+            {"items": items, "active_index": active_index},
+            viz_id,
+            geometry,
+            window_mode,
+        )
+
+    @mcp.tool()
+    async def show_decision_matrix(
+        title: str,
+        alternatives: list[dict[str, Any]],
+        criteria: list[dict[str, Any]],
+        scores: dict[str, dict[str, Any]],
+        measured_fields: list[str] | None = None,
+        estimated_fields: list[str] | None = None,
+        recommendation: str = "",
+        trade_offs: list[str] | None = None,
+        viz_id: str | None = None,
+        geometry: dict[str, float | int | str] | None = None,
+        window_mode: WindowMode | None = None,
+    ) -> dict[str, Any]:
+        """Display weighted decision matrix distinguishing measured values from agent estimates."""
+        return await _create_typed_viz(
+            "decision_matrix",
+            title,
+            {
+                "alternatives": alternatives,
+                "criteria": criteria,
+                "scores": scores,
+                "measured_fields": measured_fields or [],
+                "estimated_fields": estimated_fields or [],
+                "recommendation": recommendation,
+                "trade_offs": trade_offs or [],
+            },
+            viz_id,
+            geometry,
+            window_mode,
+        )
+
+    @mcp.tool()
+    async def expand_visualization(
+        viz_id: str,
+        state: DensityState = "expanded",
+    ) -> dict[str, Any]:
+        """Expand or adjust density state ('compact', 'expanded', 'maximized') for an active HUD."""
+        return await _dispatch("viz.expand", {"viz_id": viz_id, "state": state})
+
+    @mcp.tool()
+    async def collapse_visualization(viz_id: str) -> dict[str, Any]:
+        """Collapse an active HUD window to its compact header bar."""
+        return await _dispatch("viz.state", {"viz_id": viz_id, "collapsed": True})
+
+    @mcp.tool()
+    async def pin_visualization(viz_id: str, pinned: bool = True) -> dict[str, Any]:
+        """Pin or unpin an active HUD window as always-on-top."""
+        return await _dispatch("viz.state", {"viz_id": viz_id, "pinned": pinned})
+
+    @mcp.tool()
+    async def switch_visualization_type(
+        viz_id: str,
+        new_viz_type: VizType,
+        payload: dict[str, Any] | None = None,
+        title: str | None = None,
+    ) -> dict[str, Any]:
+        """Switch an active HUD window to a different visualization type in place."""
+        return await _dispatch(
+            "viz.switch_type",
+            {"viz_id": viz_id, "new_viz_type": new_viz_type, "payload": payload, "title": title},
+        )
+
+    @mcp.tool()
+    async def update_visualization_section(
+        viz_id: str,
+        section_key: str,
+        content: Any,
+        mode: PatchMode = "merge",
+    ) -> dict[str, Any]:
+        """Update an individual section or field inside an active visualization."""
+        return await _dispatch(
+            "viz.update_section",
+            {"viz_id": viz_id, "section_key": section_key, "content": content, "mode": mode},
+        )
+
+    @mcp.tool()
+    async def filter_visualization(
+        viz_id: str,
+        query: str = "",
+        filters: dict[str, Any] | None = None,
+    ) -> dict[str, Any]:
+        """Filter items inside an active visualization HUD by query or key-value filters."""
+        return await _dispatch(
+            "viz.filter",
+            {"viz_id": viz_id, "query": query, "filters": filters or {}},
+        )
+
+    @mcp.tool()
+    async def get_presentation_capabilities() -> dict[str, Any]:
+        """Inspect all available visualization types, density states, HUD categories, and active mode."""
+        return await _dispatch("viz.capabilities", {})
 
     @mcp.tool()
     async def update_visualization(
@@ -1133,5 +1757,190 @@ def create_mcp_server(
     async def get_agent_execution_plan(task_id: str | None = None) -> dict[str, Any]:
         """Return the user-facing execution plan and step statuses for a task."""
         return await _dispatch("intel.execution_plan", {"task_id": task_id})
+
+    # --- Contextual Knowledge Exploration & Briefing Tools ---
+
+    @mcp.tool()
+    async def plan_contextual_knowledge(
+        query: str,
+        domain: str | None = None,
+        session_id: str = "default",
+        task_id: str | None = None,
+        gather_evidence: bool = False,
+        dimensions_override: list[dict[str, Any]] | None = None,
+        sources: list[dict[str, Any]] | None = None,
+    ) -> dict[str, Any]:
+        """Analyze learning intent & domain to create a structured contextual knowledge exploration plan.
+
+        Evaluates universal & domain-specific dimensions (definition, principles, construction, components,
+        working mechanism, types, equations, applications, comparisons, relationships, and further exploration),
+        resolves prerequisite dependencies, prioritizes via InformationPreferenceEngine, and builds a relationship graph.
+        """
+        return await _dispatch(
+            "knowledge.plan",
+            {
+                "query": query,
+                "domain": domain,
+                "session_id": session_id,
+                "task_id": task_id,
+                "gather_evidence": gather_evidence,
+                "dimensions_override": dimensions_override,
+                "sources": sources,
+            },
+        )
+
+    @mcp.tool()
+    async def get_knowledge_briefing(
+        query_or_plan_id: str,
+        domain: str | None = None,
+        dimensions_override: list[dict[str, Any]] | None = None,
+        sources: list[dict[str, Any]] | None = None,
+        custom_panels: list[dict[str, Any]] | None = None,
+        project_huds: bool = True,
+        layout: Literal["auto", "spatial", "grid", "focus_left", "focus_right", "columns", "rows", "cascade"] = "spatial",
+        session_id: str = "default",
+    ) -> dict[str, Any]:
+        """Generate a 6-layer knowledge briefing and project complementary spatial HUDs onto Octopus.
+
+        For broad learning questions, orchestrates distinct non-overlapping HUDs (overview, diagram/architecture,
+        knowledge graph, comparison, charts, workflow simulator, timeline, and evidence) instead of a single definition.
+        Accepts agent-supplied `dimensions_override`, verified `sources`, or `custom_panels`.
+        """
+        return await _dispatch(
+            "knowledge.briefing",
+            {
+                "query_or_plan_id": query_or_plan_id,
+                "domain": domain,
+                "dimensions_override": dimensions_override,
+                "sources": sources,
+                "custom_panels": custom_panels,
+                "project_huds": project_huds,
+                "layout": layout,
+                "session_id": session_id,
+            },
+        )
+
+    @mcp.tool()
+    async def expand_knowledge_dimension(
+        dimension_id: str,
+        plan_id: str | None = None,
+        level: Literal[1, 2, 3] = 2,
+        detail_content: dict[str, Any] | None = None,
+        sources: list[dict[str, Any]] | None = None,
+        open_hud: bool = True,
+    ) -> dict[str, Any]:
+        """Expand a knowledge dimension to Level 2 (Detailed) or Level 3 (Advanced) and update/open its HUD."""
+        return await _dispatch(
+            "knowledge.expand_dimension",
+            {
+                "plan_id": plan_id,
+                "dimension_id": dimension_id,
+                "level": level,
+                "detail_content": detail_content,
+                "sources": sources,
+                "open_hud": open_hud,
+            },
+        )
+
+    @mcp.tool()
+    async def explore_related_concept(
+        concept: str,
+        plan_id: str | None = None,
+        node_id: str | None = None,
+        relation_label: str = "related_to",
+        open_hud: bool = True,
+        update_graph: bool = True,
+    ) -> dict[str, Any]:
+        """Explore a related concept or knowledge graph node while preserving subject context."""
+        return await _dispatch(
+            "knowledge.explore_concept",
+            {
+                "plan_id": plan_id,
+                "concept": concept,
+                "node_id": node_id,
+                "relation_label": relation_label,
+                "open_hud": open_hud,
+                "update_graph": update_graph,
+            },
+        )
+
+    @mcp.tool()
+    async def get_knowledge_coverage(plan_id: str | None = None) -> dict[str, Any]:
+        """Return knowledge plan coverage metrics, essential dimension completion, and verification status."""
+        return await _dispatch("knowledge.coverage", {"plan_id": plan_id})
+
+    @mcp.tool()
+    async def expand_knowledge_cluster(
+        cluster_id: str,
+        plan_id: str | None = None,
+        viz_id: str | None = None,
+    ) -> dict[str, Any]:
+        """Expand a semantic cluster in the active knowledge graph without expanding unrelated clusters."""
+        return await _dispatch(
+            "knowledge.graph.expand_cluster",
+            {"cluster_id": cluster_id, "plan_id": plan_id, "viz_id": viz_id},
+        )
+
+    @mcp.tool()
+    async def collapse_knowledge_cluster(
+        cluster_id: str,
+        plan_id: str | None = None,
+        viz_id: str | None = None,
+    ) -> dict[str, Any]:
+        """Collapse a semantic cluster back to overview density in the active knowledge graph."""
+        return await _dispatch(
+            "knowledge.graph.collapse_cluster",
+            {"cluster_id": cluster_id, "plan_id": plan_id, "viz_id": viz_id},
+        )
+
+    @mcp.tool()
+    async def focus_knowledge_node(
+        node_id: str,
+        plan_id: str | None = None,
+        viz_id: str | None = None,
+        isolate: bool = False,
+    ) -> dict[str, Any]:
+        """Focus and highlight a node and its relationships in the active knowledge graph."""
+        return await _dispatch(
+            "knowledge.graph.focus_node",
+            {"node_id": node_id, "plan_id": plan_id, "viz_id": viz_id, "isolate": isolate},
+        )
+
+    @mcp.tool()
+    async def search_knowledge_nodes(
+        query: str,
+        plan_id: str | None = None,
+        viz_id: str | None = None,
+    ) -> dict[str, Any]:
+        """Search all knowledge graph nodes (including collapsed clusters) and reveal matching paths."""
+        return await _dispatch(
+            "knowledge.graph.search",
+            {"query": query, "plan_id": plan_id, "viz_id": viz_id},
+        )
+
+    @mcp.tool()
+    async def filter_knowledge_graph(
+        plan_id: str | None = None,
+        viz_id: str | None = None,
+        category: str | None = None,
+        layout: Literal["auto", "hierarchical", "radial", "clustered", "cose", "breadthfirst"] | None = None,
+        relation_type: str | None = None,
+    ) -> dict[str, Any]:
+        """Filter the active knowledge graph by category, relation type, or switch its layout mode."""
+        return await _dispatch(
+            "knowledge.graph.filter",
+            {
+                "plan_id": plan_id,
+                "viz_id": viz_id,
+                "category": category,
+                "layout": layout,
+                "relation_type": relation_type,
+            },
+        )
+
+    @mcp.tool()
+    async def get_knowledge_graph_state(plan_id: str | None = None) -> dict[str, Any]:
+        """Inspect total nodes, clusters, expanded state, layout, and focused node of a knowledge graph."""
+        return await _dispatch("knowledge.graph.state", {"plan_id": plan_id})
 
     return mcp

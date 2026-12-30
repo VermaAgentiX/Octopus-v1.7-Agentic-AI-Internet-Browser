@@ -38,27 +38,19 @@ True translucent overlays (`rgba(3, 20, 30, 0.38)`) allowing underlying workspac
 ## Core Capabilities
 
 ### Autonomous Spatial Holographic HUDs
-- **Chromeless Translucent Overlays**: Built with `Qt.FramelessWindowHint`, `Qt.WA_TranslucentBackground`, transparent `QWebEnginePage`, delicate cyan/turquoise/amber corner brackets, and **hover-only micro-controls** (drag grip, collapse, always-on-top pin, expand, close).
+- **Chromeless Translucent Overlays**: Built with `Qt.FramelessWindowHint`, `Qt.WA_TranslucentBackground`, transparent `QWebEnginePage`, delicate cyan/turquoise/amber corner brackets, **5-stage mechanical hover expansion** (`COMPACT → EXPANDED → MAXIMIZED`) with spatial collision avoidance, `280ms` exit-delay, and interaction locking.
+- **Developer Mode by Default**: Exposes structured agent intent, execution plans, selected context, tool activity, verified findings, sources, performance metrics, and errors/recovery (while never exposing private chain-of-thought), with Focus and Balanced modes preserved in SQLite.
 - **Optional Click-Through Mode**: Toggle `WindowTransparentForInput` per projection so ambient overlays let clicks pass straight to underlying desktop apps.
 - **Spatial Layout Engine**: Positions projections across 9 non-overlapping peripheral and central zones (`center`, `top_center`, `top_left`, `top_right`, `left`, `right`, `bottom_left`, `bottom`, `bottom_right`) instead of forcing conventional tiled desktop grids.
-- **13 Visualization Types**:
-  - `circular_scanner` — Frameless rotating concentric rings, degree ticks, radar sweep, and clickable orbital metrics
-  - `information` — Topic summary, key specs, collapsible sections, status/progress indicators, and cited sources
-  - `comparison` — Multi-entity specification matrix with automatic lead scoring and progress bars
-  - `chart` — Interactive Plotly charts (`bar`, `line`, `scatter`, `pie`, `area`, `radar`, `heatmap`)
-  - `knowledge_graph` — Transparent Cytoscape node-edge explorer with filtering and relationship highlighting
-  - `diagram` — Transparent Mermaid flowcharts, sequence, architecture, class, state, and ER diagrams
-  - `timeline` — Interactive horizontal/vertical chronological rail with category filtering
-  - `research` — Confidence gauge ring, verified/probable/disputed findings, and source links
-  - `dashboard` — Composable KPI, chart, table, status, progress, and markdown grid
-  - `code` — Multi-tab syntax-highlighted source viewer with highlighted lines
-  - `image_gallery` — Responsive media grid with lightbox navigation and attribution
-  - `webpage` — Managed Qt WebEngine browser pane
-  - `custom_hud` — Agent-generated HTML/CSS/JS inside an origin-isolated `<iframe sandbox="allow-scripts">` with strict CSP and zero desktop bridge privileges
+- **33 Visualization Types** (`ALL_VIZ_TYPES`):
+  - **Core (13)**: `circular_scanner`, `information`, `comparison`, `chart`, `knowledge_graph`, `diagram`, `timeline`, `research`, `dashboard`, `code`, `image_gallery`, `webpage`, `custom_hud`
+  - **Agent Intelligence (7)**: `agent_intent`, `execution_plan`, `agent_activity`, `context_explorer`, `agent_neural_graph`, `terminal`, `agent_performance`
+  - **Developer & Engineering (7)**: `api_explorer`, `database_explorer`, `file_explorer`, `code_diff`, `debugger`, `architecture_map`, `network_monitor`
+  - **Data & Information (6)**: `data_table`, `geospatial_map`, `workflow_simulator`, `document_viewer`, `media_inspector`, `decision_matrix`
 
 ### Control Console & Classic Multi-Search Preserved
-- **Main Control Console (`NexusConsoleWindow`)**: Command Deck, Active HUD Manager (`Focus`, `Collapse`, `Pin`, `Click-Through`, `Close`), Multi-Search Layout Designer, Search History & Bookmarks, FastMCP Uplink Telemetry, Holographic Settings (glass opacity, animations, scanlines, particles, low-GPU mode), and live System Activity Monitor.
-- **Classic Octopus Workflows**: Parallel multi-engine search (`DuckDuckGo`, `Wikipedia`, `YouTube`, `Bing`, `Google`, `Google Images`, `ChatGPT Web`), floating Commander HUD (`--hud`), legacy Intro UI (`--legacy`), voice search, rich-text drag-and-drop Notes Maker, screenshot capture, and PDF export.
+- **Main Control Console (`NexusConsoleWindow`)**: Unified **Neural Command Center** shell with collapsible grouped sidebar (`Overview`, `Visualizations`, `Multi-Search`, `Research & History`, `AgentOps`, `MCP Connections`, `System Monitor`, `HUD & Settings`), `Ctrl+K` Command Palette, on-demand resizable Activity Drawer, multi-select HUD Manager, Multi-Search Workspace Builder, 5-tab Research Library, 87-tool MCP Connection Center, live System Monitor, and 3-tab HUD/Voice/Visual Settings.
+- **Classic Octopus Workflows**: Parallel multi-engine search (`DuckDuckGo`, `Wikipedia`, `YouTube`, `Bing`, `Google`, `Google Images`, `ChatGPT Web`) rendered inside frameless translucent J.A.R.V.I.S. Browser HUDs, floating Commander HUD (`--hud`), legacy Intro UI (`--legacy`), voice search, rich-text drag-and-drop Notes Maker, screenshot capture, and PDF export.
 
 ---
 
@@ -81,14 +73,17 @@ flowchart LR
 
 ---
 
-## FastMCP Tool Reference (26 Tools)
+## FastMCP Tool Reference (87 Tools)
 
 | Category | Tools | Purpose |
 |---|---|---|
-| **Autonomous Orchestrator** | `present_visualization` | High-level single- or multi-panel spatial presentation with `layout="spatial"` / `"auto"`, `zone` hints, `emphasis`, `components`, and automatic `viz_id` deduplication |
-| **HUD Projections** | `show_information`, `show_circular_scanner`, `show_comparison`, `show_dashboard`, `show_chart`, `show_knowledge_graph`, `show_diagram`, `show_timeline`, `show_research`, `show_code`, `show_image_gallery`, `show_webpage`, `show_custom_hud` | Create or replace specific holographic HUD types |
-| **Lifecycle & Layout** | `update_visualization`, `close_visualization`, `close_all_visualizations`, `list_visualizations`, `get_visualization_status`, `arrange_workspace` | Live `merge`/`append`/`replace` updates, collapse/pin/click-through toggles, and workspace arrangement |
-| **Telemetry & Alerts** | `get_application_status`, `get_octopus_status`, `get_active_windows`, `get_agent_connection_status`, `get_system_information`, `notify_user` | Inspect active windows, MCP call stats, host OS/RAM telemetry, and show animated toast alerts |
+| **Autonomous Orchestrator** | `present_visualization`, `get_presentation_capabilities` | Single- or multi-panel spatial presentation across 33 `VizType`s and runtime capability discovery |
+| **Core HUD Projections (14)** | `show_information`, `show_circular_scanner`, `show_comparison`, `show_dashboard`, `show_chart`, `show_knowledge_graph`, `show_diagram`, `show_timeline`, `show_research`, `show_code`, `show_image_gallery`, `show_webpage`, `show_webpages`, `show_custom_hud` | Create or replace core holographic HUD types (including multi-browser tiled `show_webpages`) |
+| **Agent Intelligence HUDs (7)** | `show_agent_intent`, `show_execution_plan`, `show_agent_activity`, `show_context_explorer`, `show_agent_neural_graph`, `show_terminal`, `show_agent_performance` | Project agent intent, plans, context, live tool activity, graphs, logs, and performance |
+| **Developer & Data HUDs (13)** | `show_api_explorer`, `show_database_explorer`, `show_file_explorer`, `show_code_diff`, `show_debugger`, `show_architecture_map`, `show_network_monitor`, `show_data_table`, `show_geospatial_map`, `show_workflow_simulator`, `show_document_viewer`, `show_media_inspector`, `show_decision_matrix` | Engineering inspectors, diffs, debuggers, tables, maps, workflows, documents, media, and weighted decision matrices |
+| **Lifecycle, Density & Filter (11)** | `update_visualization`, `update_visualization_section`, `expand_visualization`, `collapse_visualization`, `pin_visualization`, `switch_visualization_type`, `filter_visualization`, `close_visualization`, `close_all_visualizations`, `list_visualizations`, `get_visualization_status`, `arrange_workspace` | Adaptive density (`compact`/`expanded`/`maximized`), in-place type switching, section updates, filtering, and spatial arrangement |
+| **AgentOps Telemetry (12)** | `publish_agent_intent`, `publish_execution_plan`, `publish_context_selected`, `publish_context_updated`, `publish_tool_activity`, `publish_agent_finding`, `publish_agent_progress`, `publish_agent_error`, `publish_agent_completion`, `get_agent_activity_state`, `get_agent_context_state`, `get_agent_execution_plan` | Real-time structured agent execution reporting & inspection |
+| **Telemetry, Voice, Visual & Queue (17)** | `get_application_status`, `get_octopus_status`, `get_active_windows`, `get_agent_connection_status`, `get_system_information`, `notify_user`, `report_task_start`, `report_task_progress`, `announce_task_summary`, `speak_update`, `stop_voice`, `get_voice_status`, `evaluate_visual_context`, `get_visual_status`, `get_pending_user_requests`, `ask_octopus_agent` | Platform telemetry, alerts, bilingual J.A.R.V.I.S. voice sync, contextual visuals, and searchbar queue |
 
 FastMCP also exposes:
 - **Resource**: `octopus://presentation-capabilities`
@@ -146,7 +141,7 @@ Add Octopus to your MCP client configuration (e.g., Antigravity `mcp_config.json
 .\.venv\Scripts\python.exe -m pytest -v tests/
 ```
 
-Covers Pydantic schema & custom HUD sandbox validation, SQLite persistence, spatial `LayoutEngine` non-overlap guarantees, thread-safe FastMCP HTTP round-trips, `LocalWebAssetServer` asset delivery, and all MCP visualization tools.
+Covers Pydantic schema validation for all 33 visualization types & secret redaction, SQLite persistence & Developer Mode migration, spatial `LayoutEngine` & hover collision avoidance, thread-safe FastMCP HTTP round-trips (87 tools), `LocalWebAssetServer` asset delivery, voice/visual engines, `circular_scanner` telemetry UI, the Neural Command Center console redesign, and J.A.R.V.I.S. Browser HUDs (`tests/test_console_redesign.py`).
 
 ---
 
@@ -171,7 +166,7 @@ octopus/
 │   ├── channel_adapter.py     # QWebChannel JS <-> Qt signal adapter
 │   └── web_server.py          # Local static asset HTTP server (:8766)
 ├── ui/                        # Control console, Commander HUD, Browser, Toast, Theme
-└── assets/web/                # Holographic shell, CSS, vendor libs & 13 JS renderers
+└── assets/web/                # Holographic shell, CSS, vendor libs & 33 JS renderer files (core + 32 viz types)
 octopus_mcp_stdio.py           # Stdio-to-HTTP FastMCP proxy
 main.py / main_test.py         # Entry points
 tests/                         # Pytest unit & integration suite
