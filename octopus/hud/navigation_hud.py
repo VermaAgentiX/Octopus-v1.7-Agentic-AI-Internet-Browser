@@ -56,7 +56,9 @@ class NavigationHud(BaseHoloHud):
         self._body_layout.addLayout(top_row)
 
         self._details = QTextBrowser(self._body_host)
-        self._details.setOpenExternalLinks(True)
+        self._details.setOpenExternalLinks(False)
+        self._details.setOpenLinks(False)
+        self._details.anchorClicked.connect(lambda url: self.emit_source_click(url.toString(), ""))
         self._details.setStyleSheet(
             "QTextBrowser { background: rgba(5, 18, 28, 215); color: #DFFCF8; border: 1px solid #13475E; "
             "border-radius: 6px; padding: 8px; font-family: 'Segoe UI', sans-serif; font-size: 12.5px; }"
@@ -83,6 +85,7 @@ class NavigationHud(BaseHoloHud):
         self.set_copy_text(summary_markdown or destination)
 
         for s in (sources or [])[:3]:
+            src_id = str(s.get("source_id") or s.get("id") or "").strip()
             self._body_layout.addWidget(
                 SourceCardWidget(
                     str(s.get("title") or "Location Reference"),
@@ -90,6 +93,11 @@ class NavigationHud(BaseHoloHud):
                     snippet=str(s.get("snippet") or ""),
                     source=str(s.get("source") or ""),
                     verified=bool(s.get("verified", False)),
+                    source_id=src_id,
+                    originating_hud_id=self.hud_id,
+                    originating_hud_title=self._title,
+                    research_session_id=self.research_session_id,
+                    on_open=lambda u, t, sid=src_id: self.emit_source_click(u, t, source_id=sid),
                     parent=self._body_host,
                 )
             )
@@ -98,5 +106,4 @@ class NavigationHud(BaseHoloHud):
     def _open_map(self) -> None:
         if not self._map_url:
             return
-        if not QDesktopServices.openUrl(QUrl(self._map_url)):
-            webbrowser.open_new_tab(self._map_url)
+        self.emit_source_click(self._map_url, self._lbl_route.text())

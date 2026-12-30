@@ -52,17 +52,20 @@ class InformationPreferenceEngine:
 
         policy: dict[str, PolicyLevel] = {
             "final_result": "ESSENTIAL",
-            "intent": "OPTIONAL",
-            "execution_plan": "OPTIONAL",
-            "context": "OPTIONAL",
-            "tool_activity": "OPTIONAL",
-            "tool_inputs": "OPTIONAL",
-            "tool_outputs": "OPTIONAL",
-            "findings": "RELEVANT" if has_findings else "OPTIONAL",
-            "sources": "RELEVANT" if has_sources else "OPTIONAL",
-            "neural_graph": "OPTIONAL",
-            "terminal_logs": "OPTIONAL",
-            "performance_metrics": "OPTIONAL",
+            "intent": "RELEVANT" if mode == "developer" else "OPTIONAL",
+            "execution_plan": "RELEVANT" if mode == "developer" else "OPTIONAL",
+            "context": "RELEVANT" if mode == "developer" else "OPTIONAL",
+            "tool_activity": "RELEVANT" if (mode == "developer" or has_tools) else "OPTIONAL",
+            "tool_inputs": "RELEVANT" if mode == "developer" else "OPTIONAL",
+            "tool_outputs": "RELEVANT" if mode == "developer" else "OPTIONAL",
+            "findings": "RELEVANT" if (has_findings or mode == "developer") else "OPTIONAL",
+            "sources": "RELEVANT" if (has_sources or mode == "developer") else "OPTIONAL",
+            "evidence_verification": "RELEVANT" if mode == "developer" else "OPTIONAL",
+            "execution_timeline": "RELEVANT" if mode == "developer" else "OPTIONAL",
+            "errors_and_recovery": "ESSENTIAL" if has_errors else ("RELEVANT" if mode == "developer" else "OPTIONAL"),
+            "neural_graph": "RELEVANT" if mode == "developer" else "OPTIONAL",
+            "terminal_logs": "RELEVANT" if mode == "developer" else "OPTIONAL",
+            "performance_metrics": "RELEVANT" if mode == "developer" else "OPTIONAL",
             "research_dashboard": "OPTIONAL",
             "technical_diagram": "OPTIONAL",
             "code_panel": "OPTIONAL",
@@ -86,6 +89,10 @@ class InformationPreferenceEngine:
             policy["intent"] = "RELEVANT"
             policy["context"] = "RELEVANT"
             policy["research_dashboard"] = "ESSENTIAL"
+            if getattr(intent, "needs_knowledge_briefing", False):
+                policy["knowledge_graph"] = "ESSENTIAL"
+                policy["technical_diagram"] = "ESSENTIAL"
+                policy["neural_graph"] = "RELEVANT"
         elif cat == "agent_task":
             policy["intent"] = "ESSENTIAL"
             policy["execution_plan"] = "ESSENTIAL"

@@ -17,6 +17,7 @@ from PySide6.QtCore import QObject, Signal
 from octopus.bridge.qt_bridge import GuiCommandBridge
 from octopus.core.async_manager import AsyncManager
 from octopus.core.context_manager import ContextManager
+from octopus.core.contextual_knowledge import ContextualKnowledgeEngine
 from octopus.core.event_bus import EventBus
 from octopus.core.intent_router import IntentClassification, IntentRouter
 from octopus.core.models import AgentSettings, PresentVisualizationRequest
@@ -69,9 +70,21 @@ Available viz_types and content fields:
 - "chart": {"chart_type": "bar|line|area|pie|radar", "x_label": "...", "y_label": "...", "series": [{"name","x":[],"y":[]}]}
 - "dashboard": {"subtitle": "...", "kpis": [{"label","value","delta","trend"}], "widgets": [{"title","kind","span","config"}]}
 - "code": {"files": [{"filename","language","code","highlights":[],"notes"}]}
+- "code_diff": {"files": [{"filename","old_code","new_code","diff_text"}], "summary"}
+- "debugger": {"error_type","message","frames": [{"file","line","function","code_context"}], "suggestion"}
+- "architecture_map": {"nodes": [{"id","label","layer","description"}], "edges": [{"source","target","protocol"}]}
+- "api_explorer": {"base_url","endpoints": [{"method","path","summary","status_code","latency_ms"}]}
+- "database_explorer": {"engine","database_name","tables": [{"name","columns"}], "relationships": []}
+- "data_table": {"columns": [{"key","label"}], "rows": [{}]}
+- "decision_matrix": {"alternatives": [{"id","name"}], "criteria": [{"key","label","weight"}], "scores": {}, "measured_fields": [], "estimated_fields": []}
+- "workflow_simulator": {"workflow_name","states": [{"id","label","kind"}], "transitions": [{"from_state","to_state"}]}
+- "document_viewer": {"document_title","summary","sections": [{"heading","content"}], "citations": []}
+- "webpage": {"url": "https://...", "zoom": 0.85, "pinned": false}  (Opens live webpage inside Octopus Multi-Search Browser HUD)
+
+Source Attribution: Attach "sources": [{"title", "url", "source", "snippet", "credibility", "verified"}] on any panel (and "source_url" on findings/facts/timeline events/graph nodes) so users can click to inspect the original online source inside Octopus's Browser HUD.
 
 Zones: "center", "top_left", "top_center", "top_right", "left", "right", "bottom_left", "bottom", "bottom_right".
-Pick 1 to 4 complementary, visually diverse panels appropriate to the question (avoid returning only "information" when a diagram, comparison, chart, timeline, or knowledge_graph fits better).
+Presentation Policy: Simple questions use 1 compact HUD; research tasks prioritize evidence/sources/document_viewer; coding tasks prioritize code/code_diff/debugger/architecture_map/api_explorer; analytics tasks prioritize dashboard/chart/data_table/decision_matrix.
 """
 
 _STREAM_TEXT_PROMPT = """You are J.A.R.V.I.S., the intelligent AI assistant for Octopus HUD.
@@ -138,6 +151,7 @@ class AgentOrchestrator(QObject):
         context_manager: Optional[ContextManager] = None,
         intent_router: Optional[IntentRouter] = None,
         search_service: Optional[SearchService] = None,
+        knowledge_engine: Optional[ContextualKnowledgeEngine] = None,
         llm_caller: Optional[LLMCallerFn] = None,
         parent: QObject | None = None,
     ) -> None:
@@ -154,6 +168,11 @@ class AgentOrchestrator(QObject):
         self.search_service = search_service or SearchService(async_manager=self.async_mgr)
         self.presentation_engine = InformationPresentationEngine()
         self.hud_router = HUDPresentationRouter()
+        self.knowledge_engine = knowledge_engine or ContextualKnowledgeEngine(
+            intent_router=self.intent_router,
+            preference_engine=self.hud_router.preference_engine,
+            search_service=self.search_service,
+        )
         self._llm_caller = llm_caller
         self.settings: AgentSettings = store.load_agent_settings()
 
@@ -470,7 +489,21 @@ class AgentOrchestrator(QObject):
             if cancel_flag.is_set():
                 return
 
-            enriched_query = self._compose_agent_prompt(query, ctx_info["context_text"], retrieved_sources)
+            enriched_query = self._compose_agent_prompt(
+                query,
+                ctx_info["context_text"],
+                retrieved_sources,
+                knowledge_plan=(
+                    self.knowledge_engine.plan_knowledge(
+                        query,
+                        session_id=session_id,
+                        preferences=self.store.load_info_preferences(),
+                        sources=retrieved_sources,
+                    )
+                    if intent.needs_knowledge_briefing
+                    else None
+                ),
+            )
 
             if provider == "gemini":
                 raw_reply = self._stream_gemini(req_id, enriched_query, api_key, model, base_url, cancel_flag)
@@ -521,10 +554,25 @@ class AgentOrchestrator(QObject):
                 self._cancel_flags.pop(req_id, None)
 
     @staticmethod
-    def _compose_agent_prompt(query: str, context_text: str, sources: list[dict[str, Any]]) -> str:
+    def _compose_agent_prompt(
+        query: str,
+        context_text: str,
+        sources: list[dict[str, Any]],
+        knowledge_plan: Any = None,
+    ) -> str:
         parts: list[str] = []
         if context_text:
             parts.append(context_text)
+        if knowledge_plan is not None:
+            dim_lines = [
+                f"- {d.title} [{d.priority}] -> viz={d.suitable_visualization}: {d.description}"
+                for d in knowledge_plan.dimensions[:10]
+            ]
+            parts.append(
+                f"Contextual Knowledge Plan (Domain: {knowledge_plan.domain}, Subject: {knowledge_plan.subject}):\n"
+                + "\n".join(dim_lines)
+                + "\nCover all essential dimensions across distinct complementary HUDs without repeating content."
+            )
         if sources:
             src_lines = [
                 f"- [{s.get('title')}]({s.get('url')}): {s.get('snippet', '')[:180]}"
@@ -820,6 +868,27 @@ class AgentOrchestrator(QObject):
             },
         )
         if self.settings.auto_project_hud:
+            if intent and intent.needs_knowledge_briefing:
+                prefs = self.store.load_info_preferences()
+                plan = self.knowledge_engine.plan_knowledge(
+                    query,
+                    preferences=prefs,
+                    sources=sources,
+                )
+                hud_req = dict(plan.hud_plan or {})
+                if hud_req.get("panels"):
+                    self.bridge.dispatch_sync("viz.present", hud_req)
+                    self.perf.mark_event(req_id, "first_rendered_result_at", hud_type="information")
+                    if self.settings.auto_speak_reply:
+                        self.bridge.dispatch_sync(
+                            "voice.speak",
+                            {
+                                "message": f"I have projected a contextual knowledge briefing for {plan.subject} and queued it for deeper agent exploration.",
+                                "priority": "high",
+                            },
+                        )
+                    return
+
             facts = [
                 {"label": "Request ID", "value": queued["request_id"]},
                 {"label": "Intent", "value": intent.category if intent else "general"},
@@ -907,10 +976,28 @@ class AgentOrchestrator(QObject):
             try:
                 PresentVisualizationRequest.model_validate(req_payload)
             except Exception:
-                req_payload = self._fallback_info_request(query, clean_raw)
+                req_payload = self._fallback_info_request(query, clean_raw, sources=sources)
+        elif intent and intent.needs_knowledge_briefing:
+            prefs = self.store.load_info_preferences()
+            plan = self.knowledge_engine.plan_knowledge(
+                query,
+                session_id=session_id or "default",
+                preferences=prefs,
+                sources=sources,
+            )
+            req_payload = dict(plan.hud_plan or self._fallback_info_request(query, clean_raw, sources=sources))
+            if clean_raw and req_payload.get("panels"):
+                p0 = req_payload["panels"][0]
+                if isinstance(p0.get("content"), dict) and not p0["content"].get("summary"):
+                    p0["content"]["summary"] = clean_raw[:2500]
+            spoken_summary = clean_raw[:320] or f"Projected contextual briefing for {plan.subject}."
         else:
-            req_payload = self._fallback_info_request(query, clean_raw)
+            req_payload = self._fallback_info_request(query, clean_raw, sources=sources)
             spoken_summary = clean_raw[:320]
+
+        if sources:
+            self._attach_sources_to_request(req_payload, sources)
+        req_payload.setdefault("research_session_id", session_id or "default")
 
         bundle = self.presentation_engine.build_bundle(
             title=req_payload["title"],
@@ -918,10 +1005,12 @@ class AgentOrchestrator(QObject):
             structured_payload=parsed,
             sources=sources,
         )
+        prefs = self.store.load_info_preferences()
         routing = self.hud_router.route(
             user_request=query,
             intent=intent or self.intent_router.classify(query),
             bundle=bundle,
+            preferences=prefs,
             has_sources=bool(sources),
             has_images=bool(intent and intent.needs_images),
         )
@@ -985,22 +1074,82 @@ class AgentOrchestrator(QObject):
         }
 
     @staticmethod
-    def _fallback_info_request(query: str, text: str) -> dict[str, Any]:
+    def _normalize_sources_for_hud(sources: list[dict[str, Any]] | None) -> list[dict[str, Any]]:
+        out: list[dict[str, Any]] = []
+        seen: set[str] = set()
+        for s in sources or []:
+            if not isinstance(s, dict):
+                continue
+            url = str(s.get("url") or s.get("source_url") or "").strip()
+            if not url.lower().startswith(("http://", "https://")):
+                continue
+            key = url.rstrip("/").lower()
+            if key in seen:
+                continue
+            seen.add(key)
+            out.append(
+                {
+                    "source_id": str(s.get("source_id") or s.get("id") or f"source_{len(out) + 1:03d}"),
+                    "title": str(s.get("title") or s.get("source") or url),
+                    "url": url,
+                    "source": str(s.get("source") or s.get("source_name") or ""),
+                    "snippet": str(s.get("snippet") or s.get("excerpt") or ""),
+                    "credibility": str(s.get("credibility") or "web"),
+                    "verified": bool(s.get("verified", False)),
+                }
+            )
+        return out
+
+    @classmethod
+    def _attach_sources_to_request(
+        cls, req_payload: dict[str, Any], sources: list[dict[str, Any]]
+    ) -> None:
+        norm = cls._normalize_sources_for_hud(sources)
+        if not norm:
+            return
+        if not req_payload.get("sources"):
+            req_payload["sources"] = norm
+        for panel in req_payload.get("panels") or []:
+            if not isinstance(panel, dict):
+                continue
+            vtype = str(panel.get("viz_type") or "")
+            if vtype in {"webpage", "circular_scanner", "custom_hud"}:
+                continue
+            content = panel.setdefault("content", {})
+            if isinstance(content, dict):
+                if not content.get("sources"):
+                    content["sources"] = norm
+                if vtype == "research" and not content.get("results"):
+                    content["results"] = norm
+
+    @classmethod
+    def _fallback_info_request(
+        cls,
+        query: str,
+        text: str,
+        *,
+        sources: list[dict[str, Any]] | None = None,
+    ) -> dict[str, Any]:
         clean = (text or "No response returned by agent.").strip()
+        norm_sources = cls._normalize_sources_for_hud(sources)
+        content: dict[str, Any] = {
+            "summary": clean[:3000],
+            "tags": ["jarvis-agent"],
+        }
+        if norm_sources:
+            content["sources"] = norm_sources
         return {
             "title": query[:64],
             "plan_summary": "Direct agent response HUD.",
             "layout": "spatial",
+            "sources": norm_sources,
             "panels": [
                 {
                     "viz_type": "information",
                     "title": f"J.A.R.V.I.S. // {query[:42]}",
                     "zone": "center",
                     "emphasis": "primary",
-                    "content": {
-                        "summary": clean[:3000],
-                        "tags": ["jarvis-agent"],
-                    },
+                    "content": content,
                 }
             ],
         }

@@ -1,3 +1,66 @@
+# OCTOPUS v1.72 — Neural Command Center & Holographic Browser HUD
+
+### Source-Aware AI Visual Intelligence & First-Class Browser HUD
+- **Unified Source Attribution Schemas (`octopus/core/models.py`, `octopus/presentation/data_validator.py`, `octopus/presentation/information_engine.py`)**:
+  - Enriched `SourceLink` with `source`, `snippet`, `credibility`, `verified`, `retrieved_at`, `claim_ref`, and alias coercion; added optional item-level `source_url` / `source_name` to `InfoSection`, `FactItem`, `ResearchFindingItem`, `TimelineEvent`, `GraphNode`, and `ComparisonEntity`; and added `sources: list[SourceLink]` across all relevant HUD payloads (`validate_viz_payload` normalizes and deduplicates `sources` across all supported `VizType`s).
+- **Source-Click Routing into Multi-Search Browser HUD (`octopus/core/viz_manager.py`, `octopus/core/workspace_manager.py`, `octopus/ui/browser_window.py`, `octopus/viz/viz_window.py`)**:
+  - Added `VisualizationManager.open_source_in_browser(...)` and `WorkspaceManager.open_source_url(...)` / `dispatch_active_source_url(...)` so clicking any source reference in WebEngine or native HUDs opens the exact URL inside Octopus's existing unfrozen Multi-Search `BrowserWindow` instance (or creates and reuses a floating `multisearch-browser` HUD if none exists).
+  - Updated `_VizWebPage` (`acceptNavigationRequest` and `createWindow`) and `_CleanWebPage` (`_RedirectPopupPage`) so external links and `target="_blank"` links stay inside Octopus's Browser HUD instead of opening an external OS browser.
+  - Separated `BrowserWindow._is_frozen` from `always_on_top_default`, added `url_navigated` / `title_synced` signals, `set_source_context()`, `go_back()`, `go_forward()`, `reload_page()`, `extract_page_snapshot()`, and `get_snapshot()`, and added `set_density_state` / `set_peer_rects_provider` / `apply_filter` / `run_graph_action` to `VisualizationWindow`.
+- **Clickable Sources Across WebEngine & Native HUDs (`octopus/assets/web/renderers/`, `octopus/assets/web/styles/hud.css`, `octopus/hud/`, `octopus/components/source_card.py`, `octopus/visual/widgets/source_attribution.py`)**:
+  - Added `OctopusViz.openSourceUrl`, `OctopusViz.renderSourcesBar`, delegated `http`/`https`/`[data-source-url]` click interception, and automatic `#hud-auto-sources` footer attachment in `core.js`; upgraded `information.js`, `research.js`, `knowledge_graph.js`, `timeline.js`, `document_viewer.js`, `comparison.js`, `chart.js`, `diagram.js`, and `image_gallery.js`.
+  - Added `BaseHoloHud.source_clicked` + `set_sources(...)` chip bar, disabled external OS link opening on `QTextBrowser` in `CommandHud`, `ResearchHud`, and `NavigationHud`, and wired `HudCoordinator`, `SourceCardWidget`, and `SourceAttributionWidget` to `open_source_in_browser`.
+- **First-Class FastMCP Browser HUD Control & Evidence Pipelines (`octopus/mcp_server/tools.py`, `octopus/app.py`, `octopus/core/agent_orchestrator.py`, `octopus/core/contextual_knowledge.py`, `octopus/ui/console_pages/mcp_page.py`)**:
+  - Added 4 FastMCP tools (**91 tools total**): `open_source_in_browser`, `control_browser_hud`, `launch_multi_search`, and `get_browser_state` (with bridge handlers `browser.open_source`, `browser.control`, `browser.multi_search`, `browser.state`).
+  - Propagated retrieved `sources` through `AgentOrchestrator` and `ContextualKnowledgeEngine` into all generated HUD panels and expanded dimensions.
+- **Tests (`tests/test_source_aware_browser_hud.py`)**: Added 6 end-to-end tests covering source schema propagation, WebEngine/Native source click routing into `BrowserWindow`, JS/CSS hooks, FastMCP browser HUD control & multi-search, and orchestrator/knowledge source propagation (full suite: **73 passed in 62.27s**).
+
+### Console Dashboard & Control Center Redesign
+- **Design System & Component Library (`octopus/ui/theme.py`, `octopus/ui/icons.py`, `octopus/ui/console_components.py`)**:
+  - Updated `ThemeSpec` and `build_nexus_stylesheet()` with unified dark surface hierarchy (`bg_root`, `bg_panel`, `bg_card`, `bg_elevated`, `bg_input`), clean UI sans-serif typography (`Segoe UI` / `Inter`) with monospace reserved for telemetry/logs/IDs, and expanded vector HUD icons in `icons.py`.
+  - Built reusable components: `WorkspaceHeader`, `SectionHeader`, `MetricCard`, `StatusIndicator`, `SearchField`, `FilterBar`, `EmptyStateWidget`, `SettingsSection`, `ConnectionCard`, `ProgressIndicator`, `LoadingState`, `ErrorState`, `SplitPane`, `ConfirmationDialog`, and `ActivityFeed`.
+- **Unified Application Shell & Command Palette (`octopus/ui/console_shell.py`, `octopus/ui/command_palette.py`, `octopus/ui/nexus_console.py`)**:
+  - Built `NavigationSidebar` (grouped under **WORKSPACE**, **INTELLIGENCE**, and **SYSTEM**, collapsible, live active-HUD badge, persisted collapse state), `GlobalCommandBar` (page context, command input, `Ctrl+K` palette trigger, agent/MCP/voice pills, activity drawer toggle, clock, settings button), and `ActivityDrawer` (resizable right splitter drawer, collapsed by default, category + search filtering, persisted open state & width).
+  - Added keyboard-driven `Ctrl+K` `CommandPaletteDialog` with command filtering and direct `"Ask J.A.R.V.I.S."` query fallback.
+- **Redesigned All 8 Workspace Pages (`octopus/ui/console_pages/`)**:
+  - `overview_page.py`: Compact 6-metric status strip, Command Center with compact `HoloConsoleCoreWidget`, voice/multi-search/cancel/follow-up controls, quick prompts, live Active Operations, Quick Actions, and Recent Activity.
+  - `visualizations_page.py`: Clear empty state, search & `VizType` filtering, multi-select bulk pin/unpin/close (preserving checks across refreshes), valid-state-gated contextual controls, `Inspector & Preview`, and `Docked Canvas` (`QMdiArea`).
+  - `multisearch_page.py`: Query execution bar, built-in engines, Custom Workspace Builder with `{query}` guidance and browser capture, plus Saved Workspace cards (`Open`, `Edit`, confirmed `Delete`).
+  - `research_page.py` + `octopus/core/storage.py`: 5-tab library (`Recent Searches`, `Research Sessions`, `Bookmarks`, `Saved Results`, `Exported Reports`) with date/mode/text filters, sorting, per-item deletion (`get_search_history_records`, `delete_search_history_item`), SQLite snapshot reopening, and PDF/screenshot export.
+  - `agentops_page.py`: Status cards, empty/disconnected state, nested `SplitPane` cockpit (Intent & Plan bound to `plan_steps`, Live Tool Activity, `_NeuralGraphCanvas` + pop-out, Findings & Selected Context tabs, and searchable/severity-filtered Execution Terminal).
+  - `mcp_page.py`: Server/client/request/latency cards, non-blocking TCP endpoint test, secret-safe config cards, categorized catalog of all **87 FastMCP tools**, `Resources & Prompts`, and `Diagnostics`.
+  - `system_monitor_page.py`: Host CPU, RAM, async GPU/VRAM/temp, Disk, process RSS MB, active sessions, and `NativeChartWidget` utilization trend chart.
+  - `settings_page.py`: Organized 3-tab settings center (`Appearance & Spatial` with live preview card, `Agent & Information Modes`, `Voice & Visual Intelligence`).
+
+### J.A.R.V.I.S. Holographic Browser HUD & Multi-Webpage Support
+- **Frameless Translucent Web HUD (`octopus/ui/browser_window.py`, `octopus/viz/viz_window.py`)**:
+  - Added `"webpage"` holographic visor silhouette in `_HoloGlassCanvas` (chamfered top-right & bottom-left mint bevels, cyan corner reticles, hover illumination, and scanline sweep).
+  - Rebuilt `BrowserWindow` with `FramelessWindowHint` + `WA_TranslucentBackground`, J.A.R.V.I.S. HUD header (`●`, `[WEB HUD]`/engine badge, draggable grip, `◐` opacity cycling, `▾` collapse/expand, `◎` always-on-top + freeze pin, `⤢` maximize/restore, `×` animated close), compact navigation strip, 8-edge resize, and right-click context menu.
+- **Multi-Browser Agent Projection (`octopus/core/viz_manager.py`, `octopus/core/layout_engine.py`, `octopus/app.py`, `octopus/mcp_server/tools.py`)**:
+  - Added `show_webpages` MCP tool (`viz.show_webpages` bridge handler, `VisualizationManager.show_webpages`) to open and tile one or multiple J.A.R.V.I.S. Browser HUDs cleanly (`grid`, `columns`, `rows`, `focus_left`, `focus_right`, `spatial`).
+  - Propagated `HudSettings` updates live to Multi-Search browsers and `webpage` HUDs.
+- **Tests (`tests/test_console_redesign.py`)**: Added regression coverage for the redesigned console, responsive sizing, and J.A.R.V.I.S. Browser HUD / `show_webpages` MCP round-trip (verified `16 passed` across `test_console_redesign.py`, `test_ui_and_all_tools.py`, `test_viz_engine.py`, `test_mcp_roundtrip.py` after final edit).
+
+---
+
+# OCTOPUS — Contextual Intelligence & Knowledge Graph Overhaul
+
+### Summary of Circular Scanner HUD UI & Alignment Fixes
+- **Scrollbar Elimination (`octopus/viz/viz_window.py`, `octopus/assets/web/styles/hud.css`)**: Disabled `QWebEngineSettings.WebAttribute.ShowScrollBars` on `circular_scanner` pages and enforced `overflow: hidden !important` plus `::-webkit-scrollbar { display: none; }` on `body.circular-mode` and `.scanner-shell`.
+- **Centered Alignment & Title Pill (`viz_window.py`, `circular_scanner.js`)**: Centered `_pill_wrap` symmetrically in `_top_bar` using balanced `addStretch(1)` on both sides, expanded title display to 26 characters, and upgraded the SVG canvas to `viewBox="0 0 520 520"` (`cx=260, cy=260`) with `preserveAspectRatio="xMidYMid meet"`.
+- **Enhanced Information Visualization (`circular_scanner.js`)**: Added concentric radial metric progress arcs (`r=86`), dynamically sized orbital telemetry pods (`108px`–`144px` wide) supporting both `percent` and `progress` without awkward clipping, 2-line wrapped `core_subtitle` inside the core, and a bottom `.scanner-detail-bar` inspector updated on hover/click.
+- **Test Update (`tests/test_startup_and_agent_searchbar.py`)**: Updated `test_system_stats_hud_top_right_and_circular_scanner_upgrade` for the `520×520` viewBox and `.scanner-detail-bar` inspector (full suite: **63 passed**).
+
+### Summary of Contextual Knowledge & Knowledge Graph Changes
+- **Contextual Knowledge Engine (`octopus/core/contextual_knowledge.py`)**: Implemented `ContextualKnowledgeEngine`, `KnowledgeDomainClassifier` (19 domains), `KnowledgeCoveragePlanner`, `KnowledgeDependencyResolver`, `KnowledgePriorityScorer` (integrated with `InformationPreferenceEngine`), `KnowledgeRelationshipBuilder`, and `KnowledgeBriefingGenerator` (6-layer educational briefing, 3-level progressive disclosure, evidence verification guard, and non-redundant spatial HUD orchestration).
+- **Knowledge Graph Readability & Layout Overhaul (`knowledge_graph.js`, `models.py`, `contextual_knowledge.py`, `tools.py`, `app.py`, `viz_window.py`)**:
+  - Enriched `GraphNode`, `GraphEdge`, and `KnowledgeGraphPayload` with semantic `cluster_id`, `parent_id`, `importance`, `level`, `relation_type`, `density_mode`, and `auto`/`hierarchical`/`radial`/`clustered` layouts.
+  - Replaced unmeasured dot-with-outside-label rendering with measured wrapped node cards, semantic cluster coloring, 3-level progressive disclosure (`1-15` / `16-40` / `41-100` / `100+` adaptive density), bundled cross-cluster edges, distinct relation-type edge styles, full-graph search, neighborhood isolation, debounced `ResizeObserver`, and a deterministic AABB bounding-box collision solver (`OctopusKnowledgeGraphEngine.resolveLabelCollisions`).
+- **Learning Intent & FastMCP Integration (`intent_router.py`, `tools.py`, `app.py`, `agent_orchestrator.py`)**: Added `learning_intent`, `needs_knowledge_briefing`, `subject`, and 11 FastMCP tools (`plan_contextual_knowledge`, `get_knowledge_briefing`, `expand_knowledge_dimension`, `explore_related_concept`, `get_knowledge_coverage`, `expand_knowledge_cluster`, `collapse_knowledge_cluster`, `focus_knowledge_node`, `search_knowledge_nodes`, `filter_knowledge_graph`, `get_knowledge_graph_state`).
+- **Interactive Progressive HUDs (`information.js`, `knowledge_graph.js`, `viz_manager.py`)**: Added L1/L2/L3 depth switching, density-driven expansion, clickable dimension/next-question pills, and Cytoscape node exploration wired through `VisualizationManager._on_viz_ui_event`.
+
+---
+
 # OCTOPUS v1.71 — Overhaul Changelog & Performance Log
 
 ## Phase 1 Baseline Audit (Measured Before Modifications)

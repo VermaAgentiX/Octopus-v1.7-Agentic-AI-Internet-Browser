@@ -41,7 +41,9 @@ class CommandHud(BaseHoloHud):
         self._body_layout.addWidget(self._lbl_meta)
 
         self._response_view = QTextBrowser(self._body_host)
-        self._response_view.setOpenExternalLinks(True)
+        self._response_view.setOpenExternalLinks(False)
+        self._response_view.setOpenLinks(False)
+        self._response_view.anchorClicked.connect(lambda url: self.emit_source_click(url.toString(), ""))
         self._response_view.setStyleSheet(
             "QTextBrowser { background: rgba(5, 18, 28, 215); color: #DFFCF8; border: 1px solid #13475E; "
             "border-radius: 6px; padding: 10px; font-family: 'Segoe UI', sans-serif; font-size: 13px; }"

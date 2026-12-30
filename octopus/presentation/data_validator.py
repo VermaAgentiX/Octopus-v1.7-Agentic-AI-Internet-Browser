@@ -8,6 +8,7 @@ from typing import Any
 from urllib.parse import urlparse
 
 from octopus.config import ALLOWED_WEB_SCHEMES
+from octopus.core.models import ALL_VIZ_TYPES, validate_viz_payload
 
 
 @dataclass
@@ -72,7 +73,25 @@ class DataValidator:
             return self._validate_images(block)
         if btype == "text":
             text = str(block.get("text") or block.get("summary") or "").strip()
-            return ValidationResult(valid=bool(text), normalized={"type": "text", "title": str(block.get("title") or ""), "text": text})
+            out_txt: dict[str, Any] = {"type": "text", "title": str(block.get("title") or ""), "text": text}
+            if isinstance(block.get("sections"), list):
+                out_txt["sections"] = list(block["sections"])
+            if isinstance(block.get("findings"), list):
+                out_txt["findings"] = list(block["findings"])
+            if isinstance(block.get("sources"), list):
+                out_txt["sources"] = list(block["sources"])
+            return ValidationResult(valid=bool(text or out_txt.get("sections")), normalized=out_txt)
+        if btype in ALL_VIZ_TYPES:
+            try:
+                content = dict(block)
+                title = str(content.pop("title", "") or btype.replace("_", " ").title())
+                content.pop("type", None)
+                normalized = validate_viz_payload(btype, content)  # type: ignore[arg-type]
+                normalized["type"] = btype
+                normalized["title"] = title
+                return ValidationResult(valid=True, normalized=normalized)
+            except Exception as exc:
+                return ValidationResult(valid=False, errors=[f"Validation failed for {btype}: {exc}"])
         return ValidationResult(valid=True, normalized=dict(block))
 
     def _validate_chart(self, block: dict[str, Any]) -> ValidationResult:
@@ -171,8 +190,8 @@ class DataValidator:
                 {
                     "title": str(item.get("title") or url),
                     "url": url,
-                    "snippet": str(item.get("snippet") or ""),
-                    "source": str(item.get("source") or urlparse(url).netloc),
+                    "snippet": str(item.get("snippet") or item.get("excerpt") or ""),
+                    "source": str(item.get("source") or item.get("source_name") or urlparse(url).netloc.replace("www.", "")),
                     "credibility": str(item.get("credibility") or "web"),
                     "verified": bool(item.get("verified", False)),
                 }

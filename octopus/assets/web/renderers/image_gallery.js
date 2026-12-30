@@ -16,7 +16,7 @@
               <div class="gallery-caption">
                 ${img.title ? `<div style="font-weight:600;color:var(--accent-cyan);">${escapeHtml(img.title)}</div>` : ""}
                 ${img.caption ? `<div style="color:var(--text-muted);margin-top:2px;">${escapeHtml(img.caption)}</div>` : ""}
-                ${img.source_url ? `<a class="source-link" style="font-size:10.5px;display:inline-block;margin-top:4px;" href="${escapeHtml(safeHref(img.source_url))}" target="_blank" rel="noopener" onclick="event.stopPropagation();">Source ↗</a>` : ""}
+                ${img.source_url ? `<a class="hud-source-chip" style="font-size:10px;padding:1px 6px;margin-top:4px;" href="${escapeHtml(safeHref(img.source_url))}" data-source-url="${escapeHtml(safeHref(img.source_url))}" data-source-title="${escapeHtml(img.title || "Image Source")}" onclick="event.stopPropagation();">Source ↗</a>` : ""}
               </div>
             </div>`
           )

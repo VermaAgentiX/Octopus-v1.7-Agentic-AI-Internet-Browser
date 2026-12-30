@@ -3,15 +3,18 @@
 from __future__ import annotations
 
 import webbrowser
+from typing import Any, Callable, Optional
 from urllib.parse import urlparse
 
-from PySide6.QtCore import Qt, QUrl
+from PySide6.QtCore import QMetaMethod, Qt, QUrl, Signal
 from PySide6.QtGui import QDesktopServices
 from PySide6.QtWidgets import QFrame, QHBoxLayout, QLabel, QPushButton, QVBoxLayout, QWidget
 
 
 class SourceCardWidget(QFrame):
     """Displays a verified search/research source with clickable open action."""
+
+    open_requested = Signal(str, str)  # url, title
 
     def __init__(
         self,
@@ -22,10 +25,21 @@ class SourceCardWidget(QFrame):
         source: str = "",
         credibility: str = "web",
         verified: bool = False,
+        source_id: str = "",
+        originating_hud_id: str = "",
+        originating_hud_title: str = "",
+        research_session_id: str = "default",
+        on_open: Optional[Callable[[str, str], Any]] = None,
         parent: QWidget | None = None,
     ) -> None:
         super().__init__(parent)
         self.url = (url or "").strip()
+        self.title = (title or "").strip()
+        self.source_id = (source_id or "").strip()
+        self.originating_hud_id = (originating_hud_id or "").strip()
+        self.originating_hud_title = (originating_hud_title or "").strip()
+        self.research_session_id = (research_session_id or "default").strip() or "default"
+        self._on_open = on_open
         domain = source or (urlparse(self.url).netloc.replace("www.", "") if self.url else "source")
 
         self.setStyleSheet(
@@ -81,8 +95,45 @@ class SourceCardWidget(QFrame):
         )
         lay.addWidget(lbl_dom)
 
+    def _resolve_parent_hud_context(self) -> tuple[str, str, str]:
+        hid = self.originating_hud_id
+        htitle = self.originating_hud_title
+        sid = self.research_session_id
+        cur = self.parentWidget()
+        while cur is not None:
+            if not hid:
+                hid = str(getattr(cur, "hud_id", "") or getattr(cur, "viz_id", "") or "").strip()
+            if not htitle:
+                htitle = str(getattr(cur, "_title", "") or "").strip()
+            if sid == "default" and getattr(cur, "research_session_id", ""):
+                sid = str(getattr(cur, "research_session_id", "default")).strip() or "default"
+            if hid:
+                break
+            cur = cur.parentWidget()
+        return hid, htitle, sid
+
     def open_source(self) -> None:
         if not self.url.lower().startswith(("http://", "https://")):
+            return
+        self.open_requested.emit(self.url, self.title)
+        if callable(self._on_open):
+            self._on_open(self.url, self.title)
+            return
+        if self.isSignalConnected(QMetaMethod.fromSignal(self.open_requested)):
+            return
+        from octopus.core.workspace_manager import WorkspaceManager
+
+        hid, htitle, sid = self._resolve_parent_hud_context()
+        res = WorkspaceManager.dispatch_active_source_url(
+            self.url,
+            title=self.title,
+            source_viz_id=hid or None,
+            originating_hud_id=hid or None,
+            originating_hud_title=htitle,
+            research_session_id=sid,
+            source_id=self.source_id,
+        )
+        if res is not None and res.get("ok"):
             return
         if not QDesktopServices.openUrl(QUrl(self.url)):
             webbrowser.open_new_tab(self.url)

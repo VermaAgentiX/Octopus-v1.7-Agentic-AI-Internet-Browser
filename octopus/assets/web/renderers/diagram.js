@@ -1,7 +1,7 @@
 (function () {
   window.OctopusViz.register("diagram", {
     render(root, payload) {
-      const { escapeHtml } = window.OctopusViz;
+      const { escapeHtml, renderSourcesBar } = window.OctopusViz;
       let zoom = 1.0;
       let panX = 0;
       let panY = 0;
@@ -30,6 +30,7 @@
             <div id="mmd-target" style="transform-origin:center center;width:100%;display:flex;justify-content:center;will-change:transform;"></div>
           </div>
           ${payload.caption ? `<div style="margin-top:4px;color:var(--text-muted);font-family:var(--font-mono);font-size:10.5px;">// ${escapeHtml(payload.caption)} · Drag to pan · Scroll to zoom</div>` : `<div style="margin-top:4px;color:var(--text-muted);font-family:var(--font-mono);font-size:10px;">Drag to pan · Scroll to zoom · Double-click to reset</div>`}
+          ${renderSourcesBar(payload.sources || [])}
         </div>
       `;
 

@@ -285,7 +285,7 @@ def test_real_time_huds_coordinator_and_console_agentops(tmp_path: Path) -> None
     # Developer mode preset button + AgentOps tab exist
     console._apply_info_mode_preset("developer")
     assert ws.info_preferences.presentation_mode == "developer"
-    assert console._nav_buttons[6][0].text() == "07 AgentOps Live"
+    assert console._nav_buttons[4][0].text() == "AgentOps"
 
     # Trigger real EventBus -> AgentIntelligenceEngine -> HudCoordinator + Console AgentOps updates
     ie.publish_intent(

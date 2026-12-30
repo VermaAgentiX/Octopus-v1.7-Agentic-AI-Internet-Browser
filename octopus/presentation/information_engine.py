@@ -6,6 +6,7 @@ import re
 from dataclasses import dataclass, field
 from typing import Any
 
+from octopus.core.models import ALL_VIZ_TYPES
 from octopus.presentation.data_validator import DataValidator
 
 _CODE_BLOCK_RE = re.compile(r"```([a-zA-Z0-9_+-]*)\n([\s\S]*?)```")
@@ -19,6 +20,7 @@ class PresentationBlock:
     block_type: str
     title: str = ""
     data: dict[str, Any] = field(default_factory=dict)
+    density: str = "compact"  # compact | expanded | maximized
 
 
 @dataclass
@@ -75,6 +77,8 @@ class InformationPresentationEngine:
                     continue
                 vtype = str(panel.get("viz_type") or "information")
                 content = dict(panel.get("content") or {})
+                if panel.get("sources") and not content.get("sources"):
+                    content["sources"] = list(panel["sources"])
                 p_title = str(panel.get("title") or title)
                 converted = self._convert_panel_to_blocks(vtype, p_title, content)
                 for blk in converted:
@@ -106,10 +110,19 @@ class InformationPresentationEngine:
                 if res.valid:
                     blocks.append(PresentationBlock("code", "Source Code", res.normalized))
 
-        # 3. Validate attached search sources
+        # 3. Validate attached search sources (and collect any panel-level sources)
+        raw_sources: list[Any] = list(sources or [])
+        if isinstance(structured_payload, dict):
+            if isinstance(structured_payload.get("sources"), list):
+                raw_sources.extend(structured_payload["sources"])
+            for panel in structured_payload.get("panels") or []:
+                if isinstance(panel, dict):
+                    p_sources = panel.get("sources") or (panel.get("content") or {}).get("sources") or []
+                    if isinstance(p_sources, list):
+                        raw_sources.extend(p_sources)
         clean_sources: list[dict[str, Any]] = []
-        if sources:
-            res = self.validator.validate_block({"type": "sources", "results": sources})
+        if raw_sources:
+            res = self.validator.validate_block({"type": "sources", "results": raw_sources})
             if res.valid:
                 clean_sources = list(res.normalized.get("results") or [])
                 if not any(b.block_type == "sources" for b in blocks):
@@ -197,4 +210,8 @@ class InformationPresentationEngine:
                         },
                     )
                 )
+        elif viz_type in ALL_VIZ_TYPES:
+            res = self.validator.validate_block({"type": viz_type, "title": title, **content})
+            if res.valid:
+                out.append(PresentationBlock(viz_type, title, res.normalized))
         return out

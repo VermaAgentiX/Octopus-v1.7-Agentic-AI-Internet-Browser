@@ -285,9 +285,10 @@ def test_system_stats_hud_top_right_and_circular_scanner_upgrade() -> None:
     from octopus.ui.system_stats_hud import JarvisSystemStatsHud
 
     scanner_js = Path("octopus/assets/web/renderers/circular_scanner.js").read_text(encoding="utf-8")
-    assert "0 0 460 460" in scanner_js
+    assert "0 0 520 520" in scanner_js
     assert 'rx="10"' in scanner_js
     assert "metric_selected" in scanner_js
+    assert "scanner-detail-bar" in scanner_js
 
     hud = JarvisSystemStatsHud(size=228, poll_interval_ms=5000)
     hud.show()
@@ -565,9 +566,9 @@ def test_console_improvements_and_hud_interactions(tmp_path) -> None:
     bridge = GuiCommandBridge()
 
     console = NexusConsoleWindow(ws, vm, bridge)
-    # Sidebar fixes: collapse icon button and escaped && in 06 System && HUD
+    # Sidebar fixes: collapse icon button and redesigned System/Settings navigation
     assert console._btn_collapse.property("nexusBtn") == "icon"
-    assert console._nav_buttons[5][0].text() == "06 System && HUD"
+    assert console._nav_buttons[7][0].text() == "HUD && Settings"
     assert console._viz_table.columnCount() == 7
 
     # Stream filtering works

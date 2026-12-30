@@ -19,6 +19,7 @@ from octopus.core.storage import StateStore
 if TYPE_CHECKING:
     from octopus.core.agent_orchestrator import AgentOrchestrator
     from octopus.core.async_manager import AsyncManager
+    from octopus.core.browser_instance_manager import BrowserInstanceManager
     from octopus.core.context_manager import ContextManager
     from octopus.core.event_bus import EventBus
     from octopus.core.intent_router import IntentRouter
@@ -42,6 +43,35 @@ if TYPE_CHECKING:
 
 class WorkspaceManager:
     """Owns references to active workspace windows, search templates, and launch mode."""
+
+    _active_source_opener: Callable[..., Any] | None = None
+
+    @classmethod
+    def dispatch_active_source_url(
+        cls,
+        url: str,
+        *,
+        title: str = "",
+        source_viz_id: str | None = None,
+        originating_hud_id: str | None = None,
+        originating_hud_title: str = "",
+        research_session_id: str | None = None,
+        source_id: str = "",
+        new_window: bool = False,
+    ) -> dict[str, Any] | None:
+        """Route a clicked source URL to the active HUD-scoped Octopus Browser handler."""
+        if cls._active_source_opener is not None:
+            return cls._active_source_opener(
+                url,
+                title=title,
+                source_viz_id=source_viz_id,
+                originating_hud_id=originating_hud_id,
+                originating_hud_title=originating_hud_title,
+                research_session_id=research_session_id,
+                source_id=source_id,
+                new_window=new_window,
+            )
+        return None
 
     def __init__(self, config: OctopusConfig, store: StateStore) -> None:
         self.config = config
@@ -70,6 +100,8 @@ class WorkspaceManager:
         self.presentation_engine: InformationPresentationEngine | None = None
         self.hud_router: HUDPresentationRouter | None = None
         self.hud_coordinator: Any = None
+        self.contextual_knowledge: Any = None
+        self.browser_instance_manager: BrowserInstanceManager | None = None
         self._console_factory: Callable[[], NexusConsoleWindow] | None = None
 
         self.screen_width: int = 1920
@@ -92,6 +124,7 @@ class WorkspaceManager:
 
         self.url_templates: list[str] = []
         self.geometries: list[str] = []
+        self._source_opener: Callable[..., Any] | None = None
 
         self.mcp_running: bool = False
         self.mcp_url: str = f"http://{config.mcp_host}:{config.mcp_port}/mcp"
@@ -131,6 +164,53 @@ class WorkspaceManager:
         widget.raise_()
         widget.activateWindow()
         return "floating"
+
+    def set_source_opener(self, opener: Callable[..., Any] | None) -> None:
+        """Register the handler that opens clicked source URLs inside Octopus Browser HUD."""
+        self._source_opener = opener
+        if opener is not None:
+            WorkspaceManager._active_source_opener = opener
+
+    def open_source_url(
+        self,
+        url: str,
+        *,
+        title: str = "",
+        source_viz_id: str | None = None,
+        originating_hud_id: str | None = None,
+        originating_hud_title: str = "",
+        research_session_id: str | None = None,
+        source_id: str = "",
+        new_window: bool = False,
+    ) -> dict[str, Any]:
+        """Open a source URL inside the originating HUD's dedicated Browser HUD instance."""
+        cleaned = (url or "").strip()
+        if not cleaned.lower().startswith(("http://", "https://")):
+            return {"ok": False, "error": f"Unsupported URL scheme: {cleaned!r}"}
+        if self._source_opener is not None:
+            return self._source_opener(
+                cleaned,
+                title=title,
+                source_viz_id=source_viz_id,
+                originating_hud_id=originating_hud_id,
+                originating_hud_title=originating_hud_title,
+                research_session_id=research_session_id,
+                source_id=source_id,
+                new_window=new_window,
+            )
+        if self.browser_instance_manager is not None:
+            hid = (originating_hud_id or source_viz_id or "__standalone__").strip()
+            return self.browser_instance_manager.open_source_for_hud(
+                {
+                    "source_id": source_id,
+                    "originating_hud_id": hid,
+                    "originating_hud_title": originating_hud_title,
+                    "research_session_id": research_session_id or "default",
+                    "source_url": cleaned,
+                    "source_title": title,
+                }
+            )
+        return {"ok": False, "error": "No Browser HUD handler available"}
 
     def get_classic_browser_snapshots(self) -> list[ClassicBrowserInfo]:
         """Return status snapshots of all open classic search browser windows."""
