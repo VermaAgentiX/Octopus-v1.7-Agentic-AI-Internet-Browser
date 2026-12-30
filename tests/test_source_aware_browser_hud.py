@@ -16,32 +16,32 @@ from fastmcp import Client
 from PySide6.QtCore import QTimer, QUrl
 from PySide6.QtWidgets import QApplication
 
-from octopus.app import _register_bridge_handlers
-from octopus.bridge.qt_bridge import GuiCommandBridge
-from octopus.components.source_card import SourceCardWidget
-from octopus.config import OctopusConfig
-from octopus.core.agent_orchestrator import AgentOrchestrator
-from octopus.core.contextual_knowledge import ContextualKnowledgeEngine
-from octopus.core.event_bus import EventBus
-from octopus.core.layout_engine import LayoutEngine
-from octopus.core.models import (
+from vision.app import _register_bridge_handlers
+from vision.bridge.qt_bridge import GuiCommandBridge
+from vision.components.source_card import SourceCardWidget
+from vision.config import VisionConfig
+from vision.core.agent_orchestrator import AgentOrchestrator
+from vision.core.contextual_knowledge import ContextualKnowledgeEngine
+from vision.core.event_bus import EventBus
+from vision.core.layout_engine import LayoutEngine
+from vision.core.models import (
     InformationPreferences,
     PresentVisualizationRequest,
     validate_viz_payload,
 )
-from octopus.core.search_service import SearchService, SearchSourceItem
-from octopus.core.storage import StateStore
-from octopus.core.viz_manager import VisualizationManager
-from octopus.core.workspace_manager import WorkspaceManager
-from octopus.hud.command_hud import CommandHud
-from octopus.hud.hud_coordinator import HudCoordinator
-from octopus.hud.navigation_hud import NavigationHud
-from octopus.hud.research_hud import ResearchHud
-from octopus.mcp_server.server import McpServerRunner
-from octopus.presentation.information_engine import InformationPresentationEngine
-from octopus.ui.browser_window import BrowserWindow
-from octopus.visual.widgets.source_attribution import SourceAttributionWidget
-from octopus.viz.web_server import LocalWebAssetServer
+from vision.core.search_service import SearchService, SearchSourceItem
+from vision.core.storage import StateStore
+from vision.core.viz_manager import VisualizationManager
+from vision.core.workspace_manager import WorkspaceManager
+from vision.hud.command_hud import CommandHud
+from vision.hud.hud_coordinator import HudCoordinator
+from vision.hud.navigation_hud import NavigationHud
+from vision.hud.research_hud import ResearchHud
+from vision.mcp_server.server import McpServerRunner
+from vision.presentation.information_engine import InformationPresentationEngine
+from vision.ui.browser_window import BrowserWindow
+from vision.visual.widgets.source_attribution import SourceAttributionWidget
+from vision.viz.web_server import LocalWebAssetServer
 
 
 def _free_port() -> int:
@@ -105,7 +105,7 @@ def test_source_attribution_schemas_and_propagation_across_viz_types(tmp_path: P
         }
     )
 
-    cfg = OctopusConfig()
+    cfg = VisionConfig()
     store = StateStore(db_path=tmp_path / "sources.db")
     ws = WorkspaceManager(cfg, store)
     vm = VisualizationManager(ws, LayoutEngine(cfg), store, "http://127.0.0.1:8766")
@@ -126,7 +126,7 @@ def test_source_attribution_schemas_and_propagation_across_viz_types(tmp_path: P
             assert payload["sources"][0]["verified"] is True
 
     # Direct validate_viz_payload preserves sources for every supported VizType
-    from octopus.core.models import SourceLink
+    from vision.core.models import SourceLink
 
     sl = [SourceLink(title="Primary Spec", url="https://example.com/spec")]
     for vt, content in viz_payloads.items():
@@ -145,7 +145,7 @@ def test_clicking_source_in_webengine_hud_opens_existing_multisearch_browser(
     opened_externally: list[str] = []
     monkeypatch.setattr(webbrowser, "open_new_tab", lambda u: opened_externally.append(u) or True)
 
-    cfg = OctopusConfig()
+    cfg = VisionConfig()
     store = StateStore(db_path=tmp_path / "web_source_click.db")
     ws = WorkspaceManager(cfg, store)
     vm = VisualizationManager(ws, LayoutEngine(cfg), store, "http://127.0.0.1:8766")
@@ -179,7 +179,7 @@ def test_clicking_source_in_webengine_hud_opens_existing_multisearch_browser(
     assert hud_browser.current_url() == "https://example.com/spec-1"
     assert hud_browser.get_tab_count() == 1
     assert hud_browser.originating_hud_id == "info-src-1"
-    assert hud_browser.windowTitle() == "OCTOPUS BROWSER // Info With Sources"
+    assert hud_browser.windowTitle() == "VISION BROWSER // Info With Sources"
 
     # 2. Direct page navigation request (e.g. markdown link click) opens a 2nd tab in the SAME dedicated browser
     win._page.external_url_requested.emit("https://example.org/evidence-2")
@@ -211,7 +211,7 @@ def test_clicking_source_in_native_huds_and_components_opens_browser_hud(
     opened_externally: list[str] = []
     monkeypatch.setattr(webbrowser, "open_new_tab", lambda u: opened_externally.append(u) or True)
 
-    cfg = OctopusConfig()
+    cfg = VisionConfig()
     store = StateStore(db_path=tmp_path / "native_source_click.db")
     ws = WorkspaceManager(cfg, store)
     le = LayoutEngine(cfg)
@@ -315,7 +315,7 @@ def test_fastmcp_browser_hud_first_class_control_and_multisearch(tmp_path: Path)
     app = QApplication.instance() or QApplication([])
 
     port = _free_port()
-    cfg = OctopusConfig(mcp_port=port)
+    cfg = VisionConfig(mcp_port=port)
     store = StateStore(db_path=tmp_path / "mcp_browser.db")
     ws = WorkspaceManager(cfg, store)
     vm = VisualizationManager(ws, LayoutEngine(cfg), store, "http://127.0.0.1:8766")
@@ -451,7 +451,7 @@ def test_orchestrator_and_contextual_knowledge_propagate_sources(tmp_path: Path)
     os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
     QApplication.instance() or QApplication([])
 
-    cfg = OctopusConfig()
+    cfg = VisionConfig()
     store = StateStore(db_path=tmp_path / "orch_sources.db")
     ws = WorkspaceManager(cfg, store)
     vm = VisualizationManager(ws, LayoutEngine(cfg), store, "http://127.0.0.1:8766")

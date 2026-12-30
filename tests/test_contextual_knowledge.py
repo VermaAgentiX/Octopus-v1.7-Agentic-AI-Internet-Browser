@@ -14,26 +14,26 @@ from fastmcp import Client
 from PySide6.QtCore import QTimer
 from PySide6.QtWidgets import QApplication
 
-from octopus.app import _register_bridge_handlers
-from octopus.bridge.qt_bridge import GuiCommandBridge
-from octopus.config import OctopusConfig
-from octopus.core.agent_intelligence import AgentIntelligenceEngine
-from octopus.core.agent_orchestrator import AgentOrchestrator
-from octopus.core.contextual_knowledge import (
+from vision.app import _register_bridge_handlers
+from vision.bridge.qt_bridge import GuiCommandBridge
+from vision.config import VisionConfig
+from vision.core.agent_intelligence import AgentIntelligenceEngine
+from vision.core.agent_orchestrator import AgentOrchestrator
+from vision.core.contextual_knowledge import (
     ContextualKnowledgeEngine,
     KnowledgeCoveragePlanner,
     KnowledgeDomainClassifier,
 )
-from octopus.core.event_bus import EventBus
-from octopus.core.intent_router import IntentRouter
-from octopus.core.layout_engine import LayoutEngine
-from octopus.core.models import AgentSettings, InformationPreferences
-from octopus.core.performance_manager import PerformanceManager
-from octopus.core.storage import StateStore
-from octopus.core.viz_manager import VisualizationManager
-from octopus.core.workspace_manager import WorkspaceManager
-from octopus.mcp_server.server import McpServerRunner
-from octopus.viz.web_server import LocalWebAssetServer
+from vision.core.event_bus import EventBus
+from vision.core.intent_router import IntentRouter
+from vision.core.layout_engine import LayoutEngine
+from vision.core.models import AgentSettings, InformationPreferences
+from vision.core.performance_manager import PerformanceManager
+from vision.core.storage import StateStore
+from vision.core.viz_manager import VisualizationManager
+from vision.core.workspace_manager import WorkspaceManager
+from vision.mcp_server.server import McpServerRunner
+from vision.viz.web_server import LocalWebAssetServer
 
 
 def _free_port() -> int:
@@ -174,7 +174,7 @@ def test_fastmcp_end_to_end_contextual_knowledge_and_ui_events(tmp_path: Path) -
     web_server = LocalWebAssetServer(host="127.0.0.1", port=0)
     web_url = web_server.start()
     mcp_port = _free_port()
-    cfg = OctopusConfig(mcp_host="127.0.0.1", mcp_port=mcp_port)
+    cfg = VisionConfig(mcp_host="127.0.0.1", mcp_port=mcp_port)
     store = StateStore(db_path=tmp_path / "ck_mcp.db")
     ws = WorkspaceManager(cfg, store)
     ws.web_assets_url = web_url
@@ -196,7 +196,7 @@ def test_fastmcp_end_to_end_contextual_knowledge_and_ui_events(tmp_path: Path) -
             tools = {t.name for t in await client.list_tools()}
             out["tools"] = tools
 
-            caps = await client.read_resource("octopus://presentation-capabilities")
+            caps = await client.read_resource("vision://presentation-capabilities")
             out["caps"] = str(caps)
             guide = await client.get_prompt("autonomous_presentation_guide", {"user_query": "What is a DC motor?"})
             out["guide"] = guide.messages[0].content.text
@@ -331,7 +331,7 @@ def test_ui_event_exploration_and_orchestrator_mcp_queue(tmp_path: Path) -> None
 
     web_server = LocalWebAssetServer(host="127.0.0.1", port=0)
     web_url = web_server.start()
-    cfg = OctopusConfig()
+    cfg = VisionConfig()
     store = StateStore(db_path=tmp_path / "orch.db")
     ws = WorkspaceManager(cfg, store)
     ws.web_assets_url = web_url

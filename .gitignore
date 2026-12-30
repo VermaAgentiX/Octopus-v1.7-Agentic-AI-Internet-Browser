@@ -13,7 +13,7 @@ __pycache__/
 *.db
 *.sqlite
 *.sqlite3
-octopus_state.db*
+vision_state.db*
 searches_list.csv
 screenshots/*.jpg
 screenshots/*.png

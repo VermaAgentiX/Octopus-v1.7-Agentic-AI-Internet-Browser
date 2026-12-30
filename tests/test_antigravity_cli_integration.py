@@ -1,4 +1,4 @@
-"""Tests for Antigravity CLI (`agy`) integration into Octopus bottom search bar and orchestrator."""
+"""Tests for Antigravity CLI (`agy`) integration into VISION bottom search bar and orchestrator."""
 
 from __future__ import annotations
 
@@ -9,15 +9,15 @@ from types import SimpleNamespace
 
 from PySide6.QtWidgets import QApplication
 
-from octopus.bridge.qt_bridge import GuiCommandBridge
-from octopus.config import OctopusConfig
-from octopus.core.agent_orchestrator import AgentOrchestrator
-from octopus.core.layout_engine import LayoutEngine
-from octopus.core.models import AgentSettings
-from octopus.core.storage import StateStore
-from octopus.core.viz_manager import VisualizationManager
-from octopus.core.workspace_manager import WorkspaceManager
-from octopus.providers.antigravity import (
+from vision.bridge.qt_bridge import GuiCommandBridge
+from vision.config import VisionConfig
+from vision.core.agent_orchestrator import AgentOrchestrator
+from vision.core.layout_engine import LayoutEngine
+from vision.core.models import AgentSettings
+from vision.core.storage import StateStore
+from vision.core.viz_manager import VisualizationManager
+from vision.core.workspace_manager import WorkspaceManager
+from vision.providers.antigravity import (
     AntigravityAgentController,
     AntigravityAuthManager,
     AntigravityCliManager,
@@ -29,7 +29,7 @@ from octopus.providers.antigravity import (
     parse_ndjson_line,
     resolve_model_selection,
 )
-from octopus.ui.commander_window import CommanderWindow
+from vision.ui.commander_window import CommanderWindow
 
 
 def _pump_qt(seconds: float = 0.05) -> None:
@@ -260,7 +260,7 @@ def test_ndjson_stream_parsing_distinguishes_tools_and_text() -> None:
                     "tool_name": "call_mcp_tool",
                     "tool_info": {
                         "name": "call_mcp_tool",
-                        "parameters": {"ServerName": "octopus", "ToolName": "show_chart"},
+                        "parameters": {"ServerName": "vision", "ToolName": "show_chart"},
                     },
                 },
             }
@@ -281,7 +281,7 @@ def test_ndjson_stream_parsing_distinguishes_tools_and_text() -> None:
                     "tool_name": "call_mcp_tool",
                     "tool_info": {
                         "name": "call_mcp_tool",
-                        "parameters": {"ServerName": "octopus", "ToolName": "show_chart"},
+                        "parameters": {"ServerName": "vision", "ToolName": "show_chart"},
                         "error": {"type": "TOOL_ERROR", "message": "Permission denied for tool show_chart"},
                     },
                 },
@@ -294,9 +294,9 @@ def test_ndjson_stream_parsing_distinguishes_tools_and_text() -> None:
 
 
 def test_bottom_searchbar_end_to_end_streaming_mcp_tools_and_continuation(tmp_path, monkeypatch) -> None:
-    monkeypatch.setenv("OCTOPUS_SKIP_AUTO_CLI_PROBE", "1")
+    monkeypatch.setenv("VISION_SKIP_AUTO_CLI_PROBE", "1")
     store = StateStore(db_path=tmp_path / "agy_ui.db")
-    cfg = OctopusConfig()
+    cfg = VisionConfig()
     ws = WorkspaceManager(config=cfg, store=store)
     le = LayoutEngine(config=cfg)
     vm = VisualizationManager(ws, le, store, "http://127.0.0.1:8766")
@@ -338,7 +338,7 @@ def test_bottom_searchbar_end_to_end_streaming_mcp_tools_and_continuation(tmp_pa
     _pump_qt(0.05)
     assert ao.settings.antigravity_model == "gemini-4-hydrogen-medium"
 
-    # Script NDJSON response invoking an Octopus MCP visualization tool + streaming text
+    # Script NDJSON response invoking an VISION MCP visualization tool + streaming text
     cli.popen_script = [
         json.dumps({"event": "init", "conversation_id": "conv-abc-123"}) + "\n",
         json.dumps(
@@ -352,7 +352,7 @@ def test_bottom_searchbar_end_to_end_streaming_mcp_tools_and_continuation(tmp_pa
                     "tool_name": "call_mcp_tool",
                     "tool_info": {
                         "name": "call_mcp_tool",
-                        "parameters": {"ServerName": "octopus", "ToolName": "show_chart"},
+                        "parameters": {"ServerName": "vision", "ToolName": "show_chart"},
                     },
                 },
             }
@@ -370,7 +370,7 @@ def test_bottom_searchbar_end_to_end_streaming_mcp_tools_and_continuation(tmp_pa
                     "duration_seconds": 0.4,
                     "tool_info": {
                         "name": "call_mcp_tool",
-                        "parameters": {"ServerName": "octopus", "ToolName": "show_chart"},
+                        "parameters": {"ServerName": "vision", "ToolName": "show_chart"},
                         "output": "Chart displayed.",
                     },
                 },
@@ -385,7 +385,7 @@ def test_bottom_searchbar_end_to_end_streaming_mcp_tools_and_continuation(tmp_pa
                     "step_index": 2,
                     "state": "ACTIVE",
                     "step_type": "agent_response",
-                    "text_delta": "Projected chart via Octopus MCP.",
+                    "text_delta": "Projected chart via VISION MCP.",
                 },
             }
         )
@@ -396,7 +396,7 @@ def test_bottom_searchbar_end_to_end_streaming_mcp_tools_and_continuation(tmp_pa
                 "result": {
                     "conversation_id": "conv-abc-123",
                     "status": "SUCCESS",
-                    "response": "Projected chart via Octopus MCP.",
+                    "response": "Projected chart via VISION MCP.",
                 },
             }
         )
@@ -414,7 +414,7 @@ def test_bottom_searchbar_end_to_end_streaming_mcp_tools_and_continuation(tmp_pa
 
     assert len(done) == 1
     assert done[0]["mode"] == "antigravity"
-    assert done[0]["called_octopus_viz_tool"] is True
+    assert done[0]["called_vision_viz_tool"] is True
     # Because agy invoked show_chart via MCP directly, orchestrator must NOT overwrite with a redundant info HUD
     assert presented == []
     assert "--model" in cli.popen_args_seen[0]
@@ -423,7 +423,7 @@ def test_bottom_searchbar_end_to_end_streaming_mcp_tools_and_continuation(tmp_pa
     assert bar.exec_status_label.text() == "Completed"
     assert "Projected chart" in bar.response_view.toPlainText()
     assert bar.tool_list.count() == 1
-    assert "octopus.show_chart" in bar.tool_list.item(0).text()
+    assert "vision.show_chart" in bar.tool_list.item(0).text()
 
     # Follow-up prompt preserves conversation continuity via --conversation conv-abc-123
     done.clear()
@@ -452,7 +452,7 @@ def test_bottom_searchbar_end_to_end_streaming_mcp_tools_and_continuation(tmp_pa
 
 
 def test_settings_page_antigravity_integration(tmp_path) -> None:
-    from octopus.ui.widgets.antigravity_settings import AntigravitySettingsWidget
+    from vision.ui.widgets.antigravity_settings import AntigravitySettingsWidget
 
     cli = _FakeCli(installed=True, signed_in=True, account="settings.user@gmail.com")
     auth = AntigravityAuthManager(cli)
@@ -489,9 +489,9 @@ def test_settings_page_antigravity_integration(tmp_path) -> None:
 
 
 def test_cancellation_and_permission_error_visibility(tmp_path, monkeypatch) -> None:
-    monkeypatch.setenv("OCTOPUS_SKIP_AUTO_CLI_PROBE", "1")
+    monkeypatch.setenv("VISION_SKIP_AUTO_CLI_PROBE", "1")
     store = StateStore(db_path=tmp_path / "agy_err.db")
-    cfg = OctopusConfig()
+    cfg = VisionConfig()
     ws = WorkspaceManager(config=cfg, store=store)
     le = LayoutEngine(config=cfg)
     vm = VisualizationManager(ws, le, store, "http://127.0.0.1:8766")
@@ -528,7 +528,7 @@ def test_cancellation_and_permission_error_visibility(tmp_path, monkeypatch) -> 
                     "tool_name": "call_mcp_tool",
                     "tool_info": {
                         "name": "call_mcp_tool",
-                        "parameters": {"ServerName": "octopus-desktop-control", "ToolName": "run_cmd"},
+                        "parameters": {"ServerName": "vision-desktop-control", "ToolName": "run_cmd"},
                         "error": {"type": "TOOL_ERROR", "message": "Permission denied for tool run_cmd"},
                     },
                 },
@@ -596,7 +596,7 @@ def test_cancellation_and_permission_error_visibility(tmp_path, monkeypatch) -> 
 
 
 def test_settings_page_antigravity_integration(tmp_path) -> None:
-    from octopus.ui.widgets.antigravity_settings import AntigravitySettingsWidget
+    from vision.ui.widgets.antigravity_settings import AntigravitySettingsWidget
 
     cli = _FakeCli(installed=True, signed_in=True, account="settings.user@gmail.com")
     auth = AntigravityAuthManager(cli)

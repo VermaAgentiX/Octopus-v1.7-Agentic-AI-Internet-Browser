@@ -9,9 +9,9 @@ from pathlib import Path
 import pytest
 from PySide6.QtWidgets import QApplication
 
-from octopus.config import OctopusConfig
-from octopus.core.layout_engine import LayoutEngine
-from octopus.core.models import (
+from vision.config import VisionConfig
+from vision.core.layout_engine import LayoutEngine
+from vision.core.models import (
     ChartPayload,
     CircularScannerPayload,
     ComparisonPayload,
@@ -26,9 +26,9 @@ from octopus.core.models import (
     WindowGeometry,
     validate_viz_payload,
 )
-from octopus.core.storage import StateStore
-from octopus.core.viz_manager import VisualizationManager, _append_payload, _deep_merge
-from octopus.core.workspace_manager import WorkspaceManager
+from vision.core.storage import StateStore
+from vision.core.viz_manager import VisualizationManager, _append_payload, _deep_merge
+from vision.core.workspace_manager import WorkspaceManager
 
 
 @pytest.fixture(scope="session")
@@ -86,7 +86,7 @@ def test_payload_models_validation():
 
 def test_custom_hud_rejects_bridge_escapes():
     with pytest.raises(ValueError):
-        CustomHudPayload(html="<div>bad</div>", js="window._octopusBridge.notifyReady('x')")
+        CustomHudPayload(html="<div>bad</div>", js="window._visionBridge.notifyReady('x')")
     with pytest.raises(ValueError):
         CustomHudPayload(html="<script>window.parent.alert(1)</script>")
     ok = CustomHudPayload(html="<div>Safe HUD</div>", css="div { color: #00E5FF; }")
@@ -121,9 +121,9 @@ def test_state_store_persistence(tmp_path: Path):
     history = store.get_search_history(csv_path=csv_path)
     assert history == ["amd rx 7600", "nvidia rtx 4060"]
 
-    bm_id = store.add_bookmark("Octopus Docs", "https://example.com", tags="ai")
+    bm_id = store.add_bookmark("VISION Docs", "https://example.com", tags="ai")
     assert bm_id > 0
-    assert store.list_bookmarks()[0]["title"] == "Octopus Docs"
+    assert store.list_bookmarks()[0]["title"] == "VISION Docs"
 
     store.clear_search_history(csv_path=csv_path)
     assert store.get_search_history(csv_path=csv_path) == []
@@ -135,7 +135,7 @@ def test_state_store_persistence(tmp_path: Path):
 
 
 def test_layout_engine_bounds(qt_app):
-    cfg = OctopusConfig()
+    cfg = VisionConfig()
     engine = LayoutEngine(cfg)
     g0 = engine.resolve_geometry(None, active_count=0)
     g1 = engine.resolve_geometry(None, active_count=1)
@@ -148,7 +148,7 @@ def test_layout_engine_bounds(qt_app):
 
 
 def test_viz_manager_lifecycle_create_update_status_close(qt_app, tmp_path: Path):
-    cfg = OctopusConfig()
+    cfg = VisionConfig()
     store = StateStore(db_path=tmp_path / "viz.db")
     ws = WorkspaceManager(cfg, store)
     layout = LayoutEngine(cfg)
@@ -193,7 +193,7 @@ def test_viz_manager_lifecycle_create_update_status_close(qt_app, tmp_path: Path
 
 
 def test_present_visualization_multi_panel_and_validation(qt_app, tmp_path: Path):
-    cfg = OctopusConfig()
+    cfg = VisionConfig()
     store = StateStore(db_path=tmp_path / "present.db")
     ws = WorkspaceManager(cfg, store)
     layout = LayoutEngine(cfg)

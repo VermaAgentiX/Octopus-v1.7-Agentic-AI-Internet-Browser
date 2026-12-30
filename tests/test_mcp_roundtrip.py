@@ -13,14 +13,14 @@ from fastmcp import Client
 from PySide6.QtCore import QTimer
 from PySide6.QtWidgets import QApplication
 
-from octopus.app import _register_bridge_handlers
-from octopus.bridge.qt_bridge import GuiCommandBridge
-from octopus.config import OctopusConfig
-from octopus.core.layout_engine import LayoutEngine
-from octopus.core.storage import StateStore
-from octopus.core.viz_manager import VisualizationManager
-from octopus.core.workspace_manager import WorkspaceManager
-from octopus.mcp_server.server import McpServerRunner
+from vision.app import _register_bridge_handlers
+from vision.bridge.qt_bridge import GuiCommandBridge
+from vision.config import VisionConfig
+from vision.core.layout_engine import LayoutEngine
+from vision.core.storage import StateStore
+from vision.core.viz_manager import VisualizationManager
+from vision.core.workspace_manager import WorkspaceManager
+from vision.mcp_server.server import McpServerRunner
 
 
 def _free_port() -> int:
@@ -34,7 +34,7 @@ def test_mcp_http_roundtrip_thread_safe(tmp_path: Path):
     app = QApplication.instance() or QApplication(sys.argv)
 
     port = _free_port()
-    cfg = OctopusConfig(mcp_host="127.0.0.1", mcp_port=port)
+    cfg = VisionConfig(mcp_host="127.0.0.1", mcp_port=port)
     store = StateStore(db_path=tmp_path / "mcp_test.db")
     ws = WorkspaceManager(cfg, store)
     layout = LayoutEngine(cfg)

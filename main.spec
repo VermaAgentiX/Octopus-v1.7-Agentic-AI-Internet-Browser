@@ -5,7 +5,7 @@ a = Analysis(
     pathex=[],
     binaries=[],
     datas=[
-        ('octopus/assets', 'octopus/assets'),
+        ('vision/assets', 'vision/assets'),
         ('images', 'images'),
         ('layouts.json', '.'),
         ('data_url.json', '.'),

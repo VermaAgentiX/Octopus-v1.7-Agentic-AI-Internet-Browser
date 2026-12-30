@@ -1,81 +1,84 @@
-# OCTOPUS v1.72 — Neural Command Center & Holographic Browser HUD
+# VISION v1.72 — Visual Interface System for Information Orchestration Nexus
+
+### Platform Rebrand (`VISION`) & Repository Rename
+- Renamed the project, Python package (`vision/`), MCP server/proxy (`vision_mcp_stdio.py`, `get_vision_status`, `ask_vision_agent`, `vision://presentation-capabilities`), environment variables (`VISION_*`), JS bridge/namespace (`VisionViz`, `visionBridge`, `VisionKnowledgeGraphEngine`), UI titles/branding, and GitHub repository (`VermaAgentiX/VISION-Visual-Interface-System-For-AI-Agents`) to **VISION** (**Visual Interface System for Information Orchestration Nexus**).
 
 ### Antigravity CLI Integration (`agy`) in Bottom Search Bar
-- **Modular Antigravity Provider Package (`octopus/providers/antigravity/`)**:
+- **Modular Antigravity Provider Package (`vision/providers/antigravity/`)**:
   - `cli_manager.py` (`AntigravityCliManager`, `CliResult`): Automatic `agy` CLI detection across `PATH` and standard Windows install paths; safe `list[str]` subprocess execution without `shell=True`, separated `stdout`/`stderr`, and `CREATE_NO_WINDOW`.
   - `auth_manager.py` (`AntigravityAuthManager`, `AntigravityAuthStatus`, `parse_login_status_output`): Non-blocking status check (`agy login --status`), browser OAuth flow (`agy login`) only when unauthenticated, account email display, and disconnect (`agy logout`) without storing credentials or bypassing OAuth.
   - `model_manager.py` (`AntigravityModelManager`, `parse_models_output`, `resolve_model_selection`, `is_valid_model_id`): Dynamic model discovery via `agy models` with validated CLI IDs stored in `itemData`, automatic medium-tier default (`gemini-helium-medium`), and graceful fallback when CLI or saved models are unavailable.
   - `streaming.py` (`parse_ndjson_line`, `is_permission_error_text`, `format_permission_guidance`): Parses verified `agy --output-format stream-json` NDJSON events (`init`, `step_update`, `result`), strictly distinguishing structured `tool` execution/error events from assistant text and surfacing actionable permission guidance without `--dangerously-skip-permissions`.
-  - `agent_controller.py` (`AntigravityAgentController`): Non-blocking streaming execution off the Qt GUI thread, live state machine (`Ready`, `Thinking`, `Executing Tools`, `Completed`, `Failed`, `Cancelled`), session continuity via `--conversation <id>` (with stale-ID recovery), cancellation (`terminate`/`kill`), and detection of direct Octopus visualization MCP tool calls.
-- **Bottom Search Bar & Settings Integration (`octopus/ui/widgets/bottom_searchbar.py`, `octopus/ui/widgets/antigravity_settings.py`, `octopus/ui/commander_window.py`, `octopus/ui/console_pages/settings_page.py`, `octopus/ui/nexus_console.py`)**:
+  - `agent_controller.py` (`AntigravityAgentController`): Non-blocking streaming execution off the Qt GUI thread, live state machine (`Ready`, `Thinking`, `Executing Tools`, `Completed`, `Failed`, `Cancelled`), session continuity via `--conversation <id>` (with stale-ID recovery), cancellation (`terminate`/`kill`), and detection of direct VISION visualization MCP tool calls.
+- **Bottom Search Bar & Settings Integration (`vision/ui/widgets/bottom_searchbar.py`, `vision/ui/widgets/antigravity_settings.py`, `vision/ui/commander_window.py`, `vision/ui/console_pages/settings_page.py`, `vision/ui/nexus_console.py`)**:
   - Added provider selector, dynamic Antigravity model `QComboBox`, auth status (`Antigravity ● Connected` + account identity), `Connect Antigravity` / `Disconnect` / `Refresh` / `New Chat` actions, execution status pill, cancel button, duplicate-submit guard, distinct tool-activity list, error banner, and collapsible/expandable streaming response drawer directly in `CommanderWindow`.
   - Added `AntigravitySettingsWidget` to the Console `Agent & Information Modes` settings tab with live auth/model/timeout/session sync.
-- **Orchestrator & Persistence (`octopus/core/models.py`, `octopus/core/agent_orchestrator.py`, `octopus/core/workspace_manager.py`, `octopus/app.py`)**:
-  - Extended `AgentSettings` with `antigravity_model`, `antigravity_conversation_id`, and `antigravity_timeout_sec`; routed `provider="antigravity"` through `AntigravityAgentController`, preserving Octopus MCP tool access and skipping redundant `auto_project_hud` overlays when `agy` already projects HUDs via MCP.
+- **Orchestrator & Persistence (`vision/core/models.py`, `vision/core/agent_orchestrator.py`, `vision/core/workspace_manager.py`, `vision/app.py`)**:
+  - Extended `AgentSettings` with `antigravity_model`, `antigravity_conversation_id`, and `antigravity_timeout_sec`; routed `provider="antigravity"` through `AntigravityAgentController`, preserving VISION MCP tool access and skipping redundant `auto_project_hud` overlays when `agy` already projects HUDs via MCP.
   - Added `tests/test_antigravity_cli_integration.py` (7 tests; verified **18 passed in 20.95s** across `test_antigravity_cli_integration.py`, `test_console_redesign.py`, and `test_overhaul_performance_and_huds.py`, plus live `agy` CLI auth/model/streaming verification).
 
 ### Source-Aware AI Visual Intelligence & First-Class Browser HUD
-- **Unified Source Attribution Schemas (`octopus/core/models.py`, `octopus/presentation/data_validator.py`, `octopus/presentation/information_engine.py`)**:
+- **Unified Source Attribution Schemas (`vision/core/models.py`, `vision/presentation/data_validator.py`, `vision/presentation/information_engine.py`)**:
   - Enriched `SourceLink` with `source`, `snippet`, `credibility`, `verified`, `retrieved_at`, `claim_ref`, and alias coercion; added optional item-level `source_url` / `source_name` to `InfoSection`, `FactItem`, `ResearchFindingItem`, `TimelineEvent`, `GraphNode`, and `ComparisonEntity`; and added `sources: list[SourceLink]` across all relevant HUD payloads (`validate_viz_payload` normalizes and deduplicates `sources` across all supported `VizType`s).
-- **Source-Click Routing into Multi-Search Browser HUD (`octopus/core/viz_manager.py`, `octopus/core/workspace_manager.py`, `octopus/ui/browser_window.py`, `octopus/viz/viz_window.py`)**:
-  - Added `VisualizationManager.open_source_in_browser(...)` and `WorkspaceManager.open_source_url(...)` / `dispatch_active_source_url(...)` so clicking any source reference in WebEngine or native HUDs opens the exact URL inside Octopus's existing unfrozen Multi-Search `BrowserWindow` instance (or creates and reuses a floating `multisearch-browser` HUD if none exists).
-  - Updated `_VizWebPage` (`acceptNavigationRequest` and `createWindow`) and `_CleanWebPage` (`_RedirectPopupPage`) so external links and `target="_blank"` links stay inside Octopus's Browser HUD instead of opening an external OS browser.
+- **Source-Click Routing into Multi-Search Browser HUD (`vision/core/viz_manager.py`, `vision/core/workspace_manager.py`, `vision/ui/browser_window.py`, `vision/viz/viz_window.py`)**:
+  - Added `VisualizationManager.open_source_in_browser(...)` and `WorkspaceManager.open_source_url(...)` / `dispatch_active_source_url(...)` so clicking any source reference in WebEngine or native HUDs opens the exact URL inside VISION's existing unfrozen Multi-Search `BrowserWindow` instance (or creates and reuses a floating `multisearch-browser` HUD if none exists).
+  - Updated `_VizWebPage` (`acceptNavigationRequest` and `createWindow`) and `_CleanWebPage` (`_RedirectPopupPage`) so external links and `target="_blank"` links stay inside VISION's Browser HUD instead of opening an external OS browser.
   - Separated `BrowserWindow._is_frozen` from `always_on_top_default`, added `url_navigated` / `title_synced` signals, `set_source_context()`, `go_back()`, `go_forward()`, `reload_page()`, `extract_page_snapshot()`, and `get_snapshot()`, and added `set_density_state` / `set_peer_rects_provider` / `apply_filter` / `run_graph_action` to `VisualizationWindow`.
-- **Clickable Sources Across WebEngine & Native HUDs (`octopus/assets/web/renderers/`, `octopus/assets/web/styles/hud.css`, `octopus/hud/`, `octopus/components/source_card.py`, `octopus/visual/widgets/source_attribution.py`)**:
-  - Added `OctopusViz.openSourceUrl`, `OctopusViz.renderSourcesBar`, delegated `http`/`https`/`[data-source-url]` click interception, and automatic `#hud-auto-sources` footer attachment in `core.js`; upgraded `information.js`, `research.js`, `knowledge_graph.js`, `timeline.js`, `document_viewer.js`, `comparison.js`, `chart.js`, `diagram.js`, and `image_gallery.js`.
+- **Clickable Sources Across WebEngine & Native HUDs (`vision/assets/web/renderers/`, `vision/assets/web/styles/hud.css`, `vision/hud/`, `vision/components/source_card.py`, `vision/visual/widgets/source_attribution.py`)**:
+  - Added `VisionViz.openSourceUrl`, `VisionViz.renderSourcesBar`, delegated `http`/`https`/`[data-source-url]` click interception, and automatic `#hud-auto-sources` footer attachment in `core.js`; upgraded `information.js`, `research.js`, `knowledge_graph.js`, `timeline.js`, `document_viewer.js`, `comparison.js`, `chart.js`, `diagram.js`, and `image_gallery.js`.
   - Added `BaseHoloHud.source_clicked` + `set_sources(...)` chip bar, disabled external OS link opening on `QTextBrowser` in `CommandHud`, `ResearchHud`, and `NavigationHud`, and wired `HudCoordinator`, `SourceCardWidget`, and `SourceAttributionWidget` to `open_source_in_browser`.
-- **First-Class FastMCP Browser HUD Control & Evidence Pipelines (`octopus/mcp_server/tools.py`, `octopus/app.py`, `octopus/core/agent_orchestrator.py`, `octopus/core/contextual_knowledge.py`, `octopus/ui/console_pages/mcp_page.py`)**:
+- **First-Class FastMCP Browser HUD Control & Evidence Pipelines (`vision/mcp_server/tools.py`, `vision/app.py`, `vision/core/agent_orchestrator.py`, `vision/core/contextual_knowledge.py`, `vision/ui/console_pages/mcp_page.py`)**:
   - Added 4 FastMCP tools (**91 tools total**): `open_source_in_browser`, `control_browser_hud`, `launch_multi_search`, and `get_browser_state` (with bridge handlers `browser.open_source`, `browser.control`, `browser.multi_search`, `browser.state`).
   - Propagated retrieved `sources` through `AgentOrchestrator` and `ContextualKnowledgeEngine` into all generated HUD panels and expanded dimensions.
 - **Tests (`tests/test_source_aware_browser_hud.py`)**: Added 6 end-to-end tests covering source schema propagation, WebEngine/Native source click routing into `BrowserWindow`, JS/CSS hooks, FastMCP browser HUD control & multi-search, and orchestrator/knowledge source propagation (full suite: **73 passed in 62.27s**).
 
 ### Console Dashboard & Control Center Redesign
-- **Design System & Component Library (`octopus/ui/theme.py`, `octopus/ui/icons.py`, `octopus/ui/console_components.py`)**:
+- **Design System & Component Library (`vision/ui/theme.py`, `vision/ui/icons.py`, `vision/ui/console_components.py`)**:
   - Updated `ThemeSpec` and `build_nexus_stylesheet()` with unified dark surface hierarchy (`bg_root`, `bg_panel`, `bg_card`, `bg_elevated`, `bg_input`), clean UI sans-serif typography (`Segoe UI` / `Inter`) with monospace reserved for telemetry/logs/IDs, and expanded vector HUD icons in `icons.py`.
   - Built reusable components: `WorkspaceHeader`, `SectionHeader`, `MetricCard`, `StatusIndicator`, `SearchField`, `FilterBar`, `EmptyStateWidget`, `SettingsSection`, `ConnectionCard`, `ProgressIndicator`, `LoadingState`, `ErrorState`, `SplitPane`, `ConfirmationDialog`, and `ActivityFeed`.
-- **Unified Application Shell & Command Palette (`octopus/ui/console_shell.py`, `octopus/ui/command_palette.py`, `octopus/ui/nexus_console.py`)**:
+- **Unified Application Shell & Command Palette (`vision/ui/console_shell.py`, `vision/ui/command_palette.py`, `vision/ui/nexus_console.py`)**:
   - Built `NavigationSidebar` (grouped under **WORKSPACE**, **INTELLIGENCE**, and **SYSTEM**, collapsible, live active-HUD badge, persisted collapse state), `GlobalCommandBar` (page context, command input, `Ctrl+K` palette trigger, agent/MCP/voice pills, activity drawer toggle, clock, settings button), and `ActivityDrawer` (resizable right splitter drawer, collapsed by default, category + search filtering, persisted open state & width).
   - Added keyboard-driven `Ctrl+K` `CommandPaletteDialog` with command filtering and direct `"Ask J.A.R.V.I.S."` query fallback.
-- **Redesigned All 8 Workspace Pages (`octopus/ui/console_pages/`)**:
+- **Redesigned All 8 Workspace Pages (`vision/ui/console_pages/`)**:
   - `overview_page.py`: Compact 6-metric status strip, Command Center with compact `HoloConsoleCoreWidget`, voice/multi-search/cancel/follow-up controls, quick prompts, live Active Operations, Quick Actions, and Recent Activity.
   - `visualizations_page.py`: Clear empty state, search & `VizType` filtering, multi-select bulk pin/unpin/close (preserving checks across refreshes), valid-state-gated contextual controls, `Inspector & Preview`, and `Docked Canvas` (`QMdiArea`).
   - `multisearch_page.py`: Query execution bar, built-in engines, Custom Workspace Builder with `{query}` guidance and browser capture, plus Saved Workspace cards (`Open`, `Edit`, confirmed `Delete`).
-  - `research_page.py` + `octopus/core/storage.py`: 5-tab library (`Recent Searches`, `Research Sessions`, `Bookmarks`, `Saved Results`, `Exported Reports`) with date/mode/text filters, sorting, per-item deletion (`get_search_history_records`, `delete_search_history_item`), SQLite snapshot reopening, and PDF/screenshot export.
+  - `research_page.py` + `vision/core/storage.py`: 5-tab library (`Recent Searches`, `Research Sessions`, `Bookmarks`, `Saved Results`, `Exported Reports`) with date/mode/text filters, sorting, per-item deletion (`get_search_history_records`, `delete_search_history_item`), SQLite snapshot reopening, and PDF/screenshot export.
   - `agentops_page.py`: Status cards, empty/disconnected state, nested `SplitPane` cockpit (Intent & Plan bound to `plan_steps`, Live Tool Activity, `_NeuralGraphCanvas` + pop-out, Findings & Selected Context tabs, and searchable/severity-filtered Execution Terminal).
   - `mcp_page.py`: Server/client/request/latency cards, non-blocking TCP endpoint test, secret-safe config cards, categorized catalog of all **87 FastMCP tools**, `Resources & Prompts`, and `Diagnostics`.
   - `system_monitor_page.py`: Host CPU, RAM, async GPU/VRAM/temp, Disk, process RSS MB, active sessions, and `NativeChartWidget` utilization trend chart.
   - `settings_page.py`: Organized 3-tab settings center (`Appearance & Spatial` with live preview card, `Agent & Information Modes`, `Voice & Visual Intelligence`).
 
 ### J.A.R.V.I.S. Holographic Browser HUD & Multi-Webpage Support
-- **Frameless Translucent Web HUD (`octopus/ui/browser_window.py`, `octopus/viz/viz_window.py`)**:
+- **Frameless Translucent Web HUD (`vision/ui/browser_window.py`, `vision/viz/viz_window.py`)**:
   - Added `"webpage"` holographic visor silhouette in `_HoloGlassCanvas` (chamfered top-right & bottom-left mint bevels, cyan corner reticles, hover illumination, and scanline sweep).
   - Rebuilt `BrowserWindow` with `FramelessWindowHint` + `WA_TranslucentBackground`, J.A.R.V.I.S. HUD header (`●`, `[WEB HUD]`/engine badge, draggable grip, `◐` opacity cycling, `▾` collapse/expand, `◎` always-on-top + freeze pin, `⤢` maximize/restore, `×` animated close), compact navigation strip, 8-edge resize, and right-click context menu.
-- **Multi-Browser Agent Projection (`octopus/core/viz_manager.py`, `octopus/core/layout_engine.py`, `octopus/app.py`, `octopus/mcp_server/tools.py`)**:
+- **Multi-Browser Agent Projection (`vision/core/viz_manager.py`, `vision/core/layout_engine.py`, `vision/app.py`, `vision/mcp_server/tools.py`)**:
   - Added `show_webpages` MCP tool (`viz.show_webpages` bridge handler, `VisualizationManager.show_webpages`) to open and tile one or multiple J.A.R.V.I.S. Browser HUDs cleanly (`grid`, `columns`, `rows`, `focus_left`, `focus_right`, `spatial`).
   - Propagated `HudSettings` updates live to Multi-Search browsers and `webpage` HUDs.
 - **Tests (`tests/test_console_redesign.py`)**: Added regression coverage for the redesigned console, responsive sizing, and J.A.R.V.I.S. Browser HUD / `show_webpages` MCP round-trip (verified `16 passed` across `test_console_redesign.py`, `test_ui_and_all_tools.py`, `test_viz_engine.py`, `test_mcp_roundtrip.py` after final edit).
 
 ---
 
-# OCTOPUS — Contextual Intelligence & Knowledge Graph Overhaul
+# VISION — Contextual Intelligence & Knowledge Graph Overhaul
 
 ### Summary of Circular Scanner HUD UI & Alignment Fixes
-- **Scrollbar Elimination (`octopus/viz/viz_window.py`, `octopus/assets/web/styles/hud.css`)**: Disabled `QWebEngineSettings.WebAttribute.ShowScrollBars` on `circular_scanner` pages and enforced `overflow: hidden !important` plus `::-webkit-scrollbar { display: none; }` on `body.circular-mode` and `.scanner-shell`.
+- **Scrollbar Elimination (`vision/viz/viz_window.py`, `vision/assets/web/styles/hud.css`)**: Disabled `QWebEngineSettings.WebAttribute.ShowScrollBars` on `circular_scanner` pages and enforced `overflow: hidden !important` plus `::-webkit-scrollbar { display: none; }` on `body.circular-mode` and `.scanner-shell`.
 - **Centered Alignment & Title Pill (`viz_window.py`, `circular_scanner.js`)**: Centered `_pill_wrap` symmetrically in `_top_bar` using balanced `addStretch(1)` on both sides, expanded title display to 26 characters, and upgraded the SVG canvas to `viewBox="0 0 520 520"` (`cx=260, cy=260`) with `preserveAspectRatio="xMidYMid meet"`.
 - **Enhanced Information Visualization (`circular_scanner.js`)**: Added concentric radial metric progress arcs (`r=86`), dynamically sized orbital telemetry pods (`108px`–`144px` wide) supporting both `percent` and `progress` without awkward clipping, 2-line wrapped `core_subtitle` inside the core, and a bottom `.scanner-detail-bar` inspector updated on hover/click.
 - **Test Update (`tests/test_startup_and_agent_searchbar.py`)**: Updated `test_system_stats_hud_top_right_and_circular_scanner_upgrade` for the `520×520` viewBox and `.scanner-detail-bar` inspector (full suite: **63 passed**).
 
 ### Summary of Contextual Knowledge & Knowledge Graph Changes
-- **Contextual Knowledge Engine (`octopus/core/contextual_knowledge.py`)**: Implemented `ContextualKnowledgeEngine`, `KnowledgeDomainClassifier` (19 domains), `KnowledgeCoveragePlanner`, `KnowledgeDependencyResolver`, `KnowledgePriorityScorer` (integrated with `InformationPreferenceEngine`), `KnowledgeRelationshipBuilder`, and `KnowledgeBriefingGenerator` (6-layer educational briefing, 3-level progressive disclosure, evidence verification guard, and non-redundant spatial HUD orchestration).
+- **Contextual Knowledge Engine (`vision/core/contextual_knowledge.py`)**: Implemented `ContextualKnowledgeEngine`, `KnowledgeDomainClassifier` (19 domains), `KnowledgeCoveragePlanner`, `KnowledgeDependencyResolver`, `KnowledgePriorityScorer` (integrated with `InformationPreferenceEngine`), `KnowledgeRelationshipBuilder`, and `KnowledgeBriefingGenerator` (6-layer educational briefing, 3-level progressive disclosure, evidence verification guard, and non-redundant spatial HUD orchestration).
 - **Knowledge Graph Readability & Layout Overhaul (`knowledge_graph.js`, `models.py`, `contextual_knowledge.py`, `tools.py`, `app.py`, `viz_window.py`)**:
   - Enriched `GraphNode`, `GraphEdge`, and `KnowledgeGraphPayload` with semantic `cluster_id`, `parent_id`, `importance`, `level`, `relation_type`, `density_mode`, and `auto`/`hierarchical`/`radial`/`clustered` layouts.
-  - Replaced unmeasured dot-with-outside-label rendering with measured wrapped node cards, semantic cluster coloring, 3-level progressive disclosure (`1-15` / `16-40` / `41-100` / `100+` adaptive density), bundled cross-cluster edges, distinct relation-type edge styles, full-graph search, neighborhood isolation, debounced `ResizeObserver`, and a deterministic AABB bounding-box collision solver (`OctopusKnowledgeGraphEngine.resolveLabelCollisions`).
+  - Replaced unmeasured dot-with-outside-label rendering with measured wrapped node cards, semantic cluster coloring, 3-level progressive disclosure (`1-15` / `16-40` / `41-100` / `100+` adaptive density), bundled cross-cluster edges, distinct relation-type edge styles, full-graph search, neighborhood isolation, debounced `ResizeObserver`, and a deterministic AABB bounding-box collision solver (`VisionKnowledgeGraphEngine.resolveLabelCollisions`).
 - **Learning Intent & FastMCP Integration (`intent_router.py`, `tools.py`, `app.py`, `agent_orchestrator.py`)**: Added `learning_intent`, `needs_knowledge_briefing`, `subject`, and 11 FastMCP tools (`plan_contextual_knowledge`, `get_knowledge_briefing`, `expand_knowledge_dimension`, `explore_related_concept`, `get_knowledge_coverage`, `expand_knowledge_cluster`, `collapse_knowledge_cluster`, `focus_knowledge_node`, `search_knowledge_nodes`, `filter_knowledge_graph`, `get_knowledge_graph_state`).
 - **Interactive Progressive HUDs (`information.js`, `knowledge_graph.js`, `viz_manager.py`)**: Added L1/L2/L3 depth switching, density-driven expansion, clickable dimension/next-question pills, and Cytoscape node exploration wired through `VisualizationManager._on_viz_ui_event`.
 
 ---
 
-# OCTOPUS v1.71 — Overhaul Changelog & Performance Log
+# VISION v1.71 — Overhaul Changelog & Performance Log
 
 ## Phase 1 Baseline Audit (Measured Before Modifications)
 
@@ -104,7 +107,7 @@ Baseline pytest suite: **36 passed in 18.14s**.
 1. **[P0] Core Performance Infrastructure (`core/performance_manager.py`, `core/event_bus.py`, `core/async_manager.py`) & Bottleneck Fixes**
    - Thread-safe `EventBus`, `AsyncManager` (persistent `httpx.Client` connection pool + reusable `QThreadPool` workers), `PerformanceManager` (FUI, latency, memory, CPU/GPU tracking).
    - Fix `StateStore` connection closing + SQLite WAL mode + non-blocking history writes.
-   - Defer heavy imports (`fastmcp`, `pandas`, `QWebEngineWidgets`, `NexusConsoleWindow`, `McpServerRunner`) in `octopus/app.py` and `nexus_console.py` so first visible window renders fast.
+   - Defer heavy imports (`fastmcp`, `pandas`, `QWebEngineWidgets`, `NexusConsoleWindow`, `McpServerRunner`) in `vision/app.py` and `nexus_console.py` so first visible window renders fast.
    - Remove blocking Ollama auto-probe fallback in `AgentOrchestrator.resolve_provider()` (respect explicit `provider="ollama"` while adhering to Rule 5).
    - Debounce `CommanderWindow` resize/hover opacity updates; reduce `JarvisSystemStatsHud` idle repaint/GPU-poll overhead; conditionally load vendor JS in `viz_shell.html`.
 2. **[P0] Smart Context Management (`core/context_manager.py`) & Intent Routing (`core/intent_router.py`)**
@@ -146,7 +149,7 @@ Baseline pytest suite: **36 passed in 18.14s**.
 ---
 
 ## Modifications Log
-- **Core Infrastructure (`octopus/core/`)**:
+- **Core Infrastructure (`vision/core/`)**:
   - Added `event_bus.py`: thread-safe cross-thread `EventBus` using Qt `QueuedConnection` for progressive streaming events.
   - Added `async_manager.py`: bounded reusable `QThreadPool` + persistent connection-pooled `httpx.Client` (`AsyncManager`).
   - Added `performance_manager.py`: tracks startup milestones, per-query submission/intent/FUI/render/completion latencies, cache hits, and RSS memory (`PerformanceManager`).
@@ -156,16 +159,16 @@ Baseline pytest suite: **36 passed in 18.14s**.
   - Upgraded `agent_orchestrator.py`: added progressive streaming (Gemini SSE, OpenAI SSE, optional Google Antigravity SDK with observable tool hooks preserving existing auth), parallel web search, local system-monitoring fast path, request cancellation/retry/continue, and removed automatic Ollama probe fallback from `auto` mode.
   - Fixed `storage.py`: ensured `sqlite3` connections always close cleanly via `contextlib.closing` + enabled SQLite WAL mode.
   - Updated `models.py` (`antigravity` provider option) and `workspace_manager.py` (lazy `ensure_console_window()` + subsystem references).
-- **Bootstrap & MCP (`octopus/app.py`, `octopus/mcp_server/server.py`, `octopus/bridge/qt_bridge.py`)**:
+- **Bootstrap & MCP (`vision/app.py`, `vision/mcp_server/server.py`, `vision/bridge/qt_bridge.py`)**:
   - Deferred heavy imports (`fastmcp`, `uvicorn`, `pandas`, `QWebEngineWidgets`, `NexusConsoleWindow`) using PEP 562 lazy module exports and on-demand `NexusConsoleWindow` instantiation.
   - Displayed `JarvisStartupHud` before loading background servers; added non-blocking `McpServerRunner.start(wait=False)` option; added log ring buffer on `GuiCommandBridge` for lazy Console replay.
-- **Presentation, Components & 9 Specialized HUDs (`octopus/presentation/`, `octopus/components/`, `octopus/hud/`, `octopus/animations/`, `octopus/monitoring/`)**:
+- **Presentation, Components & 9 Specialized HUDs (`vision/presentation/`, `vision/components/`, `vision/hud/`, `vision/animations/`, `vision/monitoring/`)**:
   - Added `DataValidator`, `VisualizationRegistry`, `InformationPresentationEngine`, and `HUDPresentationRouter`.
   - Added `AnimationManager` honoring `animations_enabled`, `low_gpu_mode`, and `offscreen` tests.
   - Added native PySide6 components: `MetricCardWidget`, `NativeChartWidget` (`QPainter` bar/line/pie/area), `SourceCardWidget`, `ActivityTimelineWidget`, `CodePanelWidget` (`QSyntaxHighlighter`), `ArchitectureViewWidget`, and `DiffPanelWidget` (with Approve/Reject gate).
   - Added `BaseHoloHud` + 9 specialized HUDs (`CommandHud`, `ResearchHud`, `AnalyticsHud`, `TechnicalHud`, `MonitoringHud`, `ImageHud`, `AgentActivityHud`, `NavigationHud`, `VoiceHud`) and `HudCoordinator` with live interactive controls (expand/collapse, pin, copy, retry, stop, continue, follow-up, switch HUD, filter results, toggle voice/visuals).
   - Added `SystemMonitor` and `PerformanceProfilerHud`.
-- **Voice, Visual & Existing UI Polish (`octopus/voice/`, `octopus/visual/`, `octopus/ui/`, `octopus/assets/web/`)**:
+- **Voice, Visual & Existing UI Polish (`vision/voice/`, `vision/visual/`, `vision/ui/`, `vision/assets/web/`)**:
   - Added `VoiceAppState` state machine + `EventBus` synchronization to `VoiceController`.
   - Updated `ImageSearchClient` and `ImageLoader` to reuse pooled `httpx.Client` and search image sources concurrently.
   - Debounced `CommanderWindow` resize/hover opacity updates and added Profiler HUD / Cancel actions.
@@ -178,19 +181,19 @@ Baseline pytest suite: **36 passed in 18.14s**.
 
 ## Real-Time Agent Intelligence, Intent & Context Visualization System
 
-- **Real-Time Agent Intelligence Engine (`octopus/core/agent_intelligence.py`)**:
+- **Real-Time Agent Intelligence Engine (`vision/core/agent_intelligence.py`)**:
   - Added `AgentEventEnvelope`, `AgentIntentRecord`, `ExecutionPlanStep`, `ContextItemRecord`, `ToolActivityRecord`, `AgentFindingRecord`, `TerminalLogEntry`, and `AgentTaskState` Pydantic v2 models.
   - Added `AgentIntelligenceEngine` providing task/session isolation, duplicate `event_id` protection, out-of-order/late sequence handling, automatic secret redaction, in-place tool call correlation by `call_id`, evidence-enforced finding verification states (`VERIFIED`, `PRELIMINARY`, `UNVERIFIED`, `DISPUTED`, `FAILED_TO_VERIFY`), real execution terminal logs, and directional neural orchestration graph construction.
-- **FastMCP Activity Reporting & Inspection Tools (`octopus/mcp_server/tools.py`, `octopus/app.py`)**:
+- **FastMCP Activity Reporting & Inspection Tools (`vision/mcp_server/tools.py`, `vision/app.py`)**:
   - Added 12 MCP tools: `publish_agent_intent`, `publish_execution_plan`, `publish_context_selected`, `publish_context_updated`, `publish_tool_activity`, `publish_agent_finding`, `publish_agent_progress`, `publish_agent_error`, `publish_agent_completion`, `get_agent_activity_state`, `get_agent_context_state`, `get_agent_execution_plan`.
   - Updated `AUTONOMOUS_AGENT_INSTRUCTIONS` to report real intent, plans, context, tool runs, and evidence-backed findings without fabricating progress or exposing private reasoning.
-- **Specialized Intelligence HUDs & AgentOps Console (`octopus/hud/`, `octopus/ui/nexus_console.py`)**:
+- **Specialized Intelligence HUDs & AgentOps Console (`vision/hud/`, `vision/ui/nexus_console.py`)**:
   - Added `AgentIntentHud`, `ExecutionPlanHud`, `ContextExplorerHud`, `AgentNeuralGraphHud` (interactive pan/zoom/node-inspect/animated active nodes), `LiveAgentTerminalHud`, and `AgentPerformanceHud`.
   - Added `07 AgentOps Live` 3-column cockpit and `06F // INFORMATION PREFERENCES & MODES` (`Focus`, `Balanced`, `Developer` + 15 persisted toggles) to `NexusConsoleWindow`.
-- **Information Preference & Smart Routing (`octopus/presentation/preference_engine.py`, `octopus/presentation/hud_router.py`, `octopus/hud/hud_coordinator.py`)**:
+- **Information Preference & Smart Routing (`vision/presentation/preference_engine.py`, `vision/presentation/hud_router.py`, `vision/hud/hud_coordinator.py`)**:
   - Added `InformationPreferenceEngine` classifying information items as `ESSENTIAL`, `RELEVANT`, or `OPTIONAL` with explicit user-request priority overrides.
   - Integrated `AgentIntelligenceEngine` + `InformationPreferenceEngine` into `HUDPresentationRouter` and `HudCoordinator`.
-- **UI & HUD Interaction Upgrades (`octopus/ui/system_stats_hud.py`, `octopus/viz/viz_window.py`, `octopus/hud/base_hud.py`)**:
+- **UI & HUD Interaction Upgrades (`vision/ui/system_stats_hud.py`, `vision/viz/viz_window.py`, `vision/hud/base_hud.py`)**:
   - Relocated `JarvisSystemStatsHud` to top-right with interactive CPU/RAM/GPU/DSK orbital pods, rim micro-controls, and context menu.
   - Added 8-edge/corner resize, maximize/restore, opacity scroll/cycle, copy content, and JS `ui_event` handling across WebEngine and native HUDs.
 

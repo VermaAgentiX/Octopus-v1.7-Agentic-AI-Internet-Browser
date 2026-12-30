@@ -87,7 +87,7 @@ class Ui_history(object):
 
     def retranslateUi(self, history):
         history.setWindowTitle(QCoreApplication.translate("history", u"Form", None))
-        self.label_6.setText(QCoreApplication.translate("history", u"Octopus WorkSpace v1.59", None))
+        self.label_6.setText(QCoreApplication.translate("history", u"VISION WorkSpace v1.59", None))
         self.pushButton.setText(QCoreApplication.translate("history", u"Clear History", None))
 
         __sortingEnabled = self.listwidget_histories.isSortingEnabled()

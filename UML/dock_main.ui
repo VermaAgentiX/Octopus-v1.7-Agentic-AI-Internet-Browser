@@ -87,7 +87,7 @@
     <string/>
    </property>
    <property name="pixmap">
-    <pixmap>../Octopus v1.3/images/wall2.jpg</pixmap>
+    <pixmap>../VISION v1.3/images/wall2.jpg</pixmap>
    </property>
    <property name="scaledContents">
     <bool>true</bool>

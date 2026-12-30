@@ -1,4 +1,4 @@
-# OCTOPUS v1.72 — Agent & Developer Context (`CONTEXT.md`)
+# VISION v1.72 — Visual Interface System for Information Orchestration Nexus (`CONTEXT.md`)
 
 > **Read this file first.** It gives any AI coding agent or developer complete architectural, module, MCP, UI, visual, voice, and testing context without needing to scan the repository.
 
@@ -6,26 +6,26 @@
 
 ## What Changed in v1.72 / Neural Command Center & Browser HUD Upgrade (Handoff Summary)
 
-- **Native Antigravity CLI (`agy`) Integration (`octopus/providers/antigravity/`, `octopus/ui/widgets/`, `commander_window.py`, `agent_orchestrator.py`, `models.py`, `settings_page.py`, `app.py`)**:
-  - Added `octopus/providers/antigravity/` (`cli_manager.py`, `auth_manager.py`, `model_manager.py`, `streaming.py`, `agent_controller.py`) supporting automatic Windows/`PATH` `agy` detection, `agy login --status` / browser `agy login` / `agy logout`, dynamic `agy models` discovery with medium-model default & graceful fallback, verified `agy --output-format stream-json` NDJSON streaming, structured tool-event separation, permission-error guidance (without `--dangerously-skip-permissions`), cancellation, and `--conversation <id>` continuity.
+- **Native Antigravity CLI (`agy`) Integration (`vision/providers/antigravity/`, `vision/ui/widgets/`, `commander_window.py`, `agent_orchestrator.py`, `models.py`, `settings_page.py`, `app.py`)**:
+  - Added `vision/providers/antigravity/` (`cli_manager.py`, `auth_manager.py`, `model_manager.py`, `streaming.py`, `agent_controller.py`) supporting automatic Windows/`PATH` `agy` detection, `agy login --status` / browser `agy login` / `agy logout`, dynamic `agy models` discovery with medium-model default & graceful fallback, verified `agy --output-format stream-json` NDJSON streaming, structured tool-event separation, permission-error guidance (without `--dangerously-skip-permissions`), cancellation, and `--conversation <id>` continuity.
   - Integrated `BottomSearchBarWidget` into `CommanderWindow` (provider + model comboboxes, `Connect Antigravity` / `Disconnect` / account identity, `Ready`/`Thinking`/`Executing Tools`/`Completed`/`Failed`/`Cancelled` status, tool activity list, error banner, and collapsible/expandable streaming Markdown output drawer) and `AntigravitySettingsWidget` into `HudSettingsPage`.
-  - Extended `AgentSettings` with `antigravity_model`, `antigravity_conversation_id`, and `antigravity_timeout_sec`; wired `AgentOrchestrator` to skip redundant `auto_project_hud` overlays when `agy` directly invokes Octopus visualization MCP tools.
+  - Extended `AgentSettings` with `antigravity_model`, `antigravity_conversation_id`, and `antigravity_timeout_sec`; wired `AgentOrchestrator` to skip redundant `auto_project_hud` overlays when `agy` directly invokes VISION visualization MCP tools.
   - Added `tests/test_antigravity_cli_integration.py` (7 tests covering all CLI, auth, model, streaming, MCP tool, error, cancellation, and UI flows).
 - **Source-Aware Visual Intelligence & First-Class Browser HUD (`models.py`, `viz_manager.py`, `workspace_manager.py`, `browser_window.py`, `viz_window.py`, `core.js`, `hud/`, `mcp_server/tools.py`, `agent_orchestrator.py`, `contextual_knowledge.py`)**:
   - Enriched `SourceLink` and added `sources` + item-level `source_url` across all relevant HUD payloads (`validate_viz_payload` normalizes/deduplicates `sources` across all supported `VizType`s).
-  - Clicking any source reference in WebEngine HUDs (`core.js` `OctopusViz.openSourceUrl` / `_VizWebPage`) or Native HUDs (`BaseHoloHud.source_clicked`, `SourceCardWidget`, `SourceAttributionWidget`, `HudCoordinator`) routes to `VisualizationManager.open_source_in_browser(...)`, opening the exact URL inside Octopus's existing unfrozen Multi-Search `BrowserWindow` (or creating/reusing `multisearch-browser`).
+  - Clicking any source reference in WebEngine HUDs (`core.js` `VisionViz.openSourceUrl` / `_VizWebPage`) or Native HUDs (`BaseHoloHud.source_clicked`, `SourceCardWidget`, `SourceAttributionWidget`, `HudCoordinator`) routes to `VisualizationManager.open_source_in_browser(...)`, opening the exact URL inside VISION's existing unfrozen Multi-Search `BrowserWindow` (or creating/reusing `multisearch-browser`).
   - Added 4 FastMCP Browser HUD tools (`open_source_in_browser`, `control_browser_hud`, `launch_multi_search`, `get_browser_state`, bringing total to **91 tools**) and propagated retrieved `sources` through `AgentOrchestrator` and `ContextualKnowledgeEngine`.
   - Added `tests/test_source_aware_browser_hud.py` (**73 tests** passing across `tests/`).
-- **Neural Command Center Console Redesign (`octopus/ui/nexus_console.py`, `console_shell.py`, `command_palette.py`, `console_components.py`, `console_pages/`, `theme.py`, `icons.py`)**:
+- **Neural Command Center Console Redesign (`vision/ui/nexus_console.py`, `console_shell.py`, `command_palette.py`, `console_components.py`, `console_pages/`, `theme.py`, `icons.py`)**:
   - Replaced the 2,990-line monolithic console with a modular shell (`NavigationSidebar`, `GlobalCommandBar`, `ActivityDrawer`, `Ctrl+K` `CommandPaletteDialog`), centralized design tokens/QSS (`ThemeSpec` in `theme.py`), reusable component library (`console_components.py`), and 8 purpose-built pages (`overview_page.py`, `visualizations_page.py`, `multisearch_page.py`, `research_page.py`, `agentops_page.py`, `mcp_page.py`, `system_monitor_page.py`, `settings_page.py`).
-  - Added `get_search_history_records` and `delete_search_history_item` to `StateStore` (`octopus/core/storage.py`) and persisted sidebar collapse & activity drawer open/width state.
-- **J.A.R.V.I.S. Holographic Browser HUD & Multi-Webpage Tool (`octopus/ui/browser_window.py`, `viz/viz_window.py`, `core/viz_manager.py`, `core/layout_engine.py`, `mcp_server/tools.py`, `app.py`)**:
+  - Added `get_search_history_records` and `delete_search_history_item` to `StateStore` (`vision/core/storage.py`) and persisted sidebar collapse & activity drawer open/width state.
+- **J.A.R.V.I.S. Holographic Browser HUD & Multi-Webpage Tool (`vision/ui/browser_window.py`, `viz/viz_window.py`, `core/viz_manager.py`, `core/layout_engine.py`, `mcp_server/tools.py`, `app.py`)**:
   - Upgraded `BrowserWindow` (used by Multi-Search and `show_webpage` / `show_webpages`) to a frameless translucent J.A.R.V.I.S. HUD using `_HoloGlassCanvas(viz_type="webpage")` with chamfered corners, hover illumination, scanline sweep, drag/8-edge resize, opacity cycling, collapse/pin/maximize/close controls, and live `HudSettings` sync.
   - Added `show_webpages` FastMCP tool (`viz.show_webpages` bridge handler, `VisualizationManager.show_webpages`) so agents can project and tile multiple live Browser HUDs in a single call.
-- **Contextual Intelligence & Autonomous Knowledge Exploration Engine (`octopus/core/contextual_knowledge.py`)**:
+- **Contextual Intelligence & Autonomous Knowledge Exploration Engine (`vision/core/contextual_knowledge.py`)**:
   - Added `ContextualKnowledgeEngine`, `KnowledgeDomainClassifier` (19 domains), `KnowledgeCoveragePlanner`, `KnowledgeDependencyResolver`, `KnowledgePriorityScorer` (delegating to `InformationPreferenceEngine`), `KnowledgeRelationshipBuilder`, and `KnowledgeBriefingGenerator` (6-layer briefing + non-redundant multi-HUD spatial `hud_plan` + 3-level progressive disclosure).
-  - Upgraded `IntentRouter` (`octopus/core/intent_router.py`) with `learning_intent`, `needs_knowledge_briefing`, and `subject` extraction so broad exploratory queries (`"What is a DC motor?"`, `"What is a tree?"`, `"Teach me..."`) trigger multi-HUD knowledge briefings while focused/calculation/code/visual queries stay concise.
-  - Added 5 FastMCP tools (`plan_contextual_knowledge`, `get_knowledge_briefing`, `expand_knowledge_dimension`, `explore_related_concept`, `get_knowledge_coverage`) and `knowledge.*` bridge handlers (`octopus/mcp_server/tools.py`, `octopus/app.py`), upgraded `AUTONOMOUS_AGENT_INSTRUCTIONS`, `octopus://presentation-capabilities`, and `autonomous_presentation_guide`.
+  - Upgraded `IntentRouter` (`vision/core/intent_router.py`) with `learning_intent`, `needs_knowledge_briefing`, and `subject` extraction so broad exploratory queries (`"What is a DC motor?"`, `"What is a tree?"`, `"Teach me..."`) trigger multi-HUD knowledge briefings while focused/calculation/code/visual queries stay concise.
+  - Added 5 FastMCP tools (`plan_contextual_knowledge`, `get_knowledge_briefing`, `expand_knowledge_dimension`, `explore_related_concept`, `get_knowledge_coverage`) and `knowledge.*` bridge handlers (`vision/mcp_server/tools.py`, `vision/app.py`), upgraded `AUTONOMOUS_AGENT_INSTRUCTIONS`, `vision://presentation-capabilities`, and `autonomous_presentation_guide`.
   - Upgraded `information.js` (L1/L2/L3 progressive depth toggle, density-aware reveal, clickable dimension `OPEN HUD ↗`, and next-question exploration), `knowledge_graph.js` (intelligent hierarchical/radial/clustered/force layout engine, measured wrapped node cards, AABB bounding-box label-collision solver, 3-level semantic cluster expansion/collapse, edge bundling & relation styling, full-graph search, node isolation, debounced `ResizeObserver`, and node inspector actions), `VisualizationManager._on_viz_ui_event`, and `AgentOrchestrator`.
   - Added 6 Knowledge Graph MCP tools (`expand_knowledge_cluster`, `collapse_knowledge_cluster`, `focus_knowledge_node`, `search_knowledge_nodes`, `filter_knowledge_graph`, `get_knowledge_graph_state`) and enriched `GraphNode` / `GraphEdge` / `KnowledgeGraphPayload` schemas (`models.py`).
 - **Developer Mode Default & Migration**: `InformationPreferences.presentation_mode` now defaults to `"developer"` (`models.py`), `NexusConsoleWindow` reflects Developer Mode on startup, and `StateStore.load_info_preferences()` migrates existing v1.71 databases (`info_preferences_migration_version = 2`) while preserving user toggles (`animations_enabled`, `auto_arrange_spatial`, etc.) and subsequent switches to `focus` or `balanced`.
@@ -33,9 +33,9 @@
   - **Agent Intelligence (7)**: `agent_intent`, `execution_plan`, `agent_activity`, `context_explorer`, `agent_neural_graph`, `terminal`, `agent_performance`.
   - **Developer & Engineering (7)**: `api_explorer`, `database_explorer`, `file_explorer`, `code_diff`, `debugger`, `architecture_map`, `network_monitor`.
   - **Data & Information (6)**: `data_table`, `geospatial_map`, `workflow_simulator`, `document_viewer`, `media_inspector`, `decision_matrix`.
-  - All 20 have Pydantic schemas with automatic secret/credential redaction (`models.py`), `VisualizationRegistry` descriptors, `DataValidator` & `InformationPresentationEngine` support, `HUDPresentationRouter` routing, and interactive JS renderers in `octopus/assets/web/renderers/`.
+  - All 20 have Pydantic schemas with automatic secret/credential redaction (`models.py`), `VisualizationRegistry` descriptors, `DataValidator` & `InformationPresentationEngine` support, `HUDPresentationRouter` routing, and interactive JS renderers in `vision/assets/web/renderers/`.
 - **Mechanical Hover Expansion & Adaptive Density (`COMPACT → EXPANDED → MAXIMIZED`)**:
-  - Implemented across both `VisualizationWindow` (`viz/viz_window.py`) and `BaseHoloHud` / `ResearchHud` (`hud/base_hud.py`, `hud/research_hud.py`) plus `OctopusViz.setDensity(...)` (`core.js`, `hud.css`).
+  - Implemented across both `VisualizationWindow` (`viz/viz_window.py`) and `BaseHoloHud` / `ResearchHud` (`hud/base_hud.py`, `hud/research_hud.py`) plus `VisionViz.setDensity(...)` (`core.js`, `hud.css`).
   - `LayoutEngine.compute_hover_expansion_rect(...)` avoids overlapping pinned/priority sibling HUDs via `peer_rects_provider`.
   - Includes `280ms` hover-exit delay, `_is_interaction_locked()` (blocks collapse while dragging, resizing, in menus, or focused inputs), `_is_hover_animating` re-entrancy guard, and `low_gpu_mode` bypass.
 - **FastMCP Integration (91 Tools Total)**:
@@ -51,11 +51,11 @@
 
 ## 1. Project Overview & Tech Stack
 
-**Octopus** is a **J.A.R.V.I.S.-style Agentic Spatial Visual Intelligence & Multi-Search Desktop Platform** for Windows.
+**VISION** is a **J.A.R.V.I.S.-style Agentic Spatial Visual Intelligence & Multi-Search Desktop Platform** for Windows.
 
 - **GUI & Web Rendering**: `PySide6` (`>=6.7.1`) + `Qt WebEngine` + `QWebChannel` + `QtMultimedia`
 - **Agent Protocol**: `fastmcp` (`>=2.0.0`, Streamable HTTP + optional stdio proxy) + `uvicorn` + `httpx`
-- **Validation & Persistence**: `pydantic` (`>=2.7.0`) v2 + `sqlite3` (`octopus_state.db`) + legacy CSV/JSON adapters
+- **Validation & Persistence**: `pydantic` (`>=2.7.0`) v2 + `sqlite3` (`vision_state.db`) + legacy CSV/JSON adapters
 - **Voice Intelligence**: `edge-tts` (`>=7.0.0`, bilingual English + Hindi neural voices), `SpeechRecognition`
 - **Visual Libraries (Bundled Offline)**: `plotly.min.js`, `mermaid.min.js`, `cytoscape.min.js`, `highlight.min.js`, `marked.min.js`, `purify.min.js`, `qwebchannel.js`
 - **Tests**: `pytest` (`>=8.0.0`) — **73 tests** in `tests/` (including `test_v172_overhaul.py`, `test_console_redesign.py`, and `test_source_aware_browser_hud.py`)
@@ -66,15 +66,15 @@
 
 | Entry / Flag | Behavior | File |
 |---|---|---|
-| `python main.py` (default) | Shows `JarvisStartupHud` (`420×420` animated circular splash + startup Edge TTS greeting), then closes splash and reveals bottom floating `CommanderWindow` + top-left `JarvisSystemStatsHud` (`228×228`). `NexusConsoleWindow` is instantiated **hidden** and opens on demand via the Console icon. | `main.py`, `octopus/app.py` |
-| `--hud` | Launches directly into floating `CommanderWindow` without splash. | `octopus/app.py` |
-| `--console` | Launches directly into visible `NexusConsoleWindow`. | `octopus/app.py` |
-| `--legacy` | Launches legacy `IntroWindow`. | `octopus/app.py` |
-| `python octopus_mcp_stdio.py` | Optional stdio-to-HTTP FastMCP proxy forwarding to `OCTOPUS_MCP_URL` (default `http://127.0.0.1:8765/mcp`). | `octopus_mcp_stdio.py` |
+| `python main.py` (default) | Shows `JarvisStartupHud` (`420×420` animated circular splash + startup Edge TTS greeting), then closes splash and reveals bottom floating `CommanderWindow` + top-left `JarvisSystemStatsHud` (`228×228`). `NexusConsoleWindow` is instantiated **hidden** and opens on demand via the Console icon. | `main.py`, `vision/app.py` |
+| `--hud` | Launches directly into floating `CommanderWindow` without splash. | `vision/app.py` |
+| `--console` | Launches directly into visible `NexusConsoleWindow`. | `vision/app.py` |
+| `--legacy` | Launches legacy `IntroWindow`. | `vision/app.py` |
+| `python vision_mcp_stdio.py` | Optional stdio-to-HTTP FastMCP proxy forwarding to `VISION_MCP_URL` (default `http://127.0.0.1:8765/mcp`). | `vision_mcp_stdio.py` |
 
-### Default Network Ports & Env Overrides (`octopus/config.py`)
-- **FastMCP HTTP Server**: `127.0.0.1:8765/mcp` (`OCTOPUS_MCP_HOST`, `OCTOPUS_MCP_PORT`, `OCTOPUS_MCP_TOKEN`, `OCTOPUS_CMD_TIMEOUT=15.0`)
-- **Local Static Web Assets**: `127.0.0.1:8766` (`OCTOPUS_WEB_PORT`, falls back to ephemeral port if occupied)
+### Default Network Ports & Env Overrides (`vision/config.py`)
+- **FastMCP HTTP Server**: `127.0.0.1:8765/mcp` (`VISION_MCP_HOST`, `VISION_MCP_PORT`, `VISION_MCP_TOKEN`, `VISION_CMD_TIMEOUT=15.0`)
+- **Local Static Web Assets**: `127.0.0.1:8766` (`VISION_WEB_PORT`, falls back to ephemeral port if occupied)
 
 ---
 
@@ -92,7 +92,7 @@ GuiCommandBridge (Qt QueuedConnection + concurrent.futures.Future)
    ▼
 VisualizationManager / AgentOrchestrator / VoiceController / VisualEngine
    ├──► LayoutEngine (9 spatial zones + grid/columns/rows/cascade)
-   ├──► StateStore (SQLite octopus_state.db)
+   ├──► StateStore (SQLite vision_state.db)
    └──► VisualizationWindow (Frameless translucent QMainWindow + QWebEngineView)
            └──► QWebChannel <-> LocalWebAssetServer (:8766) <-> viz_shell.html + JS renderers
 ```
@@ -107,37 +107,37 @@ VisualizationManager / AgentOrchestrator / VoiceController / VisualEngine
 
 ## 4. Complete Module Map
 
-### `octopus/core/` — Engine, Schemas, Persistence, Layout
+### `vision/core/` — Engine, Schemas, Persistence, Layout
 - `models.py`: Pydantic v2 contracts for all **33 `VizType`s** (`ALL_VIZ_TYPES`), `DensityState` (`compact`/`expanded`/`maximized`), `InformationPreferences` (`presentation_mode="developer"` default), `WindowGeometry`, `PresentVisualizationRequest`, `HudSettings` (`glass_opacity=0.58`), `VoiceSettings`, `VisualSettings`, `AgentSettings`, `CircularScannerPayload` (includes optional `auto_close_ms`), `CustomHudPayload` security validator, and secret redaction for developer/DB/terminal/API payloads.
 - `viz_manager.py`: Persistent HUD lifecycle (`create_or_replace`, `update_visualization`, `set_density_state`, `filter_visualization`, `update_section`, `switch_viz_type`, `present_visualization`, `minimize_all`, `close_visualization`, `arrange_workspace`) and sibling rect provider for hover collision avoidance.
 - `layout_engine.py`: Resolves pixel, percentage, 9-zone spatial coordinates, and `compute_hover_expansion_rect(...)` collision-avoiding hover geometry within screen `availableGeometry()` minus `commander_reserved_height=90`.
 - `workspace_manager.py`: Central runtime registry holding references to `console_window`, `commander_window`, `system_stats_hud`, `voice_controller`, `visual_engine`, `agent_orchestrator`, `primary_browsers`, `extra_browsers`, and `settings`.
-- `storage.py`: `StateStore` managing SQLite (`octopus_state.db`: `visualizations`, `search_history`, `bookmarks`, `app_settings` + `INFO_PREFS_MIGRATION_VERSION=2` migration) plus legacy `layouts.json`, `data_url.json`, and `searches_list.csv`.
-- `agent_orchestrator.py`: `AgentOrchestrator` powering direct questions from the `CommanderWindow` searchbar (and `ask_octopus_agent` MCP tool). Resolves backend in order: explicit `AgentSettings.provider` (`gemini`, `openai`, `ollama`, `mcp_only`) or `auto` (checks `GEMINI_API_KEY` / `GOOGLE_API_KEY`, `OPENAI_API_KEY`, local Ollama at `127.0.0.1:11434/api/tags`, else queues into thread-safe `pending_requests` for MCP pickup). Parses structured JSON HUD plans and dispatches `viz.present` + `voice.task_complete`.
+- `storage.py`: `StateStore` managing SQLite (`vision_state.db`: `visualizations`, `search_history`, `bookmarks`, `app_settings` + `INFO_PREFS_MIGRATION_VERSION=2` migration) plus legacy `layouts.json`, `data_url.json`, and `searches_list.csv`.
+- `agent_orchestrator.py`: `AgentOrchestrator` powering direct questions from the `CommanderWindow` searchbar (and `ask_vision_agent` MCP tool). Resolves backend in order: explicit `AgentSettings.provider` (`gemini`, `openai`, `ollama`, `mcp_only`) or `auto` (checks `GEMINI_API_KEY` / `GOOGLE_API_KEY`, `OPENAI_API_KEY`, local Ollama at `127.0.0.1:11434/api/tags`, else queues into thread-safe `pending_requests` for MCP pickup). Parses structured JSON HUD plans and dispatches `viz.present` + `voice.task_complete`.
 
-### `octopus/providers/antigravity/` — Native Antigravity CLI (`agy`) Backend
+### `vision/providers/antigravity/` — Native Antigravity CLI (`agy`) Backend
 - `cli_manager.py`: Locates `agy` across `PATH` and Windows install directories; executes non-shell argument lists with separated `stdout`/`stderr` and `CREATE_NO_WINDOW`.
 - `auth_manager.py`: Browser OAuth via `agy login`, status verification via `agy login --status`, account extraction, and `agy logout`.
 - `model_manager.py`: Dynamic model discovery via `agy models`, model ID validation, medium-model defaults, and fallback handling.
 - `streaming.py`: Verified NDJSON parser for `agy --output-format stream-json` (`init`, `step_update`, `result`) and tool permission guidance.
-- `agent_controller.py`: Non-blocking streaming execution, cancellation, `--conversation` session continuity, and Octopus MCP viz tool tracking.
+- `agent_controller.py`: Non-blocking streaming execution, cancellation, `--conversation` session continuity, and VISION MCP viz tool tracking.
 
-### `octopus/bridge/` & `octopus/mcp_server/` — Cross-Thread & FastMCP
+### `vision/bridge/` & `vision/mcp_server/` — Cross-Thread & FastMCP
 - `bridge/qt_bridge.py`: `GuiCommandBridge` (`dispatch_sync`, `dispatch_async`, signal tracking for MCP call telemetry).
 - `mcp_server/server.py`: `McpServerRunner` hosting `FastMCP` via `uvicorn` on a daemon thread.
-- `mcp_server/tools.py`: Registers **75 MCP tools**, **1 resource** (`octopus://presentation-capabilities`), and **1 prompt** (`autonomous_presentation_guide`):
+- `mcp_server/tools.py`: Registers **75 MCP tools**, **1 resource** (`vision://presentation-capabilities`), and **1 prompt** (`autonomous_presentation_guide`):
   - **Orchestrator & Capabilities (2)**: `present_visualization`, `get_presentation_capabilities`
   - **Core Projections (13)**: `show_information`, `show_circular_scanner`, `show_dashboard`, `show_chart`, `show_comparison`, `show_diagram`, `show_knowledge_graph`, `show_timeline`, `show_code`, `show_image_gallery`, `show_webpage`, `show_research`, `show_custom_hud`
   - **Agent Intelligence Projections (7)**: `show_agent_intent`, `show_execution_plan`, `show_agent_activity`, `show_context_explorer`, `show_agent_neural_graph`, `show_terminal`, `show_agent_performance`
   - **Developer & Data Projections (13)**: `show_api_explorer`, `show_database_explorer`, `show_file_explorer`, `show_code_diff`, `show_debugger`, `show_architecture_map`, `show_network_monitor`, `show_data_table`, `show_geospatial_map`, `show_workflow_simulator`, `show_document_viewer`, `show_media_inspector`, `show_decision_matrix`
   - **Lifecycle, Density & Filter (12)**: `update_visualization`, `update_visualization_section`, `expand_visualization`, `collapse_visualization`, `pin_visualization`, `switch_visualization_type`, `filter_visualization`, `close_visualization`, `close_all_visualizations`, `list_visualizations`, `get_visualization_status`, `arrange_workspace`
-  - **Telemetry & Alerts (6)**: `get_application_status`, `get_octopus_status`, `get_active_windows`, `get_agent_connection_status`, `get_system_information`, `notify_user`
+  - **Telemetry & Alerts (6)**: `get_application_status`, `get_vision_status`, `get_active_windows`, `get_agent_connection_status`, `get_system_information`, `notify_user`
   - **Voice Intelligence (6)**: `report_task_start`, `report_task_progress`, `announce_task_summary`, `speak_update`, `stop_voice`, `get_voice_status`
   - **Visual Engine (2)**: `evaluate_visual_context`, `get_visual_status`
-  - **Agent Searchbar Queue (2)**: `get_pending_user_requests`, `ask_octopus_agent`
+  - **Agent Searchbar Queue (2)**: `get_pending_user_requests`, `ask_vision_agent`
   - **Agent Intelligence Reporting & Inspection (12)**: `publish_agent_intent`, `publish_execution_plan`, `publish_context_selected`, `publish_context_updated`, `publish_tool_activity`, `publish_agent_finding`, `publish_agent_progress`, `publish_agent_error`, `publish_agent_completion`, `get_agent_activity_state`, `get_agent_context_state`, `get_agent_execution_plan`
 
-### `octopus/viz/` & `octopus/assets/web/` — Holographic HUD Layer
+### `vision/viz/` & `vision/assets/web/` — Holographic HUD Layer
 - `viz/viz_window.py`:
   - `VisualizationWindow`: Chromeless translucent `QMainWindow` (`Qt.FramelessWindowHint`, `WA_TranslucentBackground`, optional `WindowTransparentForInput` click-through), hover-only micro-control strip (`_hover_bar`: drag grip, collapse, pin, maximize, close), **+15% hover area expansion** (`sqrt(1.15)` around center, clamped to screen), **`0.85` hover glass opacity** (`0.58` resting), `animated_show()` / `animated_hide()`, and `auto_close_ms` timer.
   - `_HoloGlassCanvas`: Renders **distinct architectural silhouettes per `viz_type`**:
@@ -149,7 +149,7 @@ VisualizationManager / AgentOrchestrator / VoiceController / VisualEngine
     - `code`: Matrix terminal frame with `#00FF91` left status stripe.
     - `circular_scanner`: Pure frameless SVG rings (no rectangular backing).
     - Also paints a soft, wide (`±58px`) 60 FPS sine-eased holographic scan-beam sweep (`trigger_scan`).
-- `viz/web_server.py`: `LocalWebAssetServer` serving `octopus/assets/web` on `:8766` with `Cache-Control: no-store`.
+- `viz/web_server.py`: `LocalWebAssetServer` serving `vision/assets/web` on `:8766` with `Cache-Control: no-store`.
 - `viz/channel_adapter.py`: `VizChannelAdapter` for JS ↔ Qt `QWebChannel` ready/UI events.
 - `assets/web/viz_shell.html`, `styles/hud.css`, `renderers/core.js`, and 12 renderers:
   - `hud.css`: `160px` wide slowly-gliding `.hud-scanline` (`14s`), `holoMaterialize` GPU transform reveal, `.hud-ripple` click rings, `body.hud-hovered` `0.85` darkening, `body[data-viz-type="..."]` per-type styling, `.gallery-card:hover img` `1.07x` zoom.
@@ -157,25 +157,25 @@ VisualizationManager / AgentOrchestrator / VoiceController / VisualEngine
   - `renderers/diagram.js`: Mermaid renderer with **mouse left-drag pan**, **cursor-centered scroll-wheel zoom** (`0.25x`–`5.0x`), and **double-click / `Fit` reset**.
   - `renderers/custom_hud.js`: Renders agent HTML/CSS/JS inside `<iframe sandbox="allow-scripts">` with strict CSP and zero desktop bridge access.
 
-### `octopus/visual/` — Intelligent Image Retrieval & Gallery
+### `vision/visual/` — Intelligent Image Retrieval & Gallery
 - `visual_decision.py`: `VisualDecisionEngine` — returns `should_show_images=False` for pure code/syntax questions (`list vs tuple`, `recursion`, etc.) and `should_show_images=True` for products, landmarks, people, diagrams, science, and general non-code topics.
 - `image_search.py`, `image_loader.py`, `image_cache.py`: Async image discovery, `http`/`https`-only validation, `noimageindex` robots check, canonical URL deduplication, LRU memory cache.
 - `visual_engine.py`: Coordinates decision → background `QThreadPool` search → `ImageLoader` → registered `ImageGalleryWidget`s + optional voice announcement.
 - `widgets/image_card.py`, `image_gallery.py`, `image_preview.py`, `source_attribution.py`: `ImageCardWidget` features HUD hover lock-on corner brackets, `◈ PREVIEW ↗` badge, and smooth `1.07x` thumbnail zoom; clicking opens `ImagePreviewDialog`.
 
-### `octopus/voice/` — Bilingual J.A.R.V.I.S. Voice Engine
+### `vision/voice/` — Bilingual J.A.R.V.I.S. Voice Engine
 - `tts_engine.py`: `EdgeTTSEngine` (`edge_tts` synthesis on `QThread` + `QMediaPlayer` playback, Windows-safe temp MP3 cleanup). Default EN voice: `en-US-GuyNeural`; HI voice: `hi-IN-MadhurNeural` / `hi-IN-SwaraNeural`.
 - `speech_preparer.py`: Strips `<think>`/CoT, code blocks, markdown, URLs, and `[viz-...]` tags; detects English vs. Hindi/Hinglish (`detect_speech_language`).
 - `speech_queue.py`: Priority queue (`LOW`, `MEDIUM`, `HIGH`, `FINAL`) with deduplication.
 - `voice_controller.py`: `VoiceController` syncing HUD/MCP/task lifecycle events with `EdgeTTSEngine` and emitting `speaking_state_changed(bool, str)`.
 
-### `octopus/ui/` — Desktop Windows & Theme
+### `vision/ui/` — Desktop Windows & Theme
 - `jarvis_startup_hud.py`:
   - `JarvisStartupHud` (`420×420`): Animated circular splash with 36-bar voice-reactive radial equalizer synced to startup speech; emits `finished` to reveal `CommanderWindow` + `JarvisSystemStatsHud`.
   - `JarvisVoiceHud` (`176×176`): Compact bottom-right circular HUD (`WA_ShowWithoutActivating`) that fades in whenever `VoiceController` speaks (suppressed during startup splash) and hides `450ms` after speech ends.
 - `system_stats_hud.py`: `JarvisSystemStatsHud` (`228×228`) anchored top-right, draggable, interactive CPU/RAM/GPU/DSK orbital pods, polling live **CPU %** (`GetSystemTimes`), **RAM % & GB** (`GlobalMemoryStatusEx`), **GPU % & °C** (`nvidia-smi` async with `CREATE_NO_WINDOW`), and **Disk %** (`shutil.disk_usage`).
-- `commander_window.py`: Bottom floating searchbar dock embedding `BottomSearchBarWidget` (`octopus/ui/widgets/bottom_searchbar.py`) for Antigravity/provider/model selection, browser OAuth auth status, live streaming & tool activity drawer, plus `icons.py` vector icon buttons (`spark` Ask AI, `mic`, `globe` Web, `compass` Explore, `grid` Tile, `console`, `mute` Silence, `hide`). Pressing `Enter` calls `ask_agent()`.
-- `widgets/antigravity_settings.py`: Console Settings card embedded in `octopus/ui/console_pages/settings_page.py` for Antigravity CLI auth, model selection, timeout, and conversation reset.
+- `commander_window.py`: Bottom floating searchbar dock embedding `BottomSearchBarWidget` (`vision/ui/widgets/bottom_searchbar.py`) for Antigravity/provider/model selection, browser OAuth auth status, live streaming & tool activity drawer, plus `icons.py` vector icon buttons (`spark` Ask AI, `mic`, `globe` Web, `compass` Explore, `grid` Tile, `console`, `mute` Silence, `hide`). Pressing `Enter` calls `ask_agent()`.
+- `widgets/antigravity_settings.py`: Console Settings card embedded in `vision/ui/console_pages/settings_page.py` for Antigravity CLI auth, model selection, timeout, and conversation reset.
 - `nexus_console.py`: Futuristic `NexusConsoleWindow` with `_HoloBlueprintBackdrop`, live 60 FPS `_HoloConsoleCoreWidget` in the Command Deck hero, 7 workspace tabs (including `06 System && HUD` with `06E // J.A.R.V.I.S. AI AGENT ENGINE` & `06F // INFORMATION PREFERENCES & MODES`, and `07 AgentOps Live` 3-column cockpit), and filterable live stream dock. **Opening the Console automatically hides active floating HUDs & `JarvisSystemStatsHud`; closing (`×`) or minimizing restores them** (and hides rather than destroying Console when `CommanderWindow` is active).
 - `icons.py`: Pure `QPainter` vector HUD icon generator (`make_hud_icon`).
 - `theme.py`: `THEMES` (`jarvis_hud` default, `obsidian_neural`, `cyber_cyan`, `crimson_kernel`, `amber_breaker`) + `build_nexus_stylesheet()`.
@@ -187,15 +187,15 @@ VisualizationManager / AgentOrchestrator / VoiceController / VisualEngine
 
 ## 5. Development & Testing Commands (Windows PowerShell)
 
-Use the project virtualenv Python (example path: `C:\Projects\Octopus v1.71\.venv\Scripts\python.exe`):
+Use the project virtualenv Python (example path: `C:\Projects\VISION v1.71\.venv\Scripts\python.exe`):
 
 ```powershell
 # Run the application (Circular Startup HUD -> Bottom Floating Searchbar + Top-Left Telemetry)
-& "C:\Projects\Octopus v1.71\.venv\Scripts\python.exe" main.py
+& "C:\Projects\VISION v1.71\.venv\Scripts\python.exe" main.py
 
 - **Run full pytest suite (55 tests; uses `QT_QPA_PLATFORM=offscreen` via `tests/conftest.py`)**
 ```powershell
-& "C:\Projects\Octopus v1.71\.venv\Scripts\python.exe" -m pytest -v tests/
+& "C:\Projects\VISION v1.71\.venv\Scripts\python.exe" -m pytest -v tests/
 ```
 
 ### Test Suite Coverage (`tests/`)

@@ -1,4 +1,4 @@
-"""Comprehensive functional, layout, and persistence tests for the redesigned Octopus Neural Command Center."""
+"""Comprehensive functional, layout, and persistence tests for the redesigned VISION Neural Command Center."""
 
 from __future__ import annotations
 
@@ -8,18 +8,18 @@ from pathlib import Path
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import QApplication
 
-from octopus.bridge.qt_bridge import GuiCommandBridge
-from octopus.config import OctopusConfig
-from octopus.core.agent_intelligence import AgentIntelligenceEngine
-from octopus.core.event_bus import EventBus
-from octopus.core.layout_engine import LayoutEngine
-from octopus.core.models import InformationPreferences
-from octopus.core.storage import StateStore
-from octopus.core.viz_manager import VisualizationManager
-from octopus.core.workspace_manager import WorkspaceManager
-from octopus.hud.hud_coordinator import HudCoordinator
-from octopus.ui.command_palette import CommandPaletteDialog, PaletteCommand
-from octopus.ui.nexus_console import NexusConsoleWindow
+from vision.bridge.qt_bridge import GuiCommandBridge
+from vision.config import VisionConfig
+from vision.core.agent_intelligence import AgentIntelligenceEngine
+from vision.core.event_bus import EventBus
+from vision.core.layout_engine import LayoutEngine
+from vision.core.models import InformationPreferences
+from vision.core.storage import StateStore
+from vision.core.viz_manager import VisualizationManager
+from vision.core.workspace_manager import WorkspaceManager
+from vision.hud.hud_coordinator import HudCoordinator
+from vision.ui.command_palette import CommandPaletteDialog, PaletteCommand
+from vision.ui.nexus_console import NexusConsoleWindow
 
 
 def _pump(sec: float = 0.04) -> None:
@@ -36,7 +36,7 @@ def _pump(sec: float = 0.04) -> None:
 def _make_console(tmp_path: Path) -> tuple[NexusConsoleWindow, WorkspaceManager, VisualizationManager, GuiCommandBridge, AgentIntelligenceEngine, HudCoordinator]:
     os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
     QApplication.instance() or QApplication([])
-    cfg = OctopusConfig()
+    cfg = VisionConfig()
     store = StateStore(db_path=tmp_path / "console_redesign.db")
     ws = WorkspaceManager(cfg, store)
     le = LayoutEngine(cfg)
@@ -275,15 +275,15 @@ def test_browser_window_jarvis_hud_and_multi_show_webpages_mcp(tmp_path: Path) -
     import threading
     from PySide6.QtCore import QPoint, QTimer
     from fastmcp import Client
-    from octopus.app import _register_bridge_handlers
-    from octopus.mcp_server.server import McpServerRunner
-    from octopus.ui.browser_window import BrowserWindow
-    from octopus.viz.viz_window import _HoloGlassCanvas
+    from vision.app import _register_bridge_handlers
+    from vision.mcp_server.server import McpServerRunner
+    from vision.ui.browser_window import BrowserWindow
+    from vision.viz.viz_window import _HoloGlassCanvas
 
     os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
     app = QApplication.instance() or QApplication([])
 
-    cfg = OctopusConfig()
+    cfg = VisionConfig()
     store = StateStore(db_path=tmp_path / "browser_hud.db")
     ws = WorkspaceManager(cfg, store)
     le = LayoutEngine(cfg)
@@ -315,7 +315,7 @@ def test_browser_window_jarvis_hud_and_multi_show_webpages_mcp(tmp_path: Path) -
         s.bind(("127.0.0.1", 0))
         port = int(s.getsockname()[1])
 
-    mcp_cfg = OctopusConfig(mcp_port=port)
+    mcp_cfg = VisionConfig(mcp_port=port)
     ws.config = mcp_cfg
     bridge = GuiCommandBridge()
     _register_bridge_handlers(bridge, vm)

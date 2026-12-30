@@ -1,4 +1,4 @@
-"""Comprehensive test suite for Octopus v1.72 Developer-First & Spatial HUD Overhaul."""
+"""Comprehensive test suite for VISION v1.72 Developer-First & Spatial HUD Overhaul."""
 
 from __future__ import annotations
 
@@ -15,35 +15,35 @@ from fastmcp import Client
 from PySide6.QtCore import QRect, QTimer
 from PySide6.QtWidgets import QApplication
 
-from octopus.animations.animation_manager import AnimationManager
-from octopus.app import _register_bridge_handlers
-from octopus.bridge.qt_bridge import GuiCommandBridge
-from octopus.config import OctopusConfig
-from octopus.core.event_bus import EventBus
-from octopus.core.intent_router import IntentRouter
-from octopus.core.layout_engine import LayoutEngine
-from octopus.core.models import (
+from vision.animations.animation_manager import AnimationManager
+from vision.app import _register_bridge_handlers
+from vision.bridge.qt_bridge import GuiCommandBridge
+from vision.config import VisionConfig
+from vision.core.event_bus import EventBus
+from vision.core.intent_router import IntentRouter
+from vision.core.layout_engine import LayoutEngine
+from vision.core.models import (
     ALL_VIZ_TYPES,
     HudSettings,
     InformationPreferences,
     validate_viz_payload,
 )
-from octopus.core.performance_manager import PerformanceManager
-from octopus.core.storage import StateStore
-from octopus.core.viz_manager import VisualizationManager
-from octopus.core.workspace_manager import WorkspaceManager
-from octopus.hud.base_hud import BaseHoloHud
-from octopus.hud.hud_coordinator import HudCoordinator
-from octopus.hud.research_hud import ResearchHud
-from octopus.mcp_server.server import McpServerRunner
-from octopus.presentation.data_validator import DataValidator
-from octopus.presentation.hud_router import HUDPresentationRouter
-from octopus.presentation.information_engine import InformationPresentationEngine
-from octopus.presentation.preference_engine import InformationPreferenceEngine
-from octopus.presentation.visualization_registry import VisualizationRegistry
-from octopus.ui.nexus_console import NexusConsoleWindow
-from octopus.viz.viz_window import VisualizationWindow
-from octopus.viz.web_server import LocalWebAssetServer
+from vision.core.performance_manager import PerformanceManager
+from vision.core.storage import StateStore
+from vision.core.viz_manager import VisualizationManager
+from vision.core.workspace_manager import WorkspaceManager
+from vision.hud.base_hud import BaseHoloHud
+from vision.hud.hud_coordinator import HudCoordinator
+from vision.hud.research_hud import ResearchHud
+from vision.mcp_server.server import McpServerRunner
+from vision.presentation.data_validator import DataValidator
+from vision.presentation.hud_router import HUDPresentationRouter
+from vision.presentation.information_engine import InformationPresentationEngine
+from vision.presentation.preference_engine import InformationPreferenceEngine
+from vision.presentation.visualization_registry import VisualizationRegistry
+from vision.ui.nexus_console import NexusConsoleWindow
+from vision.viz.viz_window import VisualizationWindow
+from vision.viz.web_server import LocalWebAssetServer
 
 
 def _free_port() -> int:
@@ -66,7 +66,7 @@ def test_developer_mode_default_and_console_selection(tmp_path: Path) -> None:
     assert prefs.show_terminal_logs is True
     assert prefs.show_performance_metrics is True
 
-    cfg = OctopusConfig()
+    cfg = VisionConfig()
     ws = WorkspaceManager(cfg, store)
     vm = VisualizationManager(ws, LayoutEngine(cfg), store, "http://127.0.0.1:8766")
     console = NexusConsoleWindow(ws, vm, GuiCommandBridge())
@@ -135,12 +135,12 @@ def test_all_33_visualization_schemas_registry_and_validator() -> None:
             "query_columns": ["id", "password_hash"],
             "query_rows": [{"id": 1, "password_hash": "supersecret999"}],
         },
-        "file_explorer": {"root_path": ".", "files": [{"path": "octopus/app.py", "status": "modified"}]},
+        "file_explorer": {"root_path": ".", "files": [{"path": "vision/app.py", "status": "modified"}]},
         "code_diff": {"files": [{"filename": "models.py", "old_code": "a = 1", "new_code": "a = 2", "added_lines": 1, "removed_lines": 1}]},
         "debugger": {"error_type": "ValueError", "message": "Bad input", "frames": [{"file": "app.py", "line": 42, "function": "run", "locals": {"api_key": "secret123"}}]},
         "architecture_map": {"nodes": [{"id": "core", "label": "Core", "layer": "core"}], "edges": []},
         "network_monitor": {"requests": [{"method": "POST", "endpoint": "/mcp", "status_code": 200, "latency_ms": 14.2}]},
-        "data_table": {"columns": [{"key": "name", "label": "Name"}], "rows": [{"name": "Octopus"}]},
+        "data_table": {"columns": [{"key": "name", "label": "Name"}], "rows": [{"name": "VISION"}]},
         "geospatial_map": {"markers": [{"label": "Bhopal", "lat": 23.2599, "lon": 77.4126}]},
         "workflow_simulator": {"states": [{"id": "s1", "label": "Start", "kind": "start"}], "transitions": []},
         "document_viewer": {"document_title": "Spec", "sections": [{"heading": "Intro", "content": "Details"}]},
@@ -315,7 +315,7 @@ def test_fastmcp_roundtrip_all_new_visualizations_and_benchmarks(tmp_path: Path)
     web_server = LocalWebAssetServer(host="127.0.0.1", port=0)
     web_url = web_server.start()
     mcp_port = _free_port()
-    cfg = OctopusConfig(mcp_host="127.0.0.1", mcp_port=mcp_port)
+    cfg = VisionConfig(mcp_host="127.0.0.1", mcp_port=mcp_port)
     store = StateStore(db_path=tmp_path / "v172_mcp.db")
     ws = WorkspaceManager(cfg, store)
     ws.web_assets_url = web_url

@@ -1,4 +1,4 @@
-"""Comprehensive tests for Octopus JARVIS Edge TTS voice intelligence integration."""
+"""Comprehensive tests for VISION JARVIS Edge TTS voice intelligence integration."""
 
 from __future__ import annotations
 
@@ -15,32 +15,32 @@ from PySide6.QtCore import QTimer
 from PySide6.QtMultimedia import QMediaPlayer
 from PySide6.QtWidgets import QApplication
 
-from octopus.app import _register_bridge_handlers
-from octopus.bridge.qt_bridge import GuiCommandBridge
-from octopus.config import OctopusConfig
-from octopus.core.layout_engine import LayoutEngine
-from octopus.core.models import VoiceSettings
-from octopus.core.storage import StateStore
-from octopus.core.viz_manager import VisualizationManager
-from octopus.core.workspace_manager import WorkspaceManager
-from octopus.mcp_server.server import McpServerRunner
-from octopus.ui.commander_window import CommanderWindow
-from octopus.ui.nexus_console import NexusConsoleWindow
-from octopus.voice.speech_preparer import (
+from vision.app import _register_bridge_handlers
+from vision.bridge.qt_bridge import GuiCommandBridge
+from vision.config import VisionConfig
+from vision.core.layout_engine import LayoutEngine
+from vision.core.models import VoiceSettings
+from vision.core.storage import StateStore
+from vision.core.viz_manager import VisualizationManager
+from vision.core.workspace_manager import WorkspaceManager
+from vision.mcp_server.server import McpServerRunner
+from vision.ui.commander_window import CommanderWindow
+from vision.ui.nexus_console import NexusConsoleWindow
+from vision.voice.speech_preparer import (
     SpeechPreparer,
     TaskContextTracker,
     detect_speech_language,
     sanitize_for_speech,
 )
-from octopus.voice.speech_queue import SpeechItem, SpeechPriority, SpeechQueue
-from octopus.voice.tts_engine import (
+from vision.voice.speech_queue import SpeechItem, SpeechPriority, SpeechQueue
+from vision.voice.tts_engine import (
     DEFAULT_HINDI_VOICE,
     DEFAULT_PITCH,
     DEFAULT_RATE,
     DEFAULT_VOICE,
     EdgeTTSEngine,
 )
-from octopus.voice.voice_controller import VoiceController
+from vision.voice.voice_controller import VoiceController
 
 
 # Minimal valid MP3 frame bytes (MPEG-1 Layer III 128kbps 44.1kHz silent frame repeated)
@@ -291,7 +291,7 @@ def test_tts_engine_async_windows_cleanup_stop_and_errors(qt_app, tmp_path: Path
     time.sleep(0.01)
     engine.shutdown()
     assert engine.tracked_temp_files() == []
-    assert list(temp_dir.glob("octopus_tts_*.mp3")) == []
+    assert list(temp_dir.glob("vision_tts_*.mp3")) == []
 
 
 def test_voice_controller_hud_mcp_lifecycle_and_ui_controls(qt_app, tmp_path: Path):
@@ -303,8 +303,8 @@ def test_voice_controller_hud_mcp_lifecycle_and_ui_controls(qt_app, tmp_path: Pa
         await asyncio.sleep(0.02)
         out_path.write_bytes(_SILENT_MP3_BYTES)
 
-    cfg = OctopusConfig(mcp_host="127.0.0.1", mcp_port=_free_port())
-    store = StateStore(db_path=tmp_path / "vc_octopus.db")
+    cfg = VisionConfig(mcp_host="127.0.0.1", mcp_port=_free_port())
+    store = StateStore(db_path=tmp_path / "vc_vision.db")
     ws = WorkspaceManager(cfg, store)
     layout = LayoutEngine(cfg)
     mgr = VisualizationManager(ws, layout, store, web_base_url="http://127.0.0.1:8766")
@@ -440,7 +440,7 @@ def test_voice_controller_hud_mcp_lifecycle_and_ui_controls(qt_app, tmp_path: Pa
     vc.shutdown()
     qt_app.processEvents()
     assert vc.engine.tracked_temp_files() == []
-    assert list(temp_dir.glob("octopus_tts_*.mp3")) == []
+    assert list(temp_dir.glob("vision_tts_*.mp3")) == []
 
 
 def test_real_edge_tts_synthesis_if_online(qt_app, tmp_path: Path):
@@ -451,7 +451,7 @@ def test_real_edge_tts_synthesis_if_online(qt_app, tmp_path: Path):
 
     async def _probe() -> None:
         comm = edge_tts.Communicate(
-            "Octopus systems online.",
+            "VISION systems online.",
             voice=DEFAULT_VOICE,
             rate=DEFAULT_RATE,
             pitch=DEFAULT_PITCH,

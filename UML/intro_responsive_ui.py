@@ -1078,8 +1078,8 @@ class Ui_intro(object):
     # setupUi
 
     def retranslateUi(self, intro):
-        intro.setWindowTitle(QCoreApplication.translate("intro", u"Octopus v1.1", None))
-        self.label_13.setText(QCoreApplication.translate("intro", u"Welcome to the Octopus v1.1", None))
+        intro.setWindowTitle(QCoreApplication.translate("intro", u"VISION v1.1", None))
+        self.label_13.setText(QCoreApplication.translate("intro", u"Welcome to the VISION v1.1", None))
         self.label_25.setText(QCoreApplication.translate("intro", u"A MultiBrowsing WorkSpace </>", None))
         self.textEdit_about_2.setHtml(QCoreApplication.translate("intro", u"<!DOCTYPE HTML PUBLIC \"-//W3C//DTD HTML 4.0//EN\" \"http://www.w3.org/TR/REC-html40/strict.dtd\">\n"
 "<html><head><meta name=\"qrichtext\" content=\"1\" /><meta charset=\"utf-8\" /><style type=\"text/css\">\n"
@@ -1091,7 +1091,7 @@ class Ui_intro(object):
 "<p align=\"justify\" style=\" margin-top:0px; margin-bottom:0px; margin-left:0px; margin-right:0px; -qt-block-indent:0; text-indent:0px;\"><span style=\" font-size:12pt; font-weight:700; color:#53ffce;\">  </span></p>\n"
 "<p align=\"justify\" style=\" margin-top:0px; margin-bottom:0px; margin-left:0px; margin-right:0px; -qt-block-indent:0; text-indent:0px;\"><span style=\" font-size:12pt; font-weight:700; color:#53ffce;\">       </span></p>\n"
 "<p align=\"justify\" style=\" margin-top:0px; margin-bottom:0px; margin-left"
-                        ":0px; margin-right:0px; -qt-block-indent:0; text-indent:0px;\"><span style=\" font-size:12pt; font-weight:700; color:#53ffce;\">   ___________________ /`````````````\\__</span><span style=\" font-size:16pt; text-decoration: underline; color:#53ffce;\">OCTOPUS </span><span style=\" font-size:12pt; font-weight:700; color:#53ffce;\">_/`````````````\\__________________________</span></p>\n"
+                        ":0px; margin-right:0px; -qt-block-indent:0; text-indent:0px;\"><span style=\" font-size:12pt; font-weight:700; color:#53ffce;\">   ___________________ /`````````````\\__</span><span style=\" font-size:16pt; text-decoration: underline; color:#53ffce;\">VISION </span><span style=\" font-size:12pt; font-weight:700; color:#53ffce;\">_/`````````````\\__________________________</span></p>\n"
 "<p align=\"justify\" style=\" margin-top:12px; margin-bottom:12px; margin-left:0px; margin-right:0px; -qt-block-indent:0; text-indent:0px;\"><span style=\" font-size:12pt; color:#9389ff;\">  </span><span style=\" font-size:14pt; color:#9389ff;\">Organised,</span><span style=\" font-size:14pt; font-weight:700; color:#53ffce;\"> </span><span style=\" font-size:14pt; color:#aa95ff;\">Comprehensive, Tool, Offering, Parallel &amp;</span><span style=\" font-size:14pt; font-weight:700; color:#53ffce;\"> </span><span style=\" font-size:14pt; color:#aa95ff;\">Universal, Searches  </span></p>\n"
 "<p align=\"justify\" style=\" margin-top"
                         ":12px; margin-bottom:12px; margin-left:0px; margin-right:0px; -qt-block-indent:0; text-indent:0px;\"><span style=\" font-size:12pt; font-weight:700; color:#53ffce;\">   ```````````````````````````````\\___________</span><span style=\" font-size:12pt; color:#53ffce;\">Version1.1</span><span style=\" font-size:12pt; font-weight:700; color:#53ffce;\">__________/````````````````````````````````````````</span></p>\n"

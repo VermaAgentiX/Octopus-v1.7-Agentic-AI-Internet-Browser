@@ -267,7 +267,7 @@ class Ui_intro(object):
         self.label_4.setObjectName(u"label_4")
         self.label_4.setGeometry(QRect(190, 66, 170, 170))
         self.label_4.setStyleSheet(u"background-color: rgba(0, 0, 0,0);")
-        self.label_4.setPixmap(QPixmap(u"../Octopus v1.3/images/Designer 512.png"))
+        self.label_4.setPixmap(QPixmap(u"../VISION v1.3/images/Designer 512.png"))
         self.label_4.setScaledContents(True)
         self.label_9 = QLabel(self.widget_5)
         self.label_9.setObjectName(u"label_9")
@@ -439,7 +439,7 @@ class Ui_intro(object):
     # setupUi
 
     def retranslateUi(self, intro):
-        intro.setWindowTitle(QCoreApplication.translate("intro", u"Octopus v1.1", None))
+        intro.setWindowTitle(QCoreApplication.translate("intro", u"VISION v1.1", None))
         self.textEdit_about_2.setHtml(QCoreApplication.translate("intro", u"<!DOCTYPE HTML PUBLIC \"-//W3C//DTD HTML 4.0//EN\" \"http://www.w3.org/TR/REC-html40/strict.dtd\">\n"
 "<html><head><meta name=\"qrichtext\" content=\"1\" /><meta charset=\"utf-8\" /><style type=\"text/css\">\n"
 "p, li { white-space: pre-wrap; }\n"
@@ -450,7 +450,7 @@ class Ui_intro(object):
 "<p align=\"justify\" style=\" margin-top:0px; margin-bottom:0px; margin-left:0px; margin-right:0px; -qt-block-indent:0; text-indent:0px;\"><span style=\" font-size:12pt; font-weight:700; color:#53ffce;\">  </span></p>\n"
 "<p align=\"justify\" style=\" margin-top:0px; margin-bottom:0px; margin-left:0px; margin-right:0px; -qt-block-indent:0; text-indent:0px;\"><span style=\" font-size:12pt; font-weight:700; color:#53ffce;\">       </span></p>\n"
 "<p align=\"justify\" style=\" margin-top:0px; margin-bottom:0px; margin-left"
-                        ":0px; margin-right:0px; -qt-block-indent:0; text-indent:0px;\"><span style=\" font-size:12pt; font-weight:700; color:#53ffce;\">   ___________________ /`````````````\\__</span><span style=\" font-size:16pt; text-decoration: underline; color:#53ffce;\">OCTOPUS </span><span style=\" font-size:12pt; font-weight:700; color:#53ffce;\">_/`````````````\\__________________________</span></p>\n"
+                        ":0px; margin-right:0px; -qt-block-indent:0; text-indent:0px;\"><span style=\" font-size:12pt; font-weight:700; color:#53ffce;\">   ___________________ /`````````````\\__</span><span style=\" font-size:16pt; text-decoration: underline; color:#53ffce;\">VISION </span><span style=\" font-size:12pt; font-weight:700; color:#53ffce;\">_/`````````````\\__________________________</span></p>\n"
 "<p align=\"justify\" style=\" margin-top:12px; margin-bottom:12px; margin-left:0px; margin-right:0px; -qt-block-indent:0; text-indent:0px;\"><span style=\" font-size:12pt; color:#9389ff;\">  </span><span style=\" font-size:14pt; color:#9389ff;\">Organised,</span><span style=\" font-size:14pt; font-weight:700; color:#53ffce;\"> </span><span style=\" font-size:14pt; color:#aa95ff;\">Comprehensive, Tool, Offering, Parallel &amp;</span><span style=\" font-size:14pt; font-weight:700; color:#53ffce;\"> </span><span style=\" font-size:14pt; color:#aa95ff;\">Universal, Searches  </span></p>\n"
 "<p align=\"justify\" style=\" margin-top"
                         ":12px; margin-bottom:12px; margin-left:0px; margin-right:0px; -qt-block-indent:0; text-indent:0px;\"><span style=\" font-size:12pt; font-weight:700; color:#53ffce;\">   ```````````````````````````````\\___________</span><span style=\" font-size:12pt; color:#53ffce;\">Version1.1</span><span style=\" font-size:12pt; font-weight:700; color:#53ffce;\">__________/````````````````````````````````````````</span></p>\n"
@@ -610,7 +610,7 @@ class Ui_intro(object):
         self.label_16.setText("")
         self.tabWidget.setTabText(self.tabWidget.indexOf(self.tab_6), QCoreApplication.translate("intro", u"Concept", None))
         self.label_6.setText("")
-        self.label_13.setText(QCoreApplication.translate("intro", u"Welcome to the Octopus v1.1", None))
+        self.label_13.setText(QCoreApplication.translate("intro", u"Welcome to the VISION v1.1", None))
         self.label_25.setText(QCoreApplication.translate("intro", u"A MultiBrowsing WorkSpace </>", None))
         self.label_12.setText(QCoreApplication.translate("intro", u"Default Configurations Settings", None))
         self.comboBox_2.setItemText(0, QCoreApplication.translate("intro", u"UHD 3840x2160,   Recommended", None))

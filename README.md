@@ -1,8 +1,8 @@
-# OCTOPUS — J.A.R.V.I.S. Agentic Visual Intelligence Platform
+# VISION — Visual Interface System for Information Orchestration Nexus
 
 > **Model-Independent Spatial Holographic HUD & Multi-Search Desktop Environment powered by FastMCP, PySide6, and Qt WebEngine.**
 
-Octopus transforms external AI agents (Google Antigravity / Gemini, Claude, OpenAI, Ollama, or any MCP-compatible client) into a **J.A.R.V.I.S.-style spatial visual intelligence experience**. The AI agent handles reasoning, research, and autonomous presentation planning—Octopus projects transparent, interactive holographic overlays directly onto your desktop while preserving its classic parallel multi-search browser, notes maker, voice input, and research history tools.
+**VISION** (*Visual Interface System for Information Orchestration Nexus*) transforms external AI agents (Google Antigravity / Gemini, Claude, OpenAI, Ollama, or any MCP-compatible client) into a **J.A.R.V.I.S.-style spatial visual intelligence experience**. The AI agent handles reasoning, research, and autonomous presentation planning—VISION projects transparent, interactive holographic overlays directly onto your desktop while preserving its classic parallel multi-search browser, notes maker, voice input, and research history tools.
 
 ---
 
@@ -51,8 +51,8 @@ True translucent overlays (`rgba(3, 20, 30, 0.38)`) allowing underlying workspac
 ### Control Console, Bottom Search Bar & Classic Multi-Search Preserved
 - **Native Antigravity CLI (`agy`) in Bottom Search Bar (`CommanderWindow`)**: Select `Antigravity` directly from the floating bottom search bar, authenticate via browser OAuth (`Connect Antigravity` / `Disconnect` using `agy login` / `agy logout`), choose dynamically discovered models (`agy models`), stream live NDJSON responses and structured MCP tool-execution events in an expandable drawer, maintain conversation continuity (`--conversation`), and cancel long-running turns without blocking the UI.
 - **Main Control Console (`NexusConsoleWindow`)**: Unified **Neural Command Center** shell with collapsible grouped sidebar (`Overview`, `Visualizations`, `Multi-Search`, `Research & History`, `AgentOps`, `MCP Connections`, `System Monitor`, `HUD & Settings`), `Ctrl+K` Command Palette, on-demand resizable Activity Drawer, multi-select HUD Manager, Multi-Search Workspace Builder, 5-tab Research Library, 91-tool MCP Connection Center, live System Monitor, and 3-tab HUD/Voice/Visual Settings (including Antigravity CLI settings).
-- **Source-Aware HUDs & First-Class Browser HUD**: Every relevant information HUD displays clickable source references (`sources` / item-level `source_url`) that open the exact URL directly inside Octopus's Multi-Search Browser HUD (`BrowserWindow`), while external FastMCP agents can also control, search, tile, and inspect Browser HUDs autonomously (`show_webpage`, `show_webpages`, `control_browser_hud`, `launch_multi_search`, `get_browser_state`, `open_source_in_browser`).
-- **Classic Octopus Workflows**: Parallel multi-engine search (`DuckDuckGo`, `Wikipedia`, `YouTube`, `Bing`, `Google`, `Google Images`, `ChatGPT Web`) rendered inside frameless translucent J.A.R.V.I.S. Browser HUDs, floating Commander HUD (`--hud`), legacy Intro UI (`--legacy`), voice search, rich-text drag-and-drop Notes Maker, screenshot capture, and PDF export.
+- **Source-Aware HUDs & First-Class Browser HUD**: Every relevant information HUD displays clickable source references (`sources` / item-level `source_url`) that open the exact URL directly inside VISION's Multi-Search Browser HUD (`BrowserWindow`), while external FastMCP agents can also control, search, tile, and inspect Browser HUDs autonomously (`show_webpage`, `show_webpages`, `control_browser_hud`, `launch_multi_search`, `get_browser_state`, `open_source_in_browser`).
+- **Classic VISION Workflows**: Parallel multi-engine search (`DuckDuckGo`, `Wikipedia`, `YouTube`, `Bing`, `Google`, `Google Images`, `ChatGPT Web`) rendered inside frameless translucent J.A.R.V.I.S. Browser HUDs, floating Commander HUD (`--hud`), legacy Intro UI (`--legacy`), voice search, rich-text drag-and-drop Notes Maker, screenshot capture, and PDF export.
 
 ---
 
@@ -60,11 +60,11 @@ True translucent overlays (`rgba(3, 20, 30, 0.38)`) allowing underlying workspac
 
 ```mermaid
 flowchart LR
-  Agent[External AI Agent\nAntigravity / Gemini / Claude / Ollama] -->|Streamable HTTP :8765/mcp\nor Stdio Proxy| MCP[FastMCP Server\noctopus/mcp_server/tools.py]
+  Agent[External AI Agent\nAntigravity / Gemini / Claude / Ollama] -->|Streamable HTTP :8765/mcp\nor Stdio Proxy| MCP[FastMCP Server\nvision/mcp_server/tools.py]
   MCP -->|Async Dispatch| Bridge[GuiCommandBridge\nQt QueuedConnection + Future]
-  Bridge -->|Main Qt Thread| VM[VisualizationManager\noctopus/core/viz_manager.py]
-  VM --> Layout[Spatial LayoutEngine\noctopus/core/layout_engine.py]
-  VM --> Store[(SQLite StateStore\noctopus_state.db)]
+  Bridge -->|Main Qt Thread| VM[VisualizationManager\nvision/core/viz_manager.py]
+  VM --> Layout[Spatial LayoutEngine\nvision/core/layout_engine.py]
+  VM --> Store[(SQLite StateStore\nvision_state.db)]
   VM --> HUD[Frameless Translucent HUDs\nQWebEngineView + QWebChannel]
   HUD -->|Local HTTP :8766| Assets[LocalWebAssetServer\nHTML / CSS / JS Renderers]
 ```
@@ -85,10 +85,10 @@ flowchart LR
 | **Developer & Data HUDs (13)** | `show_api_explorer`, `show_database_explorer`, `show_file_explorer`, `show_code_diff`, `show_debugger`, `show_architecture_map`, `show_network_monitor`, `show_data_table`, `show_geospatial_map`, `show_workflow_simulator`, `show_document_viewer`, `show_media_inspector`, `show_decision_matrix` | Engineering inspectors, diffs, debuggers, tables, maps, workflows, documents, media, and weighted decision matrices |
 | **Lifecycle, Density & Filter (11)** | `update_visualization`, `update_visualization_section`, `expand_visualization`, `collapse_visualization`, `pin_visualization`, `switch_visualization_type`, `filter_visualization`, `close_visualization`, `close_all_visualizations`, `list_visualizations`, `get_visualization_status`, `arrange_workspace` | Adaptive density (`compact`/`expanded`/`maximized`), in-place type switching, section updates, filtering, and spatial arrangement |
 | **AgentOps Telemetry (12)** | `publish_agent_intent`, `publish_execution_plan`, `publish_context_selected`, `publish_context_updated`, `publish_tool_activity`, `publish_agent_finding`, `publish_agent_progress`, `publish_agent_error`, `publish_agent_completion`, `get_agent_activity_state`, `get_agent_context_state`, `get_agent_execution_plan` | Real-time structured agent execution reporting & inspection |
-| **Telemetry, Voice, Visual & Queue (17)** | `get_application_status`, `get_octopus_status`, `get_active_windows`, `get_agent_connection_status`, `get_system_information`, `notify_user`, `report_task_start`, `report_task_progress`, `announce_task_summary`, `speak_update`, `stop_voice`, `get_voice_status`, `evaluate_visual_context`, `get_visual_status`, `get_pending_user_requests`, `ask_octopus_agent` | Platform telemetry, alerts, bilingual J.A.R.V.I.S. voice sync, contextual visuals, and searchbar queue |
+| **Telemetry, Voice, Visual & Queue (17)** | `get_application_status`, `get_vision_status`, `get_active_windows`, `get_agent_connection_status`, `get_system_information`, `notify_user`, `report_task_start`, `report_task_progress`, `announce_task_summary`, `speak_update`, `stop_voice`, `get_voice_status`, `evaluate_visual_context`, `get_visual_status`, `get_pending_user_requests`, `ask_vision_agent` | Platform telemetry, alerts, bilingual J.A.R.V.I.S. voice sync, contextual visuals, and searchbar queue |
 
 FastMCP also exposes:
-- **Resource**: `octopus://presentation-capabilities`
+- **Resource**: `vision://presentation-capabilities`
 - **Prompt**: `autonomous_presentation_guide`
 
 ---
@@ -102,7 +102,7 @@ python -m venv .venv
 pip install -r requirements.txt
 ```
 
-### 2. Run Octopus
+### 2. Run VISION
 ```powershell
 # Default: Main Control Console + FastMCP Server (:8765) + Web HUD Server (:8766)
 .\.venv\Scripts\python.exe main.py
@@ -115,17 +115,17 @@ pip install -r requirements.txt
 ```
 
 ### 3. Connect an External AI Agent (MCP)
-Add Octopus to your MCP client configuration (e.g., Antigravity `mcp_config.json`) while Octopus is running:
+Add VISION to your MCP client configuration (e.g., Antigravity `mcp_config.json`) while VISION is running:
 
 **Option A — Stdio Proxy (Recommended):**
 ```json
 {
   "mcpServers": {
-    "octopus": {
-      "command": "C:\\Projects\\Octopus v1.71\\.venv\\Scripts\\python.exe",
-      "args": ["C:\\Projects\\Octopus v1.71\\octopus_mcp_stdio.py"],
+    "vision": {
+      "command": "C:\\Projects\\VISION v1.71\\.venv\\Scripts\\python.exe",
+      "args": ["C:\\Projects\\VISION v1.71\\vision_mcp_stdio.py"],
       "env": {
-        "OCTOPUS_MCP_URL": "http://127.0.0.1:8765/mcp"
+        "VISION_MCP_URL": "http://127.0.0.1:8765/mcp"
       }
     }
   }
@@ -150,7 +150,7 @@ Covers Pydantic schema validation for all 33 visualization types & secret redact
 ## Repository Layout
 
 ```text
-octopus/
+vision/
 ├── app.py                     # Application bootstrap & bridge registration
 ├── config.py                  # Server ports, paths & security settings
 ├── bridge/qt_bridge.py        # Thread-safe Qt QueuedConnection command bridge
@@ -171,7 +171,7 @@ octopus/
 │   └── web_server.py          # Local static asset HTTP server (:8766)
 ├── ui/                        # Control console, Commander HUD, widgets, Browser, Toast, Theme
 └── assets/web/                # Holographic shell, CSS, vendor libs & 33 JS renderer files (core + 32 viz types)
-octopus_mcp_stdio.py           # Stdio-to-HTTP FastMCP proxy
+vision_mcp_stdio.py           # Stdio-to-HTTP FastMCP proxy
 main.py / main_test.py         # Entry points
 tests/                         # Pytest unit & integration suite
 ```

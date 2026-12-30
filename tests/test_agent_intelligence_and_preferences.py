@@ -10,31 +10,31 @@ from pathlib import Path
 from PySide6.QtWidgets import QApplication
 from fastmcp import Client
 
-from octopus.animations.animation_manager import AnimationManager
-from octopus.app import _register_bridge_handlers
-from octopus.bridge.qt_bridge import GuiCommandBridge
-from octopus.config import OctopusConfig
-from octopus.core.agent_intelligence import AgentEventEnvelope, AgentIntelligenceEngine
-from octopus.core.agent_orchestrator import AgentOrchestrator
-from octopus.core.event_bus import EventBus
-from octopus.core.intent_router import IntentRouter
-from octopus.core.layout_engine import LayoutEngine
-from octopus.core.models import AgentSettings, InformationPreferences
-from octopus.core.performance_manager import PerformanceManager
-from octopus.core.storage import StateStore
-from octopus.core.viz_manager import VisualizationManager
-from octopus.core.workspace_manager import WorkspaceManager
-from octopus.hud.agent_performance_hud import AgentPerformanceHud
-from octopus.hud.context_hud import ContextExplorerHud
-from octopus.hud.execution_hud import ExecutionPlanHud
-from octopus.hud.hud_coordinator import HudCoordinator
-from octopus.hud.intent_hud import AgentIntentHud
-from octopus.hud.neural_graph_hud import AgentNeuralGraphHud
-from octopus.hud.terminal_hud import LiveAgentTerminalHud
-from octopus.mcp_server.server import McpServerRunner
-from octopus.presentation.hud_router import HUDPresentationRouter
-from octopus.presentation.preference_engine import InformationPreferenceEngine
-from octopus.ui.nexus_console import NexusConsoleWindow
+from vision.animations.animation_manager import AnimationManager
+from vision.app import _register_bridge_handlers
+from vision.bridge.qt_bridge import GuiCommandBridge
+from vision.config import VisionConfig
+from vision.core.agent_intelligence import AgentEventEnvelope, AgentIntelligenceEngine
+from vision.core.agent_orchestrator import AgentOrchestrator
+from vision.core.event_bus import EventBus
+from vision.core.intent_router import IntentRouter
+from vision.core.layout_engine import LayoutEngine
+from vision.core.models import AgentSettings, InformationPreferences
+from vision.core.performance_manager import PerformanceManager
+from vision.core.storage import StateStore
+from vision.core.viz_manager import VisualizationManager
+from vision.core.workspace_manager import WorkspaceManager
+from vision.hud.agent_performance_hud import AgentPerformanceHud
+from vision.hud.context_hud import ContextExplorerHud
+from vision.hud.execution_hud import ExecutionPlanHud
+from vision.hud.hud_coordinator import HudCoordinator
+from vision.hud.intent_hud import AgentIntentHud
+from vision.hud.neural_graph_hud import AgentNeuralGraphHud
+from vision.hud.terminal_hud import LiveAgentTerminalHud
+from vision.mcp_server.server import McpServerRunner
+from vision.presentation.hud_router import HUDPresentationRouter
+from vision.presentation.preference_engine import InformationPreferenceEngine
+from vision.ui.nexus_console import NexusConsoleWindow
 
 
 def _free_port() -> int:
@@ -258,7 +258,7 @@ def test_information_preference_engine_modes_and_selection(tmp_path: Path) -> No
 
 def test_real_time_huds_coordinator_and_console_agentops(tmp_path: Path) -> None:
     store = StateStore(db_path=tmp_path / "huds_ao.db")
-    cfg = OctopusConfig()
+    cfg = VisionConfig()
     ws = WorkspaceManager(config=cfg, store=store)
     le = LayoutEngine(config=cfg)
     vm = VisualizationManager(ws, le, store, "http://127.0.0.1:8766")
@@ -345,7 +345,7 @@ def test_real_time_huds_coordinator_and_console_agentops(tmp_path: Path) -> None
 
 def test_fastmcp_agent_intelligence_roundtrip(tmp_path: Path) -> None:
     port = _free_port()
-    cfg = OctopusConfig(mcp_port=port)
+    cfg = VisionConfig(mcp_port=port)
     store = StateStore(db_path=tmp_path / "mcp_intel.db")
     ws = WorkspaceManager(config=cfg, store=store)
     le = LayoutEngine(config=cfg)

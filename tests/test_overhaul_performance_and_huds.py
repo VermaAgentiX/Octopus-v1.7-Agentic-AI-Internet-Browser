@@ -1,4 +1,4 @@
-"""Comprehensive tests for Octopus v1.71 performance, streaming, smart context, 9 HUDs, and voice sync."""
+"""Comprehensive tests for VISION v1.71 performance, streaming, smart context, 9 HUDs, and voice sync."""
 
 from __future__ import annotations
 
@@ -11,37 +11,37 @@ from PySide6.QtCore import QTimer
 from PySide6.QtMultimedia import QMediaPlayer
 from PySide6.QtWidgets import QApplication
 
-from octopus.animations.animation_manager import AnimationManager
-from octopus.bridge.qt_bridge import GuiCommandBridge
-from octopus.components.architecture_view import parse_mermaid_graph
-from octopus.components.diff_panel import DiffPanelWidget
-from octopus.config import OctopusConfig
-from octopus.core.agent_orchestrator import AgentOrchestrator, _strip_private_thoughts
-from octopus.core.async_manager import AsyncManager
-from octopus.core.context_manager import ContextManager
-from octopus.core.event_bus import EventBus
-from octopus.core.intent_router import IntentRouter
-from octopus.core.layout_engine import LayoutEngine
-from octopus.core.models import AgentSettings
-from octopus.core.performance_manager import PerformanceManager
-from octopus.core.search_service import SearchService, SearchSourceItem
-from octopus.core.storage import StateStore
-from octopus.hud.agent_activity_hud import AgentActivityHud
-from octopus.hud.analytics_hud import AnalyticsHud
-from octopus.hud.command_hud import CommandHud
-from octopus.hud.hud_coordinator import HudCoordinator
-from octopus.hud.image_hud import ImageHud
-from octopus.hud.monitoring_hud import MonitoringHud
-from octopus.hud.navigation_hud import NavigationHud
-from octopus.hud.research_hud import ResearchHud
-from octopus.hud.technical_hud import TechnicalHud
-from octopus.hud.voice_hud import VoiceHud
-from octopus.monitoring.performance_profiler import PerformanceProfilerHud
-from octopus.monitoring.system_monitor import SystemMonitor
-from octopus.presentation.data_validator import DataValidator
-from octopus.presentation.hud_router import HUDPresentationRouter
-from octopus.presentation.information_engine import InformationPresentationEngine
-from octopus.voice.voice_controller import VoiceController
+from vision.animations.animation_manager import AnimationManager
+from vision.bridge.qt_bridge import GuiCommandBridge
+from vision.components.architecture_view import parse_mermaid_graph
+from vision.components.diff_panel import DiffPanelWidget
+from vision.config import VisionConfig
+from vision.core.agent_orchestrator import AgentOrchestrator, _strip_private_thoughts
+from vision.core.async_manager import AsyncManager
+from vision.core.context_manager import ContextManager
+from vision.core.event_bus import EventBus
+from vision.core.intent_router import IntentRouter
+from vision.core.layout_engine import LayoutEngine
+from vision.core.models import AgentSettings
+from vision.core.performance_manager import PerformanceManager
+from vision.core.search_service import SearchService, SearchSourceItem
+from vision.core.storage import StateStore
+from vision.hud.agent_activity_hud import AgentActivityHud
+from vision.hud.analytics_hud import AnalyticsHud
+from vision.hud.command_hud import CommandHud
+from vision.hud.hud_coordinator import HudCoordinator
+from vision.hud.image_hud import ImageHud
+from vision.hud.monitoring_hud import MonitoringHud
+from vision.hud.navigation_hud import NavigationHud
+from vision.hud.research_hud import ResearchHud
+from vision.hud.technical_hud import TechnicalHud
+from vision.hud.voice_hud import VoiceHud
+from vision.monitoring.performance_profiler import PerformanceProfilerHud
+from vision.monitoring.system_monitor import SystemMonitor
+from vision.presentation.data_validator import DataValidator
+from vision.presentation.hud_router import HUDPresentationRouter
+from vision.presentation.information_engine import InformationPresentationEngine
+from vision.voice.voice_controller import VoiceController
 
 
 def _pump_until(predicate, timeout_sec: float = 4.0) -> bool:
@@ -148,7 +148,7 @@ def test_smart_context_manager_isolation_and_compaction(tmp_path: Path) -> None:
     # Cached project summary works quickly
     s1 = cm.get_compact_project_summary()
     s2 = cm.get_compact_project_summary()
-    assert "octopus" in s1.lower() and s1 == s2
+    assert "vision" in s1.lower() and s1 == s2
 
 
 def test_search_service_caching_and_deduplication() -> None:
@@ -204,7 +204,7 @@ def test_progressive_streaming_orchestrator_cancellation_and_no_ollama_fallback(
     assert elapsed_ms < 50.0  # No 1000ms Ollama probe!
 
     # Progressive streaming + HudCoordinator rendering + FUI tracking
-    le = LayoutEngine(OctopusConfig())
+    le = LayoutEngine(VisionConfig())
     coord = HudCoordinator(event_bus=bus, layout_engine=le, agent_orchestrator=ao)
     events_seen: list[str] = []
     bus.subscribe("*", lambda e: events_seen.append(e.topic))

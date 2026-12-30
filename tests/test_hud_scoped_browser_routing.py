@@ -12,14 +12,14 @@ from fastmcp import Client
 from PySide6.QtCore import QTimer
 from PySide6.QtWidgets import QApplication
 
-from octopus.app import _register_bridge_handlers
-from octopus.bridge.qt_bridge import GuiCommandBridge
-from octopus.config import OctopusConfig
-from octopus.core.layout_engine import LayoutEngine
-from octopus.core.storage import StateStore
-from octopus.core.viz_manager import VisualizationManager
-from octopus.core.workspace_manager import WorkspaceManager
-from octopus.mcp_server.server import McpServerRunner
+from vision.app import _register_bridge_handlers
+from vision.bridge.qt_bridge import GuiCommandBridge
+from vision.config import VisionConfig
+from vision.core.layout_engine import LayoutEngine
+from vision.core.storage import StateStore
+from vision.core.viz_manager import VisualizationManager
+from vision.core.workspace_manager import WorkspaceManager
+from vision.mcp_server.server import McpServerRunner
 
 
 def _free_port() -> int:
@@ -31,7 +31,7 @@ def _free_port() -> int:
 def _setup_managers(tmp_path: Path, db_name: str = "hud_browser_routing.db"):
     os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
     QApplication.instance() or QApplication([])
-    cfg = OctopusConfig()
+    cfg = VisionConfig()
     store = StateStore(db_path=tmp_path / db_name)
     ws = WorkspaceManager(cfg, store)
     vm = VisualizationManager(ws, LayoutEngine(cfg), store, "http://127.0.0.1:8766")
@@ -77,7 +77,7 @@ def test_required_13_step_hud_scoped_browser_sequence(tmp_path: Path) -> None:
     browser_a = bim.get_browser_for_hud("hud_A", research_session_id="session_001")
     assert browser_a is not None
     browser_a_id = browser_a.browser_id
-    assert browser_a.windowTitle() == "OCTOPUS BROWSER // DC Motor Fundamentals"
+    assert browser_a.windowTitle() == "VISION BROWSER // DC Motor Fundamentals"
 
     win_a._on_js_ui_event(
         {
@@ -133,7 +133,7 @@ def test_required_13_step_hud_scoped_browser_sequence(tmp_path: Path) -> None:
     assert browser_b is not None
     assert browser_b is not browser_a
     assert browser_b.browser_id != browser_a_id
-    assert browser_b.windowTitle() == "OCTOPUS BROWSER // DC Motor Construction"
+    assert browser_b.windowTitle() == "VISION BROWSER // DC Motor Construction"
 
     win_b._on_js_ui_event(
         {
@@ -368,7 +368,7 @@ def test_mcp_agent_hud_scoped_browser_routing_and_isolation(tmp_path: Path) -> N
     app = QApplication.instance() or QApplication([])
 
     port = _free_port()
-    cfg = OctopusConfig(mcp_port=port)
+    cfg = VisionConfig(mcp_port=port)
     store = StateStore(db_path=tmp_path / "mcp_hud_routing.db")
     ws = WorkspaceManager(cfg, store)
     vm = VisualizationManager(ws, LayoutEngine(cfg), store, "http://127.0.0.1:8766")
@@ -485,7 +485,7 @@ def test_mcp_agent_hud_scoped_browser_routing_and_isolation(tmp_path: Path) -> N
     assert out["standalone"]["viz_id"] == "agent-standalone"
     assert out["state_a"]["browser"]["browser_id"] == out["a1"]["browser_id"]
     assert out["state_a"]["browser"]["tab_count"] == 2
-    assert out["state_a"]["browser"]["title"] == "OCTOPUS BROWSER // DC Motor Fundamentals"
+    assert out["state_a"]["browser"]["title"] == "VISION BROWSER // DC Motor Fundamentals"
     reg_huds = {e["originating_hud_id"]: e["browser_id"] for e in out["reg"]["registry"]}
     assert reg_huds["hud_A"] == out["a1"]["browser_id"]
     assert reg_huds["hud_C"] == out["c1"]["browser_id"]

@@ -32,7 +32,7 @@
     <string notr="true">color: rgb(139, 164, 255);</string>
    </property>
    <property name="text">
-    <string>Octopus WorkSpace v1.59</string>
+    <string>VISION WorkSpace v1.59</string>
    </property>
   </widget>
   <widget class="QPushButton" name="pushButton">

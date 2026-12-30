@@ -14,24 +14,24 @@ from fastmcp import Client
 from PySide6.QtCore import QTimer
 from PySide6.QtWidgets import QApplication
 
-from octopus.app import _register_bridge_handlers
-from octopus.bridge.qt_bridge import GuiCommandBridge
-from octopus.config import OctopusConfig
-from octopus.core.layout_engine import LayoutEngine
-from octopus.core.storage import StateStore
-from octopus.core.viz_manager import VisualizationManager
-from octopus.core.workspace_manager import WorkspaceManager
-from octopus.mcp_server.server import McpServerRunner
-from octopus.ui.about_window import AboutWindow
-from octopus.ui.browser_window import BrowserWindow
-from octopus.ui.chatgpt_window import ChatGptWindow
-from octopus.ui.commander_window import CommanderWindow
-from octopus.ui.history_window import HistoryWindow
-from octopus.ui.intro_window import IntroWindow
-from octopus.ui.mdi_host_window import MdiHostWindow
-from octopus.ui.nexus_console import NexusConsoleWindow
-from octopus.ui.notes_window import NotesWindow
-from octopus.viz.web_server import LocalWebAssetServer
+from vision.app import _register_bridge_handlers
+from vision.bridge.qt_bridge import GuiCommandBridge
+from vision.config import VisionConfig
+from vision.core.layout_engine import LayoutEngine
+from vision.core.storage import StateStore
+from vision.core.viz_manager import VisualizationManager
+from vision.core.workspace_manager import WorkspaceManager
+from vision.mcp_server.server import McpServerRunner
+from vision.ui.about_window import AboutWindow
+from vision.ui.browser_window import BrowserWindow
+from vision.ui.chatgpt_window import ChatGptWindow
+from vision.ui.commander_window import CommanderWindow
+from vision.ui.history_window import HistoryWindow
+from vision.ui.intro_window import IntroWindow
+from vision.ui.mdi_host_window import MdiHostWindow
+from vision.ui.nexus_console import NexusConsoleWindow
+from vision.ui.notes_window import NotesWindow
+from vision.viz.web_server import LocalWebAssetServer
 
 
 def _free_port() -> int:
@@ -80,7 +80,7 @@ def test_ui_windows_instantiate_cleanly(tmp_path: Path):
     os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
     app = QApplication.instance() or QApplication(sys.argv)
 
-    cfg = OctopusConfig()
+    cfg = VisionConfig()
     store = StateStore(db_path=tmp_path / "ui.db")
     ws = WorkspaceManager(cfg, store)
     layout = LayoutEngine(cfg)
@@ -112,7 +112,7 @@ def test_all_ten_mcp_visualization_tools(tmp_path: Path):
     web_url = web_server.start()
 
     mcp_port = _free_port()
-    cfg = OctopusConfig(mcp_host="127.0.0.1", mcp_port=mcp_port)
+    cfg = VisionConfig(mcp_host="127.0.0.1", mcp_port=mcp_port)
     store = StateStore(db_path=tmp_path / "all_tools.db")
     ws = WorkspaceManager(cfg, store)
     ws.web_assets_url = web_url
@@ -214,11 +214,11 @@ def test_all_ten_mcp_visualization_tools(tmp_path: Path):
             extra_checks["sys"] = sysi.structured_content or sysi.data
             note = await client.call_tool("notify_user", {"message": "All HUDs online"})
             extra_checks["notify"] = note.structured_content or note.data
-            res = await client.call_tool("get_octopus_status", {})
+            res = await client.call_tool("get_vision_status", {})
             status_snapshot.update(res.structured_content or res.data)
 
             # Verify high-level autonomous present_visualization + prompt + resource
-            caps = await client.read_resource("octopus://presentation-capabilities")
+            caps = await client.read_resource("vision://presentation-capabilities")
             extra_checks["caps"] = str(caps)
             prompt_res = await client.get_prompt("autonomous_presentation_guide", {"user_query": "How does MCP work?"})
             extra_checks["prompt"] = len(prompt_res.messages)
@@ -243,7 +243,7 @@ def test_all_ten_mcp_visualization_tools(tmp_path: Path):
                             "viz_type": "diagram",
                             "title": "MCP Flow",
                             "emphasis": "secondary",
-                            "content": {"mermaid_code": "graph LR; Agent-->Octopus;"},
+                            "content": {"mermaid_code": "graph LR; Agent-->VISION;"},
                         },
                     ],
                 },

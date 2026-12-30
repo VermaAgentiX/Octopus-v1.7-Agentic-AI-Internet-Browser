@@ -7,16 +7,16 @@ import time
 
 from PySide6.QtWidgets import QApplication
 
-from octopus.bridge.qt_bridge import GuiCommandBridge
-from octopus.config import OctopusConfig
-from octopus.core.agent_orchestrator import AgentOrchestrator
-from octopus.core.layout_engine import LayoutEngine
-from octopus.core.models import AgentSettings
-from octopus.core.storage import StateStore
-from octopus.core.viz_manager import VisualizationManager
-from octopus.core.workspace_manager import WorkspaceManager
-from octopus.ui.commander_window import CommanderWindow
-from octopus.ui.jarvis_startup_hud import JarvisStartupHud, JarvisVoiceHud
+from vision.bridge.qt_bridge import GuiCommandBridge
+from vision.config import VisionConfig
+from vision.core.agent_orchestrator import AgentOrchestrator
+from vision.core.layout_engine import LayoutEngine
+from vision.core.models import AgentSettings
+from vision.core.storage import StateStore
+from vision.core.viz_manager import VisualizationManager
+from vision.core.workspace_manager import WorkspaceManager
+from vision.ui.commander_window import CommanderWindow
+from vision.ui.jarvis_startup_hud import JarvisStartupHud, JarvisVoiceHud
 
 
 def _pump_qt(duration_sec: float = 0.05) -> None:
@@ -50,7 +50,7 @@ def test_agent_settings_persistence(tmp_path) -> None:
 
 def test_jarvis_startup_hud_transitions_to_commander(tmp_path) -> None:
     store = StateStore(db_path=tmp_path / "startup_test.db")
-    cfg = OctopusConfig()
+    cfg = VisionConfig()
     ws = WorkspaceManager(config=cfg, store=store)
     le = LayoutEngine(config=cfg)
     vm = VisualizationManager(ws, le, store, "http://127.0.0.1:8766")
@@ -153,7 +153,7 @@ def test_agent_orchestrator_llm_and_mcp_queue(tmp_path) -> None:
 
 def test_commander_searchbar_triggers_agent_ask(tmp_path) -> None:
     store = StateStore(db_path=tmp_path / "cmd_ask_test.db")
-    cfg = OctopusConfig()
+    cfg = VisionConfig()
     ws = WorkspaceManager(config=cfg, store=store)
     le = LayoutEngine(config=cfg)
     vm = VisualizationManager(ws, le, store, "http://127.0.0.1:8766")
@@ -220,10 +220,10 @@ def test_jarvis_voice_hud_bottom_right_lifecycle() -> None:
 
 def test_diagram_mouse_pan_zoom_and_circular_auto_close(tmp_path) -> None:
     from pathlib import Path
-    from octopus.core.models import CircularScannerPayload
-    from octopus.viz.viz_window import VisualizationWindow
+    from vision.core.models import CircularScannerPayload
+    from vision.viz.viz_window import VisualizationWindow
 
-    diagram_js = Path("octopus/assets/web/renderers/diagram.js").read_text(encoding="utf-8")
+    diagram_js = Path("vision/assets/web/renderers/diagram.js").read_text(encoding="utf-8")
     assert "wheel" in diagram_js
     assert "pointerdown" in diagram_js
     assert "pointermove" in diagram_js
@@ -244,7 +244,7 @@ def test_diagram_mouse_pan_zoom_and_circular_auto_close(tmp_path) -> None:
 
 
 def test_hud_hover_expands_area_15_percent_and_restores() -> None:
-    from octopus.viz.viz_window import VisualizationWindow
+    from vision.viz.viz_window import VisualizationWindow
 
     win = VisualizationWindow(
         viz_id="hover-test",
@@ -282,9 +282,9 @@ def test_hud_hover_expands_area_15_percent_and_restores() -> None:
 def test_system_stats_hud_top_right_and_circular_scanner_upgrade() -> None:
     from pathlib import Path
     from PySide6.QtCore import QPoint
-    from octopus.ui.system_stats_hud import JarvisSystemStatsHud
+    from vision.ui.system_stats_hud import JarvisSystemStatsHud
 
-    scanner_js = Path("octopus/assets/web/renderers/circular_scanner.js").read_text(encoding="utf-8")
+    scanner_js = Path("vision/assets/web/renderers/circular_scanner.js").read_text(encoding="utf-8")
     assert "0 0 520 520" in scanner_js
     assert 'rx="10"' in scanner_js
     assert "metric_selected" in scanner_js
@@ -322,11 +322,11 @@ def test_system_stats_hud_top_right_and_circular_scanner_upgrade() -> None:
 
 
 def test_console_open_hides_huds_and_close_restores(tmp_path) -> None:
-    from octopus.ui.nexus_console import NexusConsoleWindow
-    from octopus.ui.system_stats_hud import JarvisSystemStatsHud
+    from vision.ui.nexus_console import NexusConsoleWindow
+    from vision.ui.system_stats_hud import JarvisSystemStatsHud
 
     store = StateStore(db_path=tmp_path / "console_hide_test.db")
-    cfg = OctopusConfig()
+    cfg = VisionConfig()
     ws = WorkspaceManager(config=cfg, store=store)
     le = LayoutEngine(config=cfg)
     vm = VisualizationManager(ws, le, store, "http://127.0.0.1:8766")
@@ -370,8 +370,8 @@ def test_console_open_hides_huds_and_close_restores(tmp_path) -> None:
 
 def test_auto_images_for_general_topics_and_scifi_hud_animations() -> None:
     from pathlib import Path
-    from octopus.visual.visual_decision import VisualDecisionEngine
-    from octopus.viz.viz_window import VisualizationWindow
+    from vision.visual.visual_decision import VisualDecisionEngine
+    from vision.viz.viz_window import VisualizationWindow
 
     vde = VisualDecisionEngine()
     d_general = vde.decide("How to create a company", max_images=3)
@@ -381,8 +381,8 @@ def test_auto_images_for_general_topics_and_scifi_hud_animations() -> None:
     d_code = vde.decide("What is the difference between a list and tuple in Python?")
     assert d_code.should_show_images is False
 
-    hud_css = Path("octopus/assets/web/styles/hud.css").read_text(encoding="utf-8")
-    core_js = Path("octopus/assets/web/renderers/core.js").read_text(encoding="utf-8")
+    hud_css = Path("vision/assets/web/styles/hud.css").read_text(encoding="utf-8")
+    core_js = Path("vision/assets/web/renderers/core.js").read_text(encoding="utf-8")
     assert "holoMaterialize" in hud_css
     assert "hud-ripple" in core_js
 
@@ -405,12 +405,12 @@ def test_auto_images_for_general_topics_and_scifi_hud_animations() -> None:
 
 def test_hud_styled_windows_and_vector_icons(tmp_path) -> None:
     from pathlib import Path
-    from octopus.ui.about_window import AboutWindow
-    from octopus.ui.history_window import HistoryWindow
-    from octopus.ui.icons import make_hud_icon
-    from octopus.ui.notes_window import NotesWindow
+    from vision.ui.about_window import AboutWindow
+    from vision.ui.history_window import HistoryWindow
+    from vision.ui.icons import make_hud_icon
+    from vision.ui.notes_window import NotesWindow
 
-    hud_css = Path("octopus/assets/web/styles/hud.css").read_text(encoding="utf-8")
+    hud_css = Path("vision/assets/web/styles/hud.css").read_text(encoding="utf-8")
     assert "height: 160px;" in hud_css
     assert "14s linear infinite" in hud_css
 
@@ -421,12 +421,12 @@ def test_hud_styled_windows_and_vector_icons(tmp_path) -> None:
     notes = NotesWindow()
     about = AboutWindow()
     store = StateStore(db_path=tmp_path / "hist_ui.db")
-    ws = WorkspaceManager(config=OctopusConfig(), store=store)
+    ws = WorkspaceManager(config=VisionConfig(), store=store)
     hist = HistoryWindow(ws)
 
-    assert notes.windowTitle().startswith("OCTOPUS")
-    assert about.windowTitle().startswith("OCTOPUS")
-    assert hist.windowTitle().startswith("OCTOPUS")
+    assert notes.windowTitle().startswith("VISION")
+    assert about.windowTitle().startswith("VISION")
+    assert hist.windowTitle().startswith("VISION")
 
     notes.close()
     about.close()
@@ -438,10 +438,10 @@ def test_image_hover_focus_distinct_huds_and_futuristic_console(tmp_path) -> Non
     from pathlib import Path
     from PySide6.QtCore import QEvent, QPointF
     from PySide6.QtGui import QEnterEvent, QColor, QImage
-    from octopus.ui.nexus_console import NexusConsoleWindow, _HoloConsoleCoreWidget
-    from octopus.visual.image_search import ImageMetadata
-    from octopus.visual.widgets.image_card import ImageCardWidget
-    from octopus.viz.viz_window import VisualizationWindow
+    from vision.ui.nexus_console import NexusConsoleWindow, _HoloConsoleCoreWidget
+    from vision.visual.image_search import ImageMetadata
+    from vision.visual.widgets.image_card import ImageCardWidget
+    from vision.viz.viz_window import VisualizationWindow
 
     # 1. ImageCardWidget HUD hover focus
     card = ImageCardWidget(ImageMetadata(url="https://example.com/gpu.jpg", title="RTX 5090"))
@@ -458,7 +458,7 @@ def test_image_hover_focus_distinct_huds_and_futuristic_console(tmp_path) -> Non
     card.close()
 
     # 2. Distinct HUD frame silhouettes & CSS rules
-    hud_css = Path("octopus/assets/web/styles/hud.css").read_text(encoding="utf-8")
+    hud_css = Path("vision/assets/web/styles/hud.css").read_text(encoding="utf-8")
     assert 'data-viz-type="chart"' in hud_css
     assert 'data-viz-type="comparison"' in hud_css
     for vt in ("information", "chart", "diagram", "comparison", "timeline"):
@@ -474,8 +474,8 @@ def test_image_hover_focus_distinct_huds_and_futuristic_console(tmp_path) -> Non
 
     # 3. Futuristic NexusConsoleWindow with live HoloCoreWidget
     store = StateStore(db_path=tmp_path / "futuristic_console.db")
-    ws = WorkspaceManager(config=OctopusConfig(), store=store)
-    le = LayoutEngine(config=OctopusConfig())
+    ws = WorkspaceManager(config=VisionConfig(), store=store)
+    le = LayoutEngine(config=VisionConfig())
     vm = VisualizationManager(ws, le, store, "http://127.0.0.1:8766")
     bridge = GuiCommandBridge()
     console = NexusConsoleWindow(ws, vm, bridge)
@@ -486,8 +486,8 @@ def test_image_hover_focus_distinct_huds_and_futuristic_console(tmp_path) -> Non
 
 def test_hud_top_bar_always_visible_above_webview_and_hud_variety() -> None:
     from pathlib import Path
-    from octopus.visual.visual_decision import VisualDecisionEngine
-    from octopus.viz.viz_window import VisualizationWindow
+    from vision.visual.visual_decision import VisualDecisionEngine
+    from vision.viz.viz_window import VisualizationWindow
 
     # 1. Top bar must sit strictly ABOVE _web_view (no overlap / never hidden behind WebEngine)
     win = VisualizationWindow(
@@ -532,19 +532,19 @@ def test_hud_top_bar_always_visible_above_webview_and_hud_variety() -> None:
     circ.close()
 
     # 2. Verify embedded-mode deduplication and upgraded HUD variety in web assets
-    hud_css = Path("octopus/assets/web/styles/hud.css").read_text(encoding="utf-8")
-    core_js = Path("octopus/assets/web/renderers/core.js").read_text(encoding="utf-8")
+    hud_css = Path("vision/assets/web/styles/hud.css").read_text(encoding="utf-8")
+    core_js = Path("vision/assets/web/renderers/core.js").read_text(encoding="utf-8")
     assert "embedded-mode" in core_js
     assert "body.embedded-mode .holo-topline" in hud_css
     assert "hud-duel-bar" in hud_css
 
-    assert "cmp-mode-radar" in Path("octopus/assets/web/renderers/comparison.js").read_text(encoding="utf-8")
-    assert "data-chart-mode" in Path("octopus/assets/web/renderers/chart.js").read_text(encoding="utf-8")
-    assert "kg-grp-btn" in Path("octopus/assets/web/renderers/knowledge_graph.js").read_text(encoding="utf-8")
-    assert "code-copy-btn" in Path("octopus/assets/web/renderers/code.js").read_text(encoding="utf-8")
-    assert "data-rf" in Path("octopus/assets/web/renderers/research.js").read_text(encoding="utf-8")
-    assert "tl-orient" in Path("octopus/assets/web/renderers/timeline.js").read_text(encoding="utf-8")
-    assert "data-cols" in Path("octopus/assets/web/renderers/image_gallery.js").read_text(encoding="utf-8")
+    assert "cmp-mode-radar" in Path("vision/assets/web/renderers/comparison.js").read_text(encoding="utf-8")
+    assert "data-chart-mode" in Path("vision/assets/web/renderers/chart.js").read_text(encoding="utf-8")
+    assert "kg-grp-btn" in Path("vision/assets/web/renderers/knowledge_graph.js").read_text(encoding="utf-8")
+    assert "code-copy-btn" in Path("vision/assets/web/renderers/code.js").read_text(encoding="utf-8")
+    assert "data-rf" in Path("vision/assets/web/renderers/research.js").read_text(encoding="utf-8")
+    assert "tl-orient" in Path("vision/assets/web/renderers/timeline.js").read_text(encoding="utf-8")
+    assert "data-cols" in Path("vision/assets/web/renderers/image_gallery.js").read_text(encoding="utf-8")
 
     # 3. Trivial greetings do not trigger unrelated image retrieval
     vde = VisualDecisionEngine()
@@ -554,12 +554,12 @@ def test_hud_top_bar_always_visible_above_webview_and_hud_variety() -> None:
 
 def test_console_improvements_and_hud_interactions(tmp_path) -> None:
     from PySide6.QtCore import QPoint, Qt
-    from octopus.hud.command_hud import CommandHud
-    from octopus.ui.nexus_console import NexusConsoleWindow
-    from octopus.viz.viz_window import VisualizationWindow
+    from vision.hud.command_hud import CommandHud
+    from vision.ui.nexus_console import NexusConsoleWindow
+    from vision.viz.viz_window import VisualizationWindow
 
     store = StateStore(db_path=tmp_path / "console_interactions.db")
-    cfg = OctopusConfig()
+    cfg = VisionConfig()
     ws = WorkspaceManager(config=cfg, store=store)
     le = LayoutEngine(config=cfg)
     vm = VisualizationManager(ws, le, store, "http://127.0.0.1:8766")

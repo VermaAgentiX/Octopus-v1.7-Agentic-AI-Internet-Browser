@@ -1,4 +1,4 @@
-"""Comprehensive tests for Octopus intelligent visual HUD and context-aware image rendering."""
+"""Comprehensive tests for VISION intelligent visual HUD and context-aware image rendering."""
 
 from __future__ import annotations
 
@@ -11,26 +11,26 @@ from PySide6.QtGui import QColor, QImage
 from PySide6.QtMultimedia import QMediaPlayer
 from PySide6.QtWidgets import QApplication
 
-from octopus.bridge.qt_bridge import GuiCommandBridge
-from octopus.config import OctopusConfig
-from octopus.core.layout_engine import LayoutEngine
-from octopus.core.models import VisualSettings
-from octopus.core.storage import StateStore
-from octopus.core.viz_manager import VisualizationManager
-from octopus.core.workspace_manager import WorkspaceManager
-from octopus.ui.nexus_console import NexusConsoleWindow
-from octopus.visual.image_cache import ImageCache
-from octopus.visual.image_search import (
+from vision.bridge.qt_bridge import GuiCommandBridge
+from vision.config import VisionConfig
+from vision.core.layout_engine import LayoutEngine
+from vision.core.models import VisualSettings
+from vision.core.storage import StateStore
+from vision.core.viz_manager import VisualizationManager
+from vision.core.workspace_manager import WorkspaceManager
+from vision.ui.nexus_console import NexusConsoleWindow
+from vision.visual.image_cache import ImageCache
+from vision.visual.image_search import (
     ImageMetadata,
     ImageSearchClient,
     deduplicate_images,
     extract_images_from_html,
     validate_image_url,
 )
-from octopus.visual.visual_decision import VisualContext, VisualDecisionEngine
-from octopus.visual.visual_engine import VisualEngine
-from octopus.visual.widgets.image_gallery import ImageGalleryWidget
-from octopus.voice.voice_controller import VoiceController
+from vision.visual.visual_decision import VisualContext, VisualDecisionEngine
+from vision.visual.visual_engine import VisualEngine
+from vision.visual.widgets.image_gallery import ImageGalleryWidget
+from vision.voice.voice_controller import VoiceController
 
 
 _SILENT_MP3_BYTES = (b"\xff\xfb\x90\x00" + (b"\x00" * 413)) * 6
@@ -192,7 +192,7 @@ def test_scenarios_6_to_13_async_cache_errors_hud_and_voice(qt_app, tmp_path: Pa
             return list(self.items)[:max_images]
 
     store = StateStore(db_path=tmp_path / "visual_full.db")
-    cfg = OctopusConfig()
+    cfg = VisionConfig()
     ws = WorkspaceManager(cfg, store)
     layout = LayoutEngine(cfg)
     mgr = VisualizationManager(ws, layout, store, web_base_url="http://127.0.0.1:8766")
