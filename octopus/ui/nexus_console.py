@@ -367,6 +367,10 @@ class NexusConsoleWindow(QMainWindow):
             on_save_voice=self._save_voice_settings,
             on_save_visuals=self._save_visual_settings,
             on_clear_visual_cache=self._clear_visual_cache,
+            antigravity_auth=self.workspace.antigravity_auth,
+            antigravity_models=self.workspace.antigravity_models,
+            on_antigravity_model_changed=self._on_antigravity_model_changed,
+            on_antigravity_reset_conversation=self._on_antigravity_reset_conversation,
         )
         # Compatibility aliases for settings widgets
         self._theme_combo = self._page_settings.theme_combo
@@ -777,11 +781,42 @@ class NexusConsoleWindow(QMainWindow):
         self._console_visual_gallery.hide()
         self._append_stream("VISUAL", "Cleared intelligent image cache")
 
+    def _on_antigravity_model_changed(self, model_id: str) -> None:
+        ao = self.workspace.agent_orchestrator
+        cur = ao.settings if ao is not None else self.workspace.agent_settings
+        updated = cur.model_copy(update={"antigravity_model": model_id})
+        self.workspace.agent_settings = updated
+        if ao is not None:
+            ao.apply_settings(updated, persist=True)
+        else:
+            self.workspace.store.save_agent_settings(updated)
+
+    def _on_antigravity_reset_conversation(self) -> None:
+        if self.workspace.antigravity_controller is not None:
+            self.workspace.antigravity_controller.reset_conversation()
+        ao = self.workspace.agent_orchestrator
+        cur = ao.settings if ao is not None else self.workspace.agent_settings
+        updated = cur.model_copy(update={"antigravity_conversation_id": ""})
+        self.workspace.agent_settings = updated
+        if ao is not None:
+            ao.apply_settings(updated, persist=True)
+        else:
+            self.workspace.store.save_agent_settings(updated)
+        if hasattr(self._page_settings, "antigravity_section"):
+            self._page_settings.antigravity_section.set_conversation_id("")
+
     def _save_agent_settings(self) -> None:
+        cur = self.workspace.agent_settings
+        agy_sec = getattr(self._page_settings, "antigravity_section", None)
+        agy_model = agy_sec.selected_model_id() if agy_sec is not None else cur.antigravity_model
+        agy_timeout = int(agy_sec.spin_timeout.value()) if agy_sec is not None else cur.antigravity_timeout_sec
         settings = AgentSettings(
             provider=str(self._combo_agent_provider.currentData() or "auto"),  # type: ignore[arg-type]
             api_key=self._edit_agent_key.text().strip(),
             model=self._edit_agent_model.text().strip(),
+            antigravity_model=agy_model or cur.antigravity_model,
+            antigravity_conversation_id=cur.antigravity_conversation_id,
+            antigravity_timeout_sec=agy_timeout,
             base_url=self._edit_agent_base_url.text().strip(),
             auto_project_hud=self._cb_agent_hud.isChecked(),
             auto_speak_reply=self._cb_agent_speak.isChecked(),
