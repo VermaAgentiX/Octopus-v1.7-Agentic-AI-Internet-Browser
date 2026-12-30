@@ -1,4 +1,4 @@
-# OCTOPUS — J.A.R.V.I.S. like Agentic Visual Intelligence Platform
+# OCTOPUS — J.A.R.V.I.S. Agentic Visual Intelligence Platform
 
 > **Model-Independent Spatial Holographic HUD & Multi-Search Desktop Environment powered by FastMCP, PySide6, and Qt WebEngine.**
 
@@ -48,8 +48,9 @@ True translucent overlays (`rgba(3, 20, 30, 0.38)`) allowing underlying workspac
   - **Developer & Engineering (7)**: `api_explorer`, `database_explorer`, `file_explorer`, `code_diff`, `debugger`, `architecture_map`, `network_monitor`
   - **Data & Information (6)**: `data_table`, `geospatial_map`, `workflow_simulator`, `document_viewer`, `media_inspector`, `decision_matrix`
 
-### Control Console & Classic Multi-Search Preserved
-- **Main Control Console (`NexusConsoleWindow`)**: Unified **Neural Command Center** shell with collapsible grouped sidebar (`Overview`, `Visualizations`, `Multi-Search`, `Research & History`, `AgentOps`, `MCP Connections`, `System Monitor`, `HUD & Settings`), `Ctrl+K` Command Palette, on-demand resizable Activity Drawer, multi-select HUD Manager, Multi-Search Workspace Builder, 5-tab Research Library, 91-tool MCP Connection Center, live System Monitor, and 3-tab HUD/Voice/Visual Settings.
+### Control Console, Bottom Search Bar & Classic Multi-Search Preserved
+- **Native Antigravity CLI (`agy`) in Bottom Search Bar (`CommanderWindow`)**: Select `Antigravity` directly from the floating bottom search bar, authenticate via browser OAuth (`Connect Antigravity` / `Disconnect` using `agy login` / `agy logout`), choose dynamically discovered models (`agy models`), stream live NDJSON responses and structured MCP tool-execution events in an expandable drawer, maintain conversation continuity (`--conversation`), and cancel long-running turns without blocking the UI.
+- **Main Control Console (`NexusConsoleWindow`)**: Unified **Neural Command Center** shell with collapsible grouped sidebar (`Overview`, `Visualizations`, `Multi-Search`, `Research & History`, `AgentOps`, `MCP Connections`, `System Monitor`, `HUD & Settings`), `Ctrl+K` Command Palette, on-demand resizable Activity Drawer, multi-select HUD Manager, Multi-Search Workspace Builder, 5-tab Research Library, 91-tool MCP Connection Center, live System Monitor, and 3-tab HUD/Voice/Visual Settings (including Antigravity CLI settings).
 - **Source-Aware HUDs & First-Class Browser HUD**: Every relevant information HUD displays clickable source references (`sources` / item-level `source_url`) that open the exact URL directly inside Octopus's Multi-Search Browser HUD (`BrowserWindow`), while external FastMCP agents can also control, search, tile, and inspect Browser HUDs autonomously (`show_webpage`, `show_webpages`, `control_browser_hud`, `launch_multi_search`, `get_browser_state`, `open_source_in_browser`).
 - **Classic Octopus Workflows**: Parallel multi-engine search (`DuckDuckGo`, `Wikipedia`, `YouTube`, `Bing`, `Google`, `Google Images`, `ChatGPT Web`) rendered inside frameless translucent J.A.R.V.I.S. Browser HUDs, floating Commander HUD (`--hud`), legacy Intro UI (`--legacy`), voice search, rich-text drag-and-drop Notes Maker, screenshot capture, and PDF export.
 
@@ -142,7 +143,7 @@ Add Octopus to your MCP client configuration (e.g., Antigravity `mcp_config.json
 .\.venv\Scripts\python.exe -m pytest -v tests/
 ```
 
-Covers Pydantic schema validation for all 33 visualization types & secret redaction, SQLite persistence & Developer Mode migration, spatial `LayoutEngine` & hover collision avoidance, thread-safe FastMCP HTTP round-trips (91 tools), `LocalWebAssetServer` asset delivery, voice/visual engines, `circular_scanner` telemetry UI, the Neural Command Center console redesign, and source-aware HUDs / J.A.R.V.I.S. Browser HUDs (`tests/test_console_redesign.py`, `tests/test_source_aware_browser_hud.py` — 73 tests).
+Covers Pydantic schema validation for all 33 visualization types & secret redaction, SQLite persistence & Developer Mode migration, spatial `LayoutEngine` & hover collision avoidance, thread-safe FastMCP HTTP round-trips (91 tools), `LocalWebAssetServer` asset delivery, voice/visual engines, `circular_scanner` telemetry UI, the Neural Command Center console redesign, source-aware HUDs / J.A.R.V.I.S. Browser HUDs (`tests/test_console_redesign.py`, `tests/test_source_aware_browser_hud.py`), and Antigravity CLI integration (`tests/test_antigravity_cli_integration.py`).
 
 ---
 
@@ -161,12 +162,14 @@ octopus/
 │   └── storage.py             # SQLite StateStore + legacy CSV/JSON adapters
 ├── mcp_server/
 │   ├── server.py              # Background FastMCP HTTP server runner
-│   └── tools.py               # 26 MCP tools, capabilities resource & prompt
+│   └── tools.py               # 91 MCP tools, capabilities resource & prompt
+├── providers/
+│   └── antigravity/           # Native `agy` CLI detection, OAuth auth, models & NDJSON streaming
 ├── viz/
 │   ├── viz_window.py          # Frameless translucent Qt WebEngine HUD window
 │   ├── channel_adapter.py     # QWebChannel JS <-> Qt signal adapter
 │   └── web_server.py          # Local static asset HTTP server (:8766)
-├── ui/                        # Control console, Commander HUD, Browser, Toast, Theme
+├── ui/                        # Control console, Commander HUD, widgets, Browser, Toast, Theme
 └── assets/web/                # Holographic shell, CSS, vendor libs & 33 JS renderer files (core + 32 viz types)
 octopus_mcp_stdio.py           # Stdio-to-HTTP FastMCP proxy
 main.py / main_test.py         # Entry points

@@ -25,6 +25,12 @@ if TYPE_CHECKING:
     from octopus.core.intent_router import IntentRouter
     from octopus.core.performance_manager import PerformanceManager
     from octopus.core.search_service import SearchService
+    from octopus.providers.antigravity import (
+        AntigravityAgentController,
+        AntigravityAuthManager,
+        AntigravityCliManager,
+        AntigravityModelManager,
+    )
     from octopus.presentation.hud_router import HUDPresentationRouter
     from octopus.presentation.information_engine import InformationPresentationEngine
     from octopus.ui.browser_window import BrowserWindow
@@ -102,6 +108,10 @@ class WorkspaceManager:
         self.hud_coordinator: Any = None
         self.contextual_knowledge: Any = None
         self.browser_instance_manager: BrowserInstanceManager | None = None
+        self.antigravity_cli: AntigravityCliManager | None = None
+        self.antigravity_auth: AntigravityAuthManager | None = None
+        self.antigravity_models: AntigravityModelManager | None = None
+        self.antigravity_controller: AntigravityAgentController | None = None
         self._console_factory: Callable[[], NexusConsoleWindow] | None = None
 
         self.screen_width: int = 1920

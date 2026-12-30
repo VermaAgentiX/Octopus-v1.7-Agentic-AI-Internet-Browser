@@ -26,6 +26,12 @@ from octopus.core.search_service import SearchService
 from octopus.core.storage import StateStore
 from octopus.presentation.hud_router import HUDPresentationRouter
 from octopus.presentation.information_engine import InformationPresentationEngine
+from octopus.providers.antigravity import (
+    AntigravityAgentController,
+    AntigravityAuthManager,
+    AntigravityCliManager,
+    AntigravityModelManager,
+)
 
 LLMCallerFn = Callable[[str, str, AgentSettings], str]
 
@@ -152,6 +158,7 @@ class AgentOrchestrator(QObject):
         intent_router: Optional[IntentRouter] = None,
         search_service: Optional[SearchService] = None,
         knowledge_engine: Optional[ContextualKnowledgeEngine] = None,
+        antigravity_controller: Optional[AntigravityAgentController] = None,
         llm_caller: Optional[LLMCallerFn] = None,
         parent: QObject | None = None,
     ) -> None:
@@ -176,6 +183,32 @@ class AgentOrchestrator(QObject):
         self._llm_caller = llm_caller
         self.settings: AgentSettings = store.load_agent_settings()
 
+        if antigravity_controller is not None:
+            self.antigravity_controller = antigravity_controller
+            self.antigravity_cli = antigravity_controller.cli
+            self.antigravity_auth = antigravity_controller.auth
+            self.antigravity_models = antigravity_controller.models
+        else:
+            self.antigravity_cli = AntigravityCliManager()
+            self.antigravity_auth = AntigravityAuthManager(
+                self.antigravity_cli, async_manager=self.async_mgr, parent=self
+            )
+            self.antigravity_models = AntigravityModelManager(
+                self.antigravity_cli, async_manager=self.async_mgr, parent=self
+            )
+            self.antigravity_controller = AntigravityAgentController(
+                self.antigravity_cli,
+                self.antigravity_auth,
+                self.antigravity_models,
+                async_manager=self.async_mgr,
+                default_timeout_sec=float(self.settings.antigravity_timeout_sec),
+                parent=self,
+            )
+        if self.settings.antigravity_model:
+            self.antigravity_controller.set_selected_model(self.settings.antigravity_model)
+        if self.settings.antigravity_conversation_id:
+            self.antigravity_controller.set_conversation_id(self.settings.antigravity_conversation_id)
+
         self._queue_lock = threading.Lock()
         self._pending_requests: list[dict[str, Any]] = []
         self._request_records: dict[str, dict[str, Any]] = {}
@@ -183,6 +216,12 @@ class AgentOrchestrator(QObject):
 
     def apply_settings(self, settings: AgentSettings, *, persist: bool = True) -> None:
         self.settings = settings
+        if self.antigravity_controller is not None:
+            self.antigravity_controller.default_timeout_sec = max(10.0, float(settings.antigravity_timeout_sec))
+            if settings.antigravity_model:
+                self.antigravity_controller.set_selected_model(settings.antigravity_model)
+            if settings.antigravity_conversation_id != self.antigravity_controller.conversation_id:
+                self.antigravity_controller.set_conversation_id(settings.antigravity_conversation_id)
         if persist:
             self.store.save_agent_settings(settings)
         self.settings_changed.emit(settings)
@@ -238,10 +277,11 @@ class AgentOrchestrator(QObject):
 
         if prov == "antigravity":
             resolved_key = key or os.environ.get("GEMINI_API_KEY") or os.environ.get("GOOGLE_API_KEY") or ""
+            resolved_model = (s.antigravity_model or s.model or "").strip()
             return (
                 "antigravity",
                 resolved_key,
-                (s.model or "").strip(),
+                resolved_model,
                 (s.base_url or "").strip(),
             )
         if prov == "gemini":
@@ -356,6 +396,8 @@ class AgentOrchestrator(QObject):
         """Cancel an active request cleanly."""
         with self._queue_lock:
             ev = self._cancel_flags.get(req_id)
+        if self.antigravity_controller is not None:
+            self.antigravity_controller.cancel(req_id)
         if ev is None:
             return False
         ev.set()
@@ -456,6 +498,34 @@ class AgentOrchestrator(QObject):
                 }
                 self.query_finished.emit(req_id, result)
                 return
+
+            if provider == "antigravity":
+                if self.antigravity_cli.is_installed() or not api_key:
+                    agy_res = self._run_antigravity_cli(req_id, query, model, cancel_flag)
+                    if cancel_flag.is_set() or agy_res.cancelled:
+                        return
+                    if not agy_res.ok:
+                        raise RuntimeError(agy_res.error or "Antigravity CLI execution failed.")
+                    result = self._handle_llm_reply(
+                        req_id,
+                        query,
+                        provider,
+                        agy_res.response_text,
+                        intent=intent,
+                        sources=[],
+                        session_id=session_id,
+                        project_hud=(not agy_res.called_octopus_viz_tool),
+                        extra_meta={
+                            "conversation_id": agy_res.conversation_id,
+                            "model_id": agy_res.model_id,
+                            "tool_events": agy_res.tool_events,
+                            "called_octopus_viz_tool": agy_res.called_octopus_viz_tool,
+                            "duration_seconds": agy_res.duration_seconds,
+                            "usage": agy_res.usage,
+                        },
+                    )
+                    self.query_finished.emit(req_id, result)
+                    return
 
             search_future: Optional[concurrent.futures.Future] = None
             pool: Optional[concurrent.futures.ThreadPoolExecutor] = None
@@ -678,6 +748,67 @@ class AgentOrchestrator(QObject):
                 if txt:
                     self._emit_partial_chunk(req_id, txt, chunks)
         return "".join(chunks).strip()
+
+    def _run_antigravity_cli(
+        self,
+        req_id: str,
+        prompt_text: str,
+        model: str,
+        cancel_flag: threading.Event,
+    ):
+        """Execute query via installed `agy` CLI with live NDJSON streaming & MCP tool access."""
+        chunks: list[str] = []
+
+        def _on_delta(delta: str, acc: str) -> None:
+            clean_chunk = _strip_private_thoughts(delta)
+            clean_acc = _strip_private_thoughts(acc)
+            if not clean_chunk:
+                return
+            chunks.append(clean_chunk)
+            self.perf.mark_event(req_id, "first_useful_info_at")
+            self.partial_text_received.emit(req_id, clean_chunk, clean_acc)
+            self.event_bus.publish(
+                "agent.partial_text",
+                {"chunk": clean_chunk, "text": clean_acc},
+                request_id=req_id,
+            )
+
+        def _on_tool(ev: dict[str, Any]) -> None:
+            self.tool_activity_received.emit(req_id, ev)
+            self.event_bus.publish("agent.tool", ev, request_id=req_id)
+            tool_label = str(ev.get("tool") or "tool")
+            st = str(ev.get("status") or "running")
+            if st == "running":
+                self.query_status_changed.emit(req_id, f"Executing Tools: {tool_label}", "tool")
+            elif st == "error":
+                err = str(ev.get("error") or "Tool error")
+                self.query_status_changed.emit(req_id, f"Tool error ({tool_label}): {err[:100]}", "tool_error")
+
+        def _on_status(st: str) -> None:
+            stage = "thinking" if st.lower() == "thinking" else "tool"
+            self.query_status_changed.emit(req_id, st, stage)
+            self.event_bus.publish("agent.status", {"stage": stage, "message": st}, request_id=req_id)
+
+        res = self.antigravity_controller.run_prompt_sync(
+            prompt_text,
+            model_id=model,
+            timeout_sec=float(self.settings.antigravity_timeout_sec),
+            request_id=req_id,
+            cancel_flag=cancel_flag,
+            on_delta=_on_delta,
+            on_tool=_on_tool,
+            on_status=_on_status,
+        )
+        if res.conversation_id and res.conversation_id != self.settings.antigravity_conversation_id:
+            self.settings = self.settings.model_copy(
+                update={"antigravity_conversation_id": res.conversation_id}
+            )
+            self.async_mgr.submit(
+                self.store.save_agent_settings,
+                self.settings,
+                task_id=f"save-agy-conv-{req_id}",
+            )
+        return res
 
     def _run_antigravity(
         self,
@@ -959,6 +1090,8 @@ class AgentOrchestrator(QObject):
         intent: Optional[IntentClassification] = None,
         sources: list[dict[str, Any]] | None = None,
         session_id: str | None = None,
+        project_hud: bool | None = None,
+        extra_meta: dict[str, Any] | None = None,
     ) -> dict[str, Any]:
         clean_raw = _strip_private_thoughts(raw_reply)
         parsed = _extract_json_object(clean_raw)
@@ -1046,7 +1179,8 @@ class AgentOrchestrator(QObject):
             request_id=req_id,
         )
 
-        if self.settings.auto_project_hud:
+        should_project = self.settings.auto_project_hud if project_hud is None else (self.settings.auto_project_hud and project_hud)
+        if should_project:
             present_out = self.bridge.dispatch_sync("viz.present", req_payload, timeout=20.0)
             self.perf.mark_event(req_id, "first_rendered_result_at", hud_type=routing.primary_hud)
 
@@ -1063,7 +1197,7 @@ class AgentOrchestrator(QObject):
 
         self.perf.mark_event(req_id, "final_response_at", status="completed")
         self.agent_log.emit("AGENT", f"Answered via {provider}: {req_payload['title']}")
-        return {
+        out = {
             "ok": True,
             "mode": provider,
             "request_id": req_id,
@@ -1072,6 +1206,9 @@ class AgentOrchestrator(QObject):
             "routing": routing.all_huds(),
             "presentation": present_out,
         }
+        if extra_meta:
+            out.update(extra_meta)
+        return out
 
     @staticmethod
     def _normalize_sources_for_hud(sources: list[dict[str, Any]] | None) -> list[dict[str, Any]]:

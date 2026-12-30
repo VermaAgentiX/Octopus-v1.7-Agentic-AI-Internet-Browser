@@ -645,6 +645,9 @@ class AgentSettings(BaseModel):
     provider: Literal["auto", "gemini", "openai", "antigravity", "ollama", "mcp_only"] = "auto"
     api_key: str = ""
     model: str = ""
+    antigravity_model: str = ""
+    antigravity_conversation_id: str = ""
+    antigravity_timeout_sec: int = Field(default=300, ge=15, le=1800)
     base_url: str = ""
     auto_project_hud: bool = True
     auto_speak_reply: bool = True

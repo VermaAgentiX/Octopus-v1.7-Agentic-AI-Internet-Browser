@@ -866,6 +866,12 @@ def run_app(ui_mode: str = "nexus", argv: list[str] | None = None) -> int:
             performance_manager=perf,
         )
         workspace.agent_orchestrator = agent_orchestrator
+        workspace.antigravity_cli = agent_orchestrator.antigravity_cli
+        workspace.antigravity_auth = agent_orchestrator.antigravity_auth
+        workspace.antigravity_models = agent_orchestrator.antigravity_models
+        workspace.antigravity_controller = agent_orchestrator.antigravity_controller
+        agent_orchestrator.antigravity_auth.refresh_status_async()
+        agent_orchestrator.antigravity_models.discover_async()
         workspace.agent_intelligence = agent_intelligence
         workspace.context_manager = agent_orchestrator.context_mgr
         workspace.intent_router = agent_orchestrator.intent_router
@@ -935,6 +941,8 @@ def run_app(ui_mode: str = "nexus", argv: list[str] | None = None) -> int:
         perf.mark_startup_milestone("subsystems_ready_ms")
 
     def _shutdown() -> None:
+        if runtime["agent_orchestrator"] is not None and runtime["agent_orchestrator"].antigravity_controller is not None:
+            runtime["agent_orchestrator"].antigravity_controller.cancel()
         if runtime["hud_coordinator"] is not None:
             runtime["hud_coordinator"].shutdown()
         if runtime["system_stats_hud"] is not None:

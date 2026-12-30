@@ -6,6 +6,11 @@
 
 ## What Changed in v1.72 / Neural Command Center & Browser HUD Upgrade (Handoff Summary)
 
+- **Native Antigravity CLI (`agy`) Integration (`octopus/providers/antigravity/`, `octopus/ui/widgets/`, `commander_window.py`, `agent_orchestrator.py`, `models.py`, `settings_page.py`, `app.py`)**:
+  - Added `octopus/providers/antigravity/` (`cli_manager.py`, `auth_manager.py`, `model_manager.py`, `streaming.py`, `agent_controller.py`) supporting automatic Windows/`PATH` `agy` detection, `agy login --status` / browser `agy login` / `agy logout`, dynamic `agy models` discovery with medium-model default & graceful fallback, verified `agy --output-format stream-json` NDJSON streaming, structured tool-event separation, permission-error guidance (without `--dangerously-skip-permissions`), cancellation, and `--conversation <id>` continuity.
+  - Integrated `BottomSearchBarWidget` into `CommanderWindow` (provider + model comboboxes, `Connect Antigravity` / `Disconnect` / account identity, `Ready`/`Thinking`/`Executing Tools`/`Completed`/`Failed`/`Cancelled` status, tool activity list, error banner, and collapsible/expandable streaming Markdown output drawer) and `AntigravitySettingsWidget` into `HudSettingsPage`.
+  - Extended `AgentSettings` with `antigravity_model`, `antigravity_conversation_id`, and `antigravity_timeout_sec`; wired `AgentOrchestrator` to skip redundant `auto_project_hud` overlays when `agy` directly invokes Octopus visualization MCP tools.
+  - Added `tests/test_antigravity_cli_integration.py` (7 tests covering all CLI, auth, model, streaming, MCP tool, error, cancellation, and UI flows).
 - **Source-Aware Visual Intelligence & First-Class Browser HUD (`models.py`, `viz_manager.py`, `workspace_manager.py`, `browser_window.py`, `viz_window.py`, `core.js`, `hud/`, `mcp_server/tools.py`, `agent_orchestrator.py`, `contextual_knowledge.py`)**:
   - Enriched `SourceLink` and added `sources` + item-level `source_url` across all relevant HUD payloads (`validate_viz_payload` normalizes/deduplicates `sources` across all supported `VizType`s).
   - Clicking any source reference in WebEngine HUDs (`core.js` `OctopusViz.openSourceUrl` / `_VizWebPage`) or Native HUDs (`BaseHoloHud.source_clicked`, `SourceCardWidget`, `SourceAttributionWidget`, `HudCoordinator`) routes to `VisualizationManager.open_source_in_browser(...)`, opening the exact URL inside Octopus's existing unfrozen Multi-Search `BrowserWindow` (or creating/reusing `multisearch-browser`).
@@ -110,6 +115,13 @@ VisualizationManager / AgentOrchestrator / VoiceController / VisualEngine
 - `storage.py`: `StateStore` managing SQLite (`octopus_state.db`: `visualizations`, `search_history`, `bookmarks`, `app_settings` + `INFO_PREFS_MIGRATION_VERSION=2` migration) plus legacy `layouts.json`, `data_url.json`, and `searches_list.csv`.
 - `agent_orchestrator.py`: `AgentOrchestrator` powering direct questions from the `CommanderWindow` searchbar (and `ask_octopus_agent` MCP tool). Resolves backend in order: explicit `AgentSettings.provider` (`gemini`, `openai`, `ollama`, `mcp_only`) or `auto` (checks `GEMINI_API_KEY` / `GOOGLE_API_KEY`, `OPENAI_API_KEY`, local Ollama at `127.0.0.1:11434/api/tags`, else queues into thread-safe `pending_requests` for MCP pickup). Parses structured JSON HUD plans and dispatches `viz.present` + `voice.task_complete`.
 
+### `octopus/providers/antigravity/` — Native Antigravity CLI (`agy`) Backend
+- `cli_manager.py`: Locates `agy` across `PATH` and Windows install directories; executes non-shell argument lists with separated `stdout`/`stderr` and `CREATE_NO_WINDOW`.
+- `auth_manager.py`: Browser OAuth via `agy login`, status verification via `agy login --status`, account extraction, and `agy logout`.
+- `model_manager.py`: Dynamic model discovery via `agy models`, model ID validation, medium-model defaults, and fallback handling.
+- `streaming.py`: Verified NDJSON parser for `agy --output-format stream-json` (`init`, `step_update`, `result`) and tool permission guidance.
+- `agent_controller.py`: Non-blocking streaming execution, cancellation, `--conversation` session continuity, and Octopus MCP viz tool tracking.
+
 ### `octopus/bridge/` & `octopus/mcp_server/` — Cross-Thread & FastMCP
 - `bridge/qt_bridge.py`: `GuiCommandBridge` (`dispatch_sync`, `dispatch_async`, signal tracking for MCP call telemetry).
 - `mcp_server/server.py`: `McpServerRunner` hosting `FastMCP` via `uvicorn` on a daemon thread.
@@ -162,7 +174,8 @@ VisualizationManager / AgentOrchestrator / VoiceController / VisualEngine
   - `JarvisStartupHud` (`420×420`): Animated circular splash with 36-bar voice-reactive radial equalizer synced to startup speech; emits `finished` to reveal `CommanderWindow` + `JarvisSystemStatsHud`.
   - `JarvisVoiceHud` (`176×176`): Compact bottom-right circular HUD (`WA_ShowWithoutActivating`) that fades in whenever `VoiceController` speaks (suppressed during startup splash) and hides `450ms` after speech ends.
 - `system_stats_hud.py`: `JarvisSystemStatsHud` (`228×228`) anchored top-right, draggable, interactive CPU/RAM/GPU/DSK orbital pods, polling live **CPU %** (`GetSystemTimes`), **RAM % & GB** (`GlobalMemoryStatusEx`), **GPU % & °C** (`nvidia-smi` async with `CREATE_NO_WINDOW`), and **Disk %** (`shutil.disk_usage`).
-- `commander_window.py`: Bottom floating searchbar dock with `icons.py` vector icon buttons (`spark` Ask AI, `mic`, `globe` Web, `compass` Explore, `grid` Tile, `console`, `mute` Silence, `hide`). Pressing `Enter` calls `ask_agent()`.
+- `commander_window.py`: Bottom floating searchbar dock embedding `BottomSearchBarWidget` (`octopus/ui/widgets/bottom_searchbar.py`) for Antigravity/provider/model selection, browser OAuth auth status, live streaming & tool activity drawer, plus `icons.py` vector icon buttons (`spark` Ask AI, `mic`, `globe` Web, `compass` Explore, `grid` Tile, `console`, `mute` Silence, `hide`). Pressing `Enter` calls `ask_agent()`.
+- `widgets/antigravity_settings.py`: Console Settings card embedded in `octopus/ui/console_pages/settings_page.py` for Antigravity CLI auth, model selection, timeout, and conversation reset.
 - `nexus_console.py`: Futuristic `NexusConsoleWindow` with `_HoloBlueprintBackdrop`, live 60 FPS `_HoloConsoleCoreWidget` in the Command Deck hero, 7 workspace tabs (including `06 System && HUD` with `06E // J.A.R.V.I.S. AI AGENT ENGINE` & `06F // INFORMATION PREFERENCES & MODES`, and `07 AgentOps Live` 3-column cockpit), and filterable live stream dock. **Opening the Console automatically hides active floating HUDs & `JarvisSystemStatsHud`; closing (`×`) or minimizing restores them** (and hides rather than destroying Console when `CommanderWindow` is active).
 - `icons.py`: Pure `QPainter` vector HUD icon generator (`make_hud_icon`).
 - `theme.py`: `THEMES` (`jarvis_hud` default, `obsidian_neural`, `cyber_cyan`, `crimson_kernel`, `amber_breaker`) + `build_nexus_stylesheet()`.
@@ -186,6 +199,7 @@ Use the project virtualenv Python (example path: `C:\Projects\Octopus v1.71\.ven
 ```
 
 ### Test Suite Coverage (`tests/`)
+- `tests/test_antigravity_cli_integration.py` — Antigravity CLI detection, `agy login`/`logout`/`--status`, dynamic `agy models`, NDJSON tool vs. text separation, `BottomSearchBarWidget` + `CommanderWindow` streaming/MCP/continuation, `AntigravitySettingsWidget`, permission error visibility, and cancellation
 - `tests/test_v172_overhaul.py` — Developer Mode default & migration, all 33 `VizType` schemas & secret redaction, 20 new JS renderers, priority routing, hover expansion + delay + interaction lock + collision avoidance + `low_gpu_mode`, FastMCP round-trip for all 20 new tools & HUD controls, and benchmarks
 - `tests/test_agent_intelligence_and_preferences.py` — `AgentIntelligenceEngine`, `InformationPreferenceEngine`, `HudCoordinator`, Console AgentOps, and intelligence MCP round-trip
 - `tests/test_overhaul_performance_and_huds.py` — Intent/HUD routing, `DataValidator`, context compaction, search deduplication, streaming/cancellation, 9 native HUDs + profiler, voice sync

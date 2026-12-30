@@ -31,6 +31,7 @@ from octopus.ui.browser_window import BrowserWindow
 from octopus.ui.history_window import HistoryWindow
 from octopus.ui.icons import make_hud_icon
 from octopus.ui.notes_window import NotesWindow
+from octopus.ui.widgets.bottom_searchbar import BottomSearchBarWidget
 
 if TYPE_CHECKING:
     from octopus.bridge.qt_bridge import GuiCommandBridge
@@ -126,15 +127,13 @@ class CommanderWindow(QMainWindow):
         self.bridge.explore_urls_ready.connect(self._on_explore_urls)
         self.viz_manager.visualizations_changed.connect(self._refresh_viz_menu)
         self.bridge.mcp_status_changed.connect(self._on_mcp_status_changed)
-        if self.workspace.agent_orchestrator is not None:
-            ao = self.workspace.agent_orchestrator
-            ao.query_started.connect(self._on_agent_started)
-            ao.query_intent_ready.connect(self._on_agent_intent)
-            ao.query_finished.connect(self._on_agent_done)
-            ao.query_failed.connect(self._on_agent_failed)
-            ao.query_cancelled.connect(self._on_agent_cancelled)
+
         self._active_req_id: str | None = None
         self._perf_hud = None
+        self._agy_auth = None
+        self._agy_models = None
+        self._agy_controller = None
+        self._init_antigravity_bindings()
 
         self.snap1 = 0
         self.txt3 = ""
@@ -150,6 +149,7 @@ class CommanderWindow(QMainWindow):
         self._cleanup_intro()
         self.refresher()
         self._refresh_viz_menu()
+        self.refresh_antigravity_state()
 
     def _build_ui(self) -> None:
         central = QWidget(self)
@@ -248,71 +248,31 @@ class CommanderWindow(QMainWindow):
 
         root.addWidget(self._menubar)
 
-        # Row 2: Search input + crisp HUD control buttons
-        row = QHBoxLayout()
-        row.setContentsMargins(0, 0, 0, 0)
-        row.setSpacing(6)
-
-        self._badge = QLabel("◈ J.A.R.V.I.S.", central)
-        self._badge.setStyleSheet(
-            "color: #00FFD1; font-family: 'Cascadia Mono', Consolas, monospace; "
-            "font-size: 10.5px; font-weight: bold; padding: 0 4px;"
+        # Row 2+: Unified Antigravity-aware bottom search bar
+        self._search_bar = BottomSearchBarWidget(
+            on_mic=self.listener,
+            on_search=self.search,
+            on_explore=self.google_connector,
+            on_tile=lambda: self.viz_manager.arrange_workspace("grid"),
+            on_console=self._show_console,
+            on_stop_voice=self._stop_voice,
+            on_minimize=self.minimiser,
+            parent=central,
         )
-        row.addWidget(self._badge)
-
-        self._search_edit = QLineEdit(central)
-        self._search_edit.setPlaceholderText("Ask J.A.R.V.I.S. anything or search workspace (Enter)...")
-        self._search_edit.setStyleSheet(
-            """
-            QLineEdit {
-                background-color: #061019;
-                color: #00FFD1;
-                border: 1px solid #13475E;
-                border-radius: 7px;
-                padding: 6px 10px;
-                font-family: "Cascadia Mono", Consolas, monospace;
-                font-size: 12.5px;
-            }
-            QLineEdit:focus { border: 1px solid #00E5FF; }
-            """
-        )
-        self._search_edit.returnPressed.connect(self.ask_agent)
+        self._badge = self._search_bar.badge_label
+        self._search_edit = self._search_bar.search_edit
         self._search_edit.textChanged.connect(self.adjust_window_size)
-        row.addWidget(self._search_edit, 1)
+        self._search_bar.ask_requested.connect(self.ask_agent)
+        self._search_bar.provider_changed.connect(self._on_provider_selected)
+        self._search_bar.model_changed.connect(self._on_model_selected)
+        self._search_bar.connect_requested.connect(self._on_connect_antigravity)
+        self._search_bar.disconnect_requested.connect(self._on_disconnect_antigravity)
+        self._search_bar.refresh_requested.connect(self._on_refresh_antigravity)
+        self._search_bar.cancel_requested.connect(self._cancel_active_request)
+        self._search_bar.new_session_requested.connect(self._on_new_antigravity_session)
+        self._search_bar.layout_size_changed.connect(self.adjust_window_size)
 
-        btn_css = (
-            "QPushButton { background-color: rgba(11, 30, 46, 210); color: #00E5FF; border: 1px solid #13475E; "
-            "border-radius: 8px; padding: 0px; }"
-            "QPushButton:hover { background-color: rgba(0, 229, 255, 0.18); border-color: #00FFD1; }"
-            "QPushButton:pressed { background-color: rgba(0, 255, 209, 0.25); }"
-        )
-        ask_btn_css = (
-            "QPushButton { background-color: rgba(0, 229, 255, 0.20); color: #00FFD1; border: 1px solid #00E5FF; "
-            "border-radius: 8px; padding: 0px; }"
-            "QPushButton:hover { background-color: rgba(0, 255, 209, 0.28); border-color: #E8FCFF; }"
-            "QPushButton:pressed { background-color: rgba(0, 255, 209, 0.36); }"
-        )
-
-        def _icon_btn(icon_kind: str, tip: str, slot, *, primary: bool = False, color: str = "#00E5FF") -> QPushButton:
-            b = QPushButton(central)
-            b.setFixedSize(34, 34)
-            b.setIcon(make_hud_icon(icon_kind, color=color, size=18))
-            b.setIconSize(QSize(18, 18))
-            b.setToolTip(tip)
-            b.setStyleSheet(ask_btn_css if primary else btn_css)
-            b.clicked.connect(slot)
-            return b
-
-        row.addWidget(_icon_btn("spark", "Ask J.A.R.V.I.S. Agent (Enter)", self.ask_agent, primary=True, color="#00FFD1"))
-        row.addWidget(_icon_btn("mic", "Voice Input (Microphone)", self.listener, color="#00E5FF"))
-        row.addWidget(_icon_btn("globe", "Web Multi-Search across browsers", self.search, color="#00E5FF"))
-        row.addWidget(_icon_btn("compass", "Google Explore across panes", self.google_connector, color="#00E5FF"))
-        row.addWidget(_icon_btn("grid", "Tile all windows to screen", lambda: self.viz_manager.arrange_workspace("grid"), color="#00E5FF"))
-        row.addWidget(_icon_btn("console", "Open Control Console", self._show_console, color="#00FFD1"))
-        row.addWidget(_icon_btn("mute", "Silence active J.A.R.V.I.S. voice", self._stop_voice, color="#FF9D35"))
-        row.addWidget(_icon_btn("hide", "Hide / Restore HUDs (Ctrl+M)", self.minimiser, color="#83BFCB"))
-
-        root.addLayout(row)
+        root.addWidget(self._search_bar)
         self.setCentralWidget(central)
 
         # Compatibility shim for callers referencing .form7
@@ -322,6 +282,169 @@ class CommanderWindow(QMainWindow):
             actionHide_minimise=self._act_min,
             actionHide_Borders=self._act_borders,
         )
+
+    def _init_antigravity_bindings(self) -> None:
+        ao = self.workspace.agent_orchestrator
+        if ao is not None:
+            ao.query_started.connect(self._on_agent_started)
+            ao.query_intent_ready.connect(self._on_agent_intent)
+            ao.query_status_changed.connect(self._on_agent_status)
+            ao.partial_text_received.connect(self._on_agent_partial_text)
+            ao.tool_activity_received.connect(self._on_agent_tool_activity)
+            ao.query_finished.connect(self._on_agent_done)
+            ao.query_failed.connect(self._on_agent_failed)
+            ao.query_cancelled.connect(self._on_agent_cancelled)
+            ao.settings_changed.connect(self._on_agent_settings_changed)
+            self._agy_auth = ao.antigravity_auth
+            self._agy_models = ao.antigravity_models
+            self._agy_controller = ao.antigravity_controller
+        else:
+            from octopus.providers.antigravity import (
+                AntigravityAuthManager,
+                AntigravityCliManager,
+                AntigravityModelManager,
+            )
+
+            cli = self.workspace.antigravity_cli or AntigravityCliManager()
+            self._agy_auth = self.workspace.antigravity_auth or AntigravityAuthManager(cli, parent=self)
+            self._agy_models = self.workspace.antigravity_models or AntigravityModelManager(cli, parent=self)
+            self._agy_controller = self.workspace.antigravity_controller
+
+        if self._agy_auth is not None:
+            self._agy_auth.auth_status_changed.connect(self._on_agy_auth_changed)
+            self._agy_auth.login_started.connect(self._on_agy_login_started)
+            self._agy_auth.login_finished.connect(self._on_agy_login_finished)
+            self._agy_auth.logout_finished.connect(self._on_agy_logout_finished)
+        if self._agy_models is not None:
+            self._agy_models.models_updated.connect(self._on_agy_models_updated)
+        if self._agy_controller is not None:
+            self._agy_controller.conversation_updated.connect(self._on_agy_conversation_updated)
+
+    def refresh_antigravity_state(self, *, force_cli_probe: bool = False) -> None:
+        settings = self.workspace.agent_orchestrator.settings if self.workspace.agent_orchestrator is not None else self.workspace.agent_settings
+        self._search_bar.set_provider(settings.provider)
+        if self._agy_models is not None:
+            chosen = self._search_bar.set_models(
+                self._agy_models.models,
+                settings.antigravity_model or settings.model,
+            )
+            if self._agy_controller is not None and chosen:
+                self._agy_controller.set_selected_model(chosen)
+        if self._agy_auth is not None:
+            self._search_bar.set_auth_status(self._agy_auth.current_status)
+        if self._agy_controller is not None:
+            self._search_bar.set_conversation_id(self._agy_controller.conversation_id)
+
+        if os.environ.get("OCTOPUS_SKIP_AUTO_CLI_PROBE") == "1" and not force_cli_probe:
+            return
+        if force_cli_probe or (self._agy_auth is not None and not self._agy_auth.current_status.executable_path):
+            if self._agy_auth is not None:
+                self._agy_auth.refresh_status_async()
+        if force_cli_probe or (self._agy_models is not None and not self._agy_models.discovered_from_cli):
+            if self._agy_models is not None:
+                self._agy_models.discover_async()
+
+    def _on_provider_selected(self, provider: str) -> None:
+        ao = self.workspace.agent_orchestrator
+        cur = ao.settings if ao is not None else self.workspace.agent_settings
+        updated = cur.model_copy(update={"provider": provider})
+        self.workspace.agent_settings = updated
+        if ao is not None:
+            ao.apply_settings(updated, persist=True)
+        else:
+            self.workspace.store.save_agent_settings(updated)
+
+    def _on_model_selected(self, model_id: str) -> None:
+        ao = self.workspace.agent_orchestrator
+        cur = ao.settings if ao is not None else self.workspace.agent_settings
+        updated = cur.model_copy(update={"antigravity_model": model_id})
+        self.workspace.agent_settings = updated
+        if self._agy_controller is not None:
+            self._agy_controller.set_selected_model(model_id)
+        if ao is not None:
+            ao.apply_settings(updated, persist=True)
+        else:
+            self.workspace.store.save_agent_settings(updated)
+
+    def _on_connect_antigravity(self) -> None:
+        if self._agy_auth is not None:
+            self._agy_auth.login_async()
+
+    def _on_disconnect_antigravity(self) -> None:
+        if self._agy_auth is not None:
+            self._agy_auth.logout_async()
+
+    def _on_refresh_antigravity(self) -> None:
+        self.refresh_antigravity_state(force_cli_probe=True)
+
+    def _on_new_antigravity_session(self) -> None:
+        if self._agy_controller is not None:
+            self._agy_controller.reset_conversation()
+        ao = self.workspace.agent_orchestrator
+        cur = ao.settings if ao is not None else self.workspace.agent_settings
+        updated = cur.model_copy(update={"antigravity_conversation_id": ""})
+        self.workspace.agent_settings = updated
+        if ao is not None:
+            ao.apply_settings(updated, persist=True)
+        else:
+            self.workspace.store.save_agent_settings(updated)
+        self._search_bar.set_conversation_id("")
+        self._search_bar.set_execution_state("Ready", busy=False)
+
+    @Slot(object)
+    def _on_agy_auth_changed(self, status) -> None:
+        self._search_bar.set_auth_status(status)
+        self.adjust_window_size()
+
+    @Slot()
+    def _on_agy_login_started(self) -> None:
+        self._search_bar.set_auth_busy(True, "Opening browser sign-in...")
+
+    @Slot(bool, str)
+    def _on_agy_login_finished(self, ok: bool, message: str) -> None:
+        self._search_bar.set_auth_busy(False)
+        if self._agy_auth is not None:
+            self._search_bar.set_auth_status(self._agy_auth.current_status)
+        if not ok and message:
+            self._search_bar.show_error(message)
+        elif ok and self._agy_models is not None:
+            self._agy_models.discover_async()
+
+    @Slot(bool, str)
+    def _on_agy_logout_finished(self, ok: bool, message: str) -> None:
+        self._search_bar.set_auth_busy(False)
+        if self._agy_auth is not None:
+            self._search_bar.set_auth_status(self._agy_auth.current_status)
+        if not ok and message:
+            self._search_bar.show_error(message)
+
+    @Slot(list, bool, str)
+    def _on_agy_models_updated(self, models: list, _from_cli: bool, notice: str) -> None:
+        ao = self.workspace.agent_orchestrator
+        cur = ao.settings if ao is not None else self.workspace.agent_settings
+        preferred = cur.antigravity_model or cur.model
+        chosen = self._search_bar.set_models(models, preferred)
+        if chosen and chosen != cur.antigravity_model and cur.provider == "antigravity":
+            updated = cur.model_copy(update={"antigravity_model": chosen})
+            self.workspace.agent_settings = updated
+            if ao is not None:
+                ao.apply_settings(updated, persist=True)
+        if notice and cur.provider == "antigravity" and "unavailable" in notice.lower():
+            self._search_bar.show_error(notice)
+
+    @Slot(str)
+    def _on_agy_conversation_updated(self, conversation_id: str) -> None:
+        self._search_bar.set_conversation_id(conversation_id)
+
+    @Slot(object)
+    def _on_agent_settings_changed(self, settings) -> None:
+        self._search_bar.set_provider(settings.provider)
+        if self._agy_models is not None:
+            self._search_bar.set_models(
+                self._agy_models.models,
+                settings.antigravity_model or settings.model,
+            )
+        self._search_bar.set_conversation_id(settings.antigravity_conversation_id)
 
     def _toggle_voice_mute(self) -> None:
         vc = self.workspace.voice_controller
@@ -342,6 +465,8 @@ class CommanderWindow(QMainWindow):
 
     def ask_agent(self) -> None:
         """Send the searchbar prompt to the J.A.R.V.I.S. AgentOrchestrator."""
+        if getattr(self._search_bar, "_busy", False):
+            return
         query = self._search_edit.text().strip()
         if query.lower() == "close":
             QApplication.exit()
@@ -370,13 +495,19 @@ class CommanderWindow(QMainWindow):
             self.workspace.agent_orchestrator.cancel(self._active_req_id)
 
     @Slot(str, str)
-    def _on_agent_started(self, req_id: str, _query: str) -> None:
+    def _on_agent_started(self, req_id: str, query: str) -> None:
         self._active_req_id = req_id
         self._badge.setText("◈ PROCESSING...")
         self._badge.setStyleSheet(
             "color: #FF9D35; font-family: 'Cascadia Mono', Consolas, monospace; "
             "font-size: 10.5px; font-weight: bold; padding: 0 4px;"
         )
+        ao = self.workspace.agent_orchestrator
+        if ao is not None and ao.settings.provider == "antigravity":
+            model_id = self._search_bar.selected_model_id() or ao.settings.antigravity_model
+            self._search_bar.begin_stream(req_id, query, model_id=model_id)
+        else:
+            self._search_bar.set_execution_state("Thinking", busy=True)
 
     @Slot(str, dict)
     def _on_agent_intent(self, _req_id: str, intent: dict) -> None:
@@ -387,29 +518,62 @@ class CommanderWindow(QMainWindow):
             "font-size: 10.5px; font-weight: bold; padding: 0 4px;"
         )
 
+    @Slot(str, str, str)
+    def _on_agent_status(self, req_id: str, status_msg: str, stage: str) -> None:
+        if req_id != self._active_req_id:
+            return
+        if stage == "thinking":
+            self._search_bar.set_execution_state("Thinking", busy=True)
+        elif stage in {"tool", "tool_error"}:
+            self._search_bar.set_execution_state("Executing Tools", busy=True)
+        elif status_msg.startswith("Executing Tools"):
+            self._search_bar.set_execution_state("Executing Tools", busy=True)
+
+    @Slot(str, str, str)
+    def _on_agent_partial_text(self, req_id: str, _chunk: str, accumulated: str) -> None:
+        if req_id != self._active_req_id:
+            return
+        self._search_bar.append_stream_text(accumulated)
+
     @Slot(str, dict)
-    def _on_agent_done(self, _req_id: str, _res: dict) -> None:
+    def _on_agent_tool_activity(self, req_id: str, ev: dict) -> None:
+        if req_id != self._active_req_id:
+            return
+        self._search_bar.add_tool_event(ev)
+
+    @Slot(str, dict)
+    def _on_agent_done(self, req_id: str, res: dict) -> None:
         self._badge.setText("◈ J.A.R.V.I.S.")
         self._badge.setStyleSheet(
             "color: #00FFD1; font-family: 'Cascadia Mono', Consolas, monospace; "
             "font-size: 10.5px; font-weight: bold; padding: 0 4px;"
         )
+        if req_id == self._active_req_id:
+            self._active_req_id = None
+            final_txt = str(res.get("spoken_summary") or "")
+            self._search_bar.finish_stream(final_txt)
 
     @Slot(str, str)
-    def _on_agent_failed(self, _req_id: str, _err: str) -> None:
+    def _on_agent_failed(self, req_id: str, err: str) -> None:
         self._badge.setText("◈ ERROR")
         self._badge.setStyleSheet(
             "color: #FF5263; font-family: 'Cascadia Mono', Consolas, monospace; "
             "font-size: 10.5px; font-weight: bold; padding: 0 4px;"
         )
+        if req_id == self._active_req_id:
+            self._active_req_id = None
+            self._search_bar.fail_stream(err)
 
     @Slot(str)
-    def _on_agent_cancelled(self, _req_id: str) -> None:
+    def _on_agent_cancelled(self, req_id: str) -> None:
         self._badge.setText("◈ J.A.R.V.I.S.")
         self._badge.setStyleSheet(
             "color: #00FFD1; font-family: 'Cascadia Mono', Consolas, monospace; "
             "font-size: 10.5px; font-weight: bold; padding: 0 4px;"
         )
+        if req_id == self._active_req_id:
+            self._active_req_id = None
+            self._search_bar.cancel_stream()
 
     def _cleanup_intro(self) -> None:
         if self.workspace.intro_window is not None:
@@ -495,14 +659,17 @@ class CommanderWindow(QMainWindow):
 
     def adjust_window_size(self) -> None:
         avail = QApplication.primaryScreen().availableGeometry() if QApplication.primaryScreen() else None
-        max_w = (avail.width() - 40) if avail else 1280
+        max_w = (avail.width() - 40) if avail else 1360
+        max_h = int(avail.height() * 0.60) if avail else 540
         text_width = (
-            self._search_edit.fontMetrics().boundingRect(self._search_edit.text()).width() + 450
+            self._search_edit.fontMetrics().boundingRect(self._search_edit.text()).width() + 740
         )
-        new_width = min(max_w, max(820, text_width))
-        if abs(new_width - self.width()) < 16 and self.height() == 82:
+        new_width = min(max_w, max(980, text_width))
+        hint_h = self.centralWidget().sizeHint().height() if self.centralWidget() is not None else 112
+        new_height = min(max_h, max(108, hint_h + 6))
+        if abs(new_width - self.width()) < 16 and abs(new_height - self.height()) < 4:
             return
-        self.setFixedSize(new_width, 82)
+        self.setFixedSize(new_width, new_height)
         self.center_window()
 
     def center_window(self) -> None:
@@ -688,6 +855,44 @@ class CommanderWindow(QMainWindow):
             )
 
     def closeEvent(self, event) -> None:
+        ao = self.workspace.agent_orchestrator
+        if ao is not None:
+            for sig, slot in (
+                (ao.query_started, self._on_agent_started),
+                (ao.query_intent_ready, self._on_agent_intent),
+                (ao.query_status_changed, self._on_agent_status),
+                (ao.partial_text_received, self._on_agent_partial_text),
+                (ao.tool_activity_received, self._on_agent_tool_activity),
+                (ao.query_finished, self._on_agent_done),
+                (ao.query_failed, self._on_agent_failed),
+                (ao.query_cancelled, self._on_agent_cancelled),
+                (ao.settings_changed, self._on_agent_settings_changed),
+            ):
+                try:
+                    sig.disconnect(slot)
+                except Exception:
+                    pass
+        if self._agy_auth is not None:
+            for sig, slot in (
+                (self._agy_auth.auth_status_changed, self._on_agy_auth_changed),
+                (self._agy_auth.login_started, self._on_agy_login_started),
+                (self._agy_auth.login_finished, self._on_agy_login_finished),
+                (self._agy_auth.logout_finished, self._on_agy_logout_finished),
+            ):
+                try:
+                    sig.disconnect(slot)
+                except Exception:
+                    pass
+        if self._agy_models is not None:
+            try:
+                self._agy_models.models_updated.disconnect(self._on_agy_models_updated)
+            except Exception:
+                pass
+        if self._agy_controller is not None:
+            try:
+                self._agy_controller.conversation_updated.disconnect(self._on_agy_conversation_updated)
+            except Exception:
+                pass
         self.workspace.commander_window = None
         self.deleteLater()
         super().closeEvent(event)

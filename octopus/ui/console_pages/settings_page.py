@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from typing import Callable
+from typing import Any, Callable, Optional
 
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import (
@@ -29,6 +29,7 @@ from octopus.ui.console_components import (
     make_label,
 )
 from octopus.ui.theme import THEMES, ThemeSpec
+from octopus.ui.widgets.antigravity_settings import AntigravitySettingsWidget
 from octopus.voice.tts_engine import AVAILABLE_VOICES, HINDI_VOICES
 
 
@@ -59,10 +60,18 @@ class HudSettingsPage(QWidget):
         on_save_voice: Callable[[], None],
         on_save_visuals: Callable[[], None],
         on_clear_visual_cache: Callable[[], None],
+        antigravity_auth: Optional[Any] = None,
+        antigravity_models: Optional[Any] = None,
+        on_antigravity_model_changed: Optional[Callable[[str], None]] = None,
+        on_antigravity_reset_conversation: Optional[Callable[[], None]] = None,
         parent: QWidget | None = None,
     ) -> None:
         super().__init__(parent)
         self._on_theme_selected = on_theme_selected
+        self._antigravity_auth = antigravity_auth
+        self._antigravity_models = antigravity_models
+        self._on_antigravity_model_changed = on_antigravity_model_changed
+        self._on_antigravity_reset_conversation = on_antigravity_reset_conversation
 
         lay = QVBoxLayout(self)
         lay.setContentsMargins(0, 0, 0, 0)
@@ -301,8 +310,8 @@ class HudSettingsPage(QWidget):
         self.combo_agent_provider = QComboBox()
         for pid, plabel in (
             ("auto", "Auto (Env Keys / MCP)"),
+            ("antigravity", "Google Antigravity (CLI)"),
             ("gemini", "Google Gemini API"),
-            ("antigravity", "Google Antigravity SDK"),
             ("openai", "OpenAI / Compatible API"),
             ("ollama", "Ollama (Local LLM)"),
             ("mcp_only", "MCP Prompt Queue Only"),
@@ -351,7 +360,18 @@ class HudSettingsPage(QWidget):
         ag_sec.body.addLayout(ag_btns)
         grid.addWidget(ag_sec, 0, 1)
 
-        grid.setRowStretch(1, 1)
+        self.antigravity_section = AntigravitySettingsWidget(
+            selected_model=ags.antigravity_model or ags.model,
+            conversation_id=ags.antigravity_conversation_id,
+            timeout_sec=ags.antigravity_timeout_sec,
+            auth_manager=self._antigravity_auth,
+            model_manager=self._antigravity_models,
+            on_model_changed=self._on_antigravity_model_changed,
+            on_reset_conversation=self._on_antigravity_reset_conversation,
+        )
+        grid.addWidget(self.antigravity_section, 1, 0, 1, 2)
+
+        grid.setRowStretch(2, 1)
         scroll.setWidget(body)
         return scroll
 
