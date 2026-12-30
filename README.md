@@ -1,6 +1,6 @@
 # VISION — Visual Interface System for Information Orchestration Nexus
 
-> **Model-Independent Spatial Holographic HUD & Multi-Search Desktop Environment powered by FastMCP, PySide6, and Qt WebEngine.**
+> **Model-Independent Spatial Holographic HUD & Multi-Search Desktop Environment powered by FastMCP, Qt WebEngine.**
 
 **VISION** (*Visual Interface System for Information Orchestration Nexus*) transforms external AI agents (Google Antigravity / Gemini, Claude, OpenAI, Ollama, or any MCP-compatible client) into a **J.A.R.V.I.S.-style spatial visual intelligence experience**. The AI agent handles reasoning, research, and autonomous presentation planning—VISION projects transparent, interactive holographic overlays directly onto your desktop while preserving its classic parallel multi-search browser, notes maker, voice input, and research history tools.
 
