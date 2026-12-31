@@ -37,6 +37,14 @@ class HudCoordinator(QObject):
 
     hud_opened = Signal(str, str)  # hud_id, category
 
+    TABBED_INTEL_CATEGORIES: tuple[str, ...] = (
+        "intent",
+        "agent_performance",
+        "terminal",
+        "context",
+        "neural_graph",
+    )
+
     def __init__(
         self,
         *,
@@ -66,6 +74,7 @@ class HudCoordinator(QObject):
         self._source_opener = source_opener
 
         self._huds: dict[str, BaseHoloHud] = {}
+        self._tab_host: Any = None
         self._last_request_id: str = ""
         self._last_query: str = ""
         self._last_bundle: Optional[PresentationBundle] = None
@@ -102,6 +111,36 @@ class HudCoordinator(QObject):
 
     def set_enabled(self, enabled: bool) -> None:
         self._enabled = bool(enabled)
+
+    def set_tab_host(self, host: Any) -> None:
+        """Bind BottomSearchBarWidget (or compatible tab host) for embedded intel HUDs."""
+        self._tab_host = host
+        if host is None:
+            return
+        cmd_hud = self._huds.get("command")
+        if cmd_hud is not None and cmd_hud.isVisible():
+            cmd_hud.hide()
+        for cat in self.TABBED_INTEL_CATEGORIES:
+            hud = self._huds.get(cat)
+            if hud is not None:
+                self._attach_to_tab_host(cat, hud)
+
+    def is_tabbed_category(self, category: str) -> bool:
+        return self._tab_host is not None and category in self.TABBED_INTEL_CATEGORIES
+
+    def _attach_to_tab_host(self, category: str, hud: BaseHoloHud) -> None:
+        if self._tab_host is None or category not in self.TABBED_INTEL_CATEGORIES:
+            return
+        if hud.isWindow() and hud.isVisible():
+            hud.hide()
+        if hasattr(self._tab_host, "attach_intel_hud_tab"):
+            self._tab_host.attach_intel_hud_tab(category, hud)
+
+    def _present_hud(self, category: str, hud: BaseHoloHud) -> None:
+        if self.is_tabbed_category(category):
+            self._attach_to_tab_host(category, hud)
+        elif not hud.isVisible():
+            hud.animated_show()
 
     def get_hud(self, category: str, *, create: bool = True) -> Optional[BaseHoloHud]:
         hud = self._huds.get(category)
@@ -140,7 +179,10 @@ class HudCoordinator(QObject):
         hud.set_peer_rects_provider(self._get_peer_rects_for)
         self._wire_hud_controls(hud)
         self._huds[category] = hud
-        self._place_hud(category, hud)
+        if self.is_tabbed_category(category):
+            self._attach_to_tab_host(category, hud)
+        else:
+            self._place_hud(category, hud)
         self.hud_opened.emit(hud.hud_id, category)
         return hud
 
@@ -265,14 +307,23 @@ class HudCoordinator(QObject):
         hud.setGeometry(geo.x or 80, geo.y or 80, max(360, geo.width), max(260, geo.height))
 
     def _on_switch_hud(self, hud_id: str, target_category: str) -> None:
+        if target_category == "command" and self._tab_host is not None:
+            if hasattr(self._tab_host, "focus_summary_tab"):
+                self._tab_host.focus_summary_tab()
+            return
         target = self.get_hud(target_category, create=True)
         if target is None:
             return
         target.request_id = self._last_request_id
         if self._last_bundle is not None:
             self._populate_hud_from_bundle(target_category, target, self._last_bundle, self._last_sources)
-        target.animated_show()
-        target.raise_()
+        if self.is_tabbed_category(target_category):
+            self._attach_to_tab_host(target_category, target)
+            if hasattr(self._tab_host, "focus_intel_hud_tab"):
+                self._tab_host.focus_intel_hud_tab(target_category)
+        else:
+            target.animated_show()
+            target.raise_()
 
     def _on_query_submitted(self, evt: BusEvent) -> None:
         if not self._enabled:
@@ -305,13 +356,16 @@ class HudCoordinator(QObject):
                 hud.set_research_session_id(getattr(self, "_last_session_id", "default"))
                 hud.set_topic(self._last_query, mode=mode)
                 hud.animated_show()
-        else:
+        elif self._tab_host is None:
             hud = self.get_hud("command", create=True)
             if isinstance(hud, CommandHud):
                 hud.request_id = evt.request_id
                 hud.set_research_session_id(getattr(self, "_last_session_id", "default"))
                 hud.set_query_context(self._last_query, cat, mode)
                 hud.animated_show()
+        else:
+            if hasattr(self._tab_host, "prepare_summary") and not getattr(self._tab_host, "_acc_text", ""):
+                self._tab_host.prepare_summary(self._last_query)
 
     def _on_agent_tool(self, evt: BusEvent) -> None:
         if not self._enabled:
@@ -328,9 +382,13 @@ class HudCoordinator(QObject):
         if not self._enabled:
             return
         text = str(evt.payload.get("text") or "")
-        cmd = self._huds.get("command")
-        if isinstance(cmd, CommandHud) and cmd.isVisible():
-            cmd.set_streaming_text(text, is_final=False)
+        if self._tab_host is not None:
+            if text and hasattr(self._tab_host, "append_stream_text") and not getattr(self._tab_host, "_acc_text", ""):
+                self._tab_host.append_stream_text(text)
+        else:
+            cmd = self._huds.get("command")
+            if isinstance(cmd, CommandHud) and cmd.isVisible():
+                cmd.set_streaming_text(text, is_final=False)
         res = self._huds.get("research")
         if isinstance(res, ResearchHud) and res.isVisible():
             res.set_findings(text, is_final=False)
@@ -360,6 +418,15 @@ class HudCoordinator(QObject):
             targets = routing.all_huds() if hasattr(routing, "all_huds") else ["command"]
             for cat in targets:
                 if cat in {"voice", "image"}:
+                    continue
+                if cat == "command" and self._tab_host is not None:
+                    if bundle.summary_text and hasattr(self._tab_host, "set_summary"):
+                        if not getattr(self._tab_host, "_acc_text", ""):
+                            self._tab_host.set_summary(
+                                bundle.summary_text,
+                                title=f"AGENT SUMMARY // {bundle.title[:44]}",
+                                show_drawer=False,
+                            )
                     continue
                 hud = self.get_hud(cat, create=True)
                 if hud is not None:
@@ -434,6 +501,9 @@ class HudCoordinator(QObject):
 
     def _on_error(self, evt: BusEvent) -> None:
         err = str(evt.payload.get("error") or "Error")
+        if self._tab_host is not None and hasattr(self._tab_host, "show_error"):
+            self._tab_host.show_error(err)
+            return
         cmd = self._huds.get("command")
         if isinstance(cmd, CommandHud):
             cmd.set_status("ERROR", "#FF5263")
@@ -491,8 +561,8 @@ class HudCoordinator(QObject):
             ihud = self.get_hud("intent", create=("intent" in allowed))
             if isinstance(ihud, AgentIntentHud):
                 ihud.update_intent(intent_dict, task_status=str(task.get("status") or "running"))
-                if "intent" in allowed and not ihud.isVisible():
-                    ihud.animated_show()
+                if "intent" in allowed:
+                    self._present_hud("intent", ihud)
 
         if (task.get("plan_steps") or task.get("tool_calls")) and ("execution" in allowed or "execution" in self._huds):
             ehud = self.get_hud("execution", create=("execution" in allowed))
@@ -506,8 +576,8 @@ class HudCoordinator(QObject):
             chud = self.get_hud("context", create=("context" in allowed))
             if isinstance(chud, ContextExplorerHud):
                 chud.set_context_items(ctx_items, task_id=task_id)
-                if "context" in allowed and not chud.isVisible():
-                    chud.animated_show()
+                if "context" in allowed:
+                    self._present_hud("context", chud)
 
         findings = list(task.get("findings") or [])
         if (findings or task.get("final_summary")) and ("research" in allowed or "research" in self._huds):
@@ -528,8 +598,8 @@ class HudCoordinator(QObject):
             phud = self.get_hud("agent_performance", create=("agent_performance" in allowed))
             if isinstance(phud, AgentPerformanceHud):
                 phud.update_from_task(task, include_gpu=False)
-                if "agent_performance" in allowed and not phud.isVisible():
-                    phud.animated_show()
+                if "agent_performance" in allowed:
+                    self._present_hud("agent_performance", phud)
 
     def _on_intel_terminal_entry(self, task_id: str, entry: dict[str, Any]) -> None:
         if not self._enabled:
@@ -537,8 +607,8 @@ class HudCoordinator(QObject):
         thud = self._huds.get("terminal")
         if thud is None and self.info_preferences.auto_open_huds and self.info_preferences.show_terminal_logs:
             thud = self.get_hud("terminal", create=True)
-            if thud is not None and not thud.isVisible():
-                thud.animated_show()
+            if thud is not None:
+                self._present_hud("terminal", thud)
         if isinstance(thud, LiveAgentTerminalHud):
             thud.request_id = task_id
             thud.append_entry(entry)
@@ -549,8 +619,8 @@ class HudCoordinator(QObject):
         ghud = self._huds.get("neural_graph")
         if ghud is None and self.info_preferences.auto_open_huds and self.info_preferences.presentation_mode == "developer":
             ghud = self.get_hud("neural_graph", create=True)
-            if ghud is not None and not ghud.isVisible():
-                ghud.animated_show()
+            if ghud is not None:
+                self._present_hud("neural_graph", ghud)
         if isinstance(ghud, AgentNeuralGraphHud):
             ghud.update_graph(graph)
 

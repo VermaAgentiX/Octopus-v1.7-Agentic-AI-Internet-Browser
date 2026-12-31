@@ -266,6 +266,134 @@ class LayoutEngine:
 
         return WindowGeometry(x=int(x), y=int(y), width=w, height=h, zone=zone)
 
+    def find_empty_area_rect(
+        self,
+        pref_w: int,
+        pref_h: int,
+        existing_geos: list[WindowGeometry],
+        bounds: QRect,
+        *,
+        viz_type: VizType = "information",
+        preferred_center: tuple[int, int] | None = None,
+        gap: int = 12,
+    ) -> WindowGeometry | None:
+        """Find a zero-overlap empty rectangular area inside `bounds` without moving existing HUDs."""
+        ax = bounds.x() + gap
+        ay = bounds.y() + gap
+        aw = max(240, bounds.width() - gap * 2)
+        ah = max(160, bounds.height() - gap * 2)
+        max_x = ax + aw
+        max_y = ay + ah
+
+        min_w = 300
+        min_h = 200
+        if viz_type == "webpage":
+            min_geo = self.ensure_min_browser_geometry(
+                WindowGeometry(x=ax, y=ay, width=pref_w, height=pref_h),
+                bounds=bounds,
+            )
+            min_w = max(min_w, min_geo.width)
+            min_h = max(min_h, min_geo.height)
+
+        xs = {ax}
+        ys = {ay}
+        for ex in existing_geos:
+            ex1 = ex.x if ex.x is not None else ax
+            ey1 = ex.y if ex.y is not None else ay
+            ex2 = ex1 + ex.width
+            ey2 = ey1 + ex.height
+            if ax <= ex2 + gap <= max_x - min_w:
+                xs.add(ex2 + gap)
+            if ay <= ey2 + gap <= max_y - min_h:
+                ys.add(ey2 + gap)
+        for frac in (0.0, 0.25, 0.5, 0.75):
+            xs.add(ax + int(aw * frac))
+            ys.add(ay + int(ah * frac))
+
+        cand_xs = sorted(xs)
+        cand_ys = sorted(ys)
+        pcx, pcy = preferred_center or (ax + aw // 2, ay + ah // 2)
+
+        scales = (1.0, 0.85, 0.72, 0.60)
+        for scale in scales:
+            cw = max(min_w, min(aw, int(round(pref_w * scale))))
+            ch = max(min_h, min(ah, int(round(pref_h * scale))))
+            if scale < 1.0 and (cw < min_w or ch < min_h):
+                continue
+
+            best: WindowGeometry | None = None
+            best_dist = float("inf")
+            for cx in cand_xs:
+                rx = min(cx, max_x - cw)
+                if rx < ax:
+                    continue
+                for cy in cand_ys:
+                    ry = min(cy, max_y - ch)
+                    if ry < ay:
+                        continue
+                    cand = WindowGeometry(x=int(rx), y=int(ry), width=int(cw), height=int(ch))
+                    if any(self._overlap_area(cand, ex) > 0 for ex in existing_geos):
+                        continue
+                    dist = math.hypot((rx + cw / 2) - pcx, (ry + ch / 2) - pcy)
+                    if dist < best_dist:
+                        best_dist = dist
+                        best = cand
+            if best is not None:
+                return (
+                    self.ensure_min_browser_geometry(best, bounds=bounds)
+                    if viz_type == "webpage"
+                    else best
+                )
+        return None
+
+    def compute_overlay_geometry(
+        self,
+        pref_w: int,
+        pref_h: int,
+        existing_geos: list[WindowGeometry],
+        bounds: QRect,
+        *,
+        viz_type: VizType = "information",
+        gap: int = 16,
+    ) -> WindowGeometry:
+        """Compute a staggered overlay placement when the screen is filled with existing HUDs."""
+        ax = bounds.x() + gap
+        ay = bounds.y() + gap
+        aw = max(280, bounds.width() - gap * 2)
+        ah = max(200, bounds.height() - gap * 2)
+        w = max(300, min(pref_w, aw))
+        h = max(200, min(pref_h, ah))
+
+        base_x = ax + max(0, (aw - w) // 2)
+        base_y = ay + max(0, (ah - h) // 2)
+        step_x, step_y = 38, 34
+
+        for idx in range(12):
+            ring = idx % 6
+            ox = ax + ((base_x - ax + ring * step_x) % max(1, aw - w + 1))
+            oy = ay + ((base_y - ay + ring * step_y) % max(1, ah - h + 1))
+            if idx >= 6:
+                ox = min(ax + aw - w, ax + (ring * step_x))
+                oy = min(ay + ah - h, ay + (ring * step_y))
+            cand = WindowGeometry(x=int(ox), y=int(oy), width=int(w), height=int(h))
+            too_close = any(
+                abs((ex.x or 0) - ox) < 22 and abs((ex.y or 0) - oy) < 22
+                for ex in existing_geos
+            )
+            if not too_close:
+                return (
+                    self.ensure_min_browser_geometry(cand, bounds=bounds)
+                    if viz_type == "webpage"
+                    else cand
+                )
+
+        fallback = WindowGeometry(x=int(base_x), y=int(base_y), width=int(w), height=int(h))
+        return (
+            self.ensure_min_browser_geometry(fallback, bounds=bounds)
+            if viz_type == "webpage"
+            else fallback
+        )
+
     def resolve_spatial_geometry(
         self,
         viz_type: VizType = "information",
@@ -274,7 +402,7 @@ class LayoutEngine:
         existing_geos: list[WindowGeometry] | None = None,
         requested: WindowGeometry | None = None,
     ) -> WindowGeometry:
-        """Position an independent holographic projection organically around the desktop."""
+        """Place a new HUD into an empty spatial zone/area, or overlay cleanly if screen is filled."""
         bounds = self.get_workspace_bounds()
         existing = existing_geos or []
 
@@ -328,21 +456,36 @@ class LayoutEngine:
         ]
         ordered = list(dict.fromkeys(preferred_by_type.get(viz_type, []) + all_zones))
 
-        best_geo: WindowGeometry | None = None
-        best_overlap = 10**12
         for cand_zone in ordered:
             cand = self._zone_geometry(cand_zone, viz_type, emphasis, bounds)
             if viz_type == "webpage":
                 cand = self.ensure_min_browser_geometry(cand, bounds=bounds)
-            overlap = sum(self._overlap_area(cand, ex) for ex in existing)
-            if overlap == 0:
+            if not any(self._overlap_area(cand, ex) > 0 for ex in existing):
                 return cand
-            if overlap < best_overlap:
-                best_overlap = overlap
-                best_geo = cand
 
-        fallback = best_geo or self._zone_geometry("center", viz_type, emphasis, bounds)
-        return self.ensure_min_browser_geometry(fallback, bounds=bounds) if viz_type == "webpage" else fallback
+        # All 9 preset zones touch existing HUDs -> search for any empty non-overlapping area
+        pref_geo = self._zone_geometry(ordered[0], viz_type, emphasis, bounds)
+        pref_cx = (pref_geo.x or 0) + pref_geo.width // 2
+        pref_cy = (pref_geo.y or 0) + pref_geo.height // 2
+        empty_geo = self.find_empty_area_rect(
+            pref_geo.width,
+            pref_geo.height,
+            existing,
+            bounds,
+            viz_type=viz_type,
+            preferred_center=(pref_cx, pref_cy),
+        )
+        if empty_geo is not None:
+            return empty_geo
+
+        # Screen is filled -> layer new HUD cleanly in overlay manner without moving existing HUDs
+        return self.compute_overlay_geometry(
+            pref_geo.width,
+            pref_geo.height,
+            existing,
+            bounds,
+            viz_type=viz_type,
+        )
 
     def compute_spatial_rects(
         self,

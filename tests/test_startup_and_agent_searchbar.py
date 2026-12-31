@@ -619,3 +619,243 @@ def test_console_improvements_and_hud_interactions(tmp_path) -> None:
 
     console.close()
     _pump_qt(0.05)
+
+
+def test_bottom_searchbar_hover_shows_summary_and_stays_topmost(tmp_path, monkeypatch) -> None:
+    from PySide6.QtCore import QPoint, Qt
+
+    monkeypatch.setenv("VISION_SKIP_AUTO_CLI_PROBE", "1")
+    store = StateStore(db_path=tmp_path / "cmd_hover_summary.db")
+    cfg = VisionConfig()
+    ws = WorkspaceManager(config=cfg, store=store)
+    le = LayoutEngine(config=cfg)
+    vm = VisualizationManager(ws, le, store, "http://127.0.0.1:8766")
+    bridge = GuiCommandBridge()
+
+    cmd = CommanderWindow(ws, vm, bridge)
+    ws.commander_window = cmd
+    cmd.show()
+    _pump_qt(0.05)
+
+    raised_calls: list[bool] = []
+    orig_raise = cmd.raise_
+
+    def _track_raise() -> None:
+        raised_calls.append(True)
+        orig_raise()
+
+    monkeypatch.setattr(cmd, "raise_", _track_raise)
+
+    # 1. Workspace / active HUD summary appears on hover when no direct query ran
+    vm.create_or_replace(
+        viz_type="information",
+        title="BLDC Motor Overview",
+        payload={"summary": "Brushless DC motors use electronic commutation for high efficiency."},
+        viz_id="bldc-hover-info",
+    )
+    _pump_qt(0.05)
+    assert not cmd._search_bar.output_drawer.isVisible()
+    base_height = cmd.height()
+
+    cmd._on_hover_enter()
+    _pump_qt(0.05)
+
+    assert cmd.windowFlags() & Qt.WindowType.WindowStaysOnTopHint
+    assert len(raised_calls) >= 1
+    assert cmd._search_bar.output_drawer.isVisible()
+    assert "BLDC Motor Overview" in cmd._search_bar.response_view.toPlainText()
+    assert cmd.height() > base_height
+
+    # Leaving hover collapses hover-opened summary panel (mock cursor outside window)
+    monkeypatch.setattr("vision.ui.commander_window.QCursor.pos", lambda: QPoint(-9999, -9999))
+    cmd._on_hover_leave_timeout()
+    _pump_qt(0.05)
+    assert not cmd._search_bar.output_drawer.isVisible()
+
+    # 2. Direct non-streaming AgentOrchestrator completion summary stays hidden when unhovered,
+    #    appears on hover, and collapses downward when Hide is clicked or hover leaves.
+    cmd._on_agent_started("req-1", "Explain BLDC torque")
+    assert not cmd._search_bar.output_drawer.isVisible()
+    cmd._on_agent_done(
+        "req-1",
+        {
+            "title": "BLDC Torque",
+            "spoken_summary": "BLDC torque scales with phase current and stator magnetic flux.",
+        },
+    )
+    _pump_qt(0.05)
+    assert not cmd._search_bar.output_drawer.isVisible()
+
+    cmd._on_hover_enter()
+    _pump_qt(0.05)
+    assert cmd._search_bar.output_drawer.isVisible()
+    assert "BLDC torque scales with phase current" in cmd._search_bar.response_view.toPlainText()
+
+    # Clicking Hide (or Window -> Hide Summary Panel) collapses summary panel downward
+    assert cmd._search_bar._drawer_anim is not None
+    assert cmd._search_bar._drawer_anim.propertyName() == b"maximumHeight"
+    cmd.hide_summary_panel()
+    _pump_qt(0.05)
+    assert not cmd._search_bar.output_drawer.isVisible()
+
+    # Moving cursor away and hovering again reveals the summary panel again
+    cmd._on_hover_leave_timeout()
+    cmd._on_hover_enter()
+    _pump_qt(0.05)
+    assert cmd._search_bar.output_drawer.isVisible()
+
+    # Leaving hover collapses the panel even if Expand was toggled
+    cmd._search_bar.toggle_output_expanded()
+    cmd._on_hover_leave_timeout()
+    _pump_qt(0.05)
+    assert not cmd._search_bar.output_drawer.isVisible()
+
+    vm.close_visualization(close_all=True)
+    cmd.close()
+    _pump_qt(0.05)
+
+
+def test_intelligence_huds_embedded_tabbed_in_searchbar_panel(tmp_path, monkeypatch) -> None:
+    from vision.animations.animation_manager import AnimationManager
+    from vision.core.agent_intelligence import AgentIntelligenceEngine
+    from vision.core.event_bus import EventBus
+    from vision.core.models import InformationPreferences
+    from vision.core.performance_manager import PerformanceManager
+    from vision.hud.hud_coordinator import HudCoordinator
+
+    monkeypatch.setenv("VISION_SKIP_AUTO_CLI_PROBE", "1")
+    store = StateStore(db_path=tmp_path / "tabbed_huds.db")
+    cfg = VisionConfig()
+    ws = WorkspaceManager(config=cfg, store=store)
+    le = LayoutEngine(config=cfg)
+    vm = VisualizationManager(ws, le, store, "http://127.0.0.1:8766")
+    bridge = GuiCommandBridge()
+    bus = EventBus()
+    perf = PerformanceManager()
+    ie = AgentIntelligenceEngine(event_bus=bus, performance_manager=perf)
+    ws.agent_intelligence = ie
+    ao = AgentOrchestrator(store=store, bridge=bridge, event_bus=bus, performance_manager=perf)
+    ws.agent_orchestrator = ao
+
+    coord = HudCoordinator(
+        event_bus=bus,
+        layout_engine=le,
+        agent_orchestrator=ao,
+        agent_intelligence=ie,
+        info_preferences=InformationPreferences.for_mode("developer"),
+        animation_manager=AnimationManager(animations_enabled=False),
+    )
+    ws.hud_coordinator = coord
+
+    cmd = CommanderWindow(ws, vm, bridge)
+    ws.commander_window = cmd
+    cmd.show()
+    _pump_qt(0.05)
+
+    ie.publish_intent(
+        task_id="tab-task-1",
+        user_request="show how engine works",
+        interpreted_intent="Explain 4-stroke engine",
+        category="factual",
+        recommended_huds=["command"],
+    )
+    ie.publish_context(
+        task_id="tab-task-1",
+        items=[{"context_id": "ctx-1", "source_name": "User Prompt", "source_type": "user_request"}],
+    )
+    ie.publish_progress(task_id="tab-task-1", stage="synthesizing", message="Engine briefing ready")
+    ie.publish_completion(task_id="tab-task-1", final_summary="4-stroke cycle summary", status="completed")
+    cmd._search_bar.add_tool_event({"tool": "search_web", "status": "completed", "step_index": 1, "duration_seconds": 0.4})
+    _pump_qt(0.10)
+
+    tabs = cmd._search_bar.drawer_tabs
+    tab_labels = [tabs.tabText(i) for i in range(tabs.count())]
+    assert tab_labels == [
+        "Summary",
+        "Intent",
+        "Agent Performance",
+        "Terminal",
+        "Context",
+        "Neural Graph",
+        "Tools",
+    ]
+    assert cmd._search_bar.tool_list.parent() is cmd._search_bar._tools_tab
+    assert cmd._search_bar.response_view.parent() is cmd._search_bar._summary_tab
+
+    # Must not pop up as floating top-level windows, and drawer stays hidden until hovered
+    for cat in ("intent", "agent_performance", "terminal", "context", "neural_graph"):
+        hud = coord.get_hud(cat, create=False)
+        assert hud is not None
+        assert not hud.isWindow()
+    # CommandHud must not be shown as a floating window when searchbar tab host is active
+    cmd_hud = coord.get_hud("command", create=False)
+    assert cmd_hud is None or not cmd_hud.isVisible()
+    assert not cmd._search_bar.output_drawer.isVisible()
+
+    # Hovering reveals the tabbed summary panel
+    cmd._on_hover_enter()
+    _pump_qt(0.05)
+    assert cmd._search_bar.output_drawer.isVisible()
+    cmd._search_bar.focus_intel_hud_tab("neural_graph")
+    assert tabs.tabText(tabs.currentIndex()) == "Neural Graph"
+
+    coord.shutdown()
+    ie.shutdown()
+    cmd.close()
+    _pump_qt(0.05)
+
+
+def test_browser_hud_hover_raises_and_commander_stays_topmost(tmp_path, monkeypatch) -> None:
+    from vision.ui.browser_window import BrowserWindow
+
+    monkeypatch.setenv("VISION_SKIP_AUTO_CLI_PROBE", "1")
+    store = StateStore(db_path=tmp_path / "browser_hover_topmost.db")
+    cfg = VisionConfig()
+    ws = WorkspaceManager(config=cfg, store=store)
+    le = LayoutEngine(config=cfg)
+    vm = VisualizationManager(ws, le, store, "http://127.0.0.1:8766")
+    bridge = GuiCommandBridge()
+
+    cmd = CommanderWindow(ws, vm, bridge)
+    ws.commander_window = cmd
+    cmd.show()
+    _pump_qt(0.05)
+
+    cmd_raises: list[bool] = []
+    orig_cmd_raise = cmd.raise_
+
+    def _track_cmd_raise() -> None:
+        cmd_raises.append(True)
+        orig_cmd_raise()
+
+    monkeypatch.setattr(cmd, "raise_", _track_cmd_raise)
+
+    br = BrowserWindow(ws, viz_id="br-hover-1")
+    br._is_pinned = False
+    ws.attach_window(br, mode="floating")
+    _pump_qt(0.05)
+    assert len(cmd_raises) >= 1  # attach_window keeps CommanderWindow on top
+
+    br_raises: list[bool] = []
+    orig_br_raise = br.raise_
+
+    def _track_br_raise() -> None:
+        br_raises.append(True)
+        orig_br_raise()
+
+    monkeypatch.setattr(br, "raise_", _track_br_raise)
+
+    before_cmd = len(cmd_raises)
+    br._show_hover_controls()
+    _pump_qt(0.05)
+    assert br._is_hover_topmost is True
+    assert len(br_raises) >= 1
+    assert len(cmd_raises) > before_cmd  # CommanderWindow stays on top even when browser HUD hovers
+
+    br._hide_hover_controls()
+    _pump_qt(0.05)
+    assert br._is_hover_topmost is False
+
+    br.close()
+    cmd.close()
+    _pump_qt(0.05)

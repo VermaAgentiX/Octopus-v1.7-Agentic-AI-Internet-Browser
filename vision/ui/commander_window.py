@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import ctypes
 import os
 import subprocess
 import sys
@@ -9,8 +10,8 @@ from threading import Thread
 from types import SimpleNamespace
 from typing import TYPE_CHECKING
 
-from PySide6.QtCore import QEvent, QSize, QStringListModel, Qt, Slot
-from PySide6.QtGui import QAction, QIcon
+from PySide6.QtCore import QEvent, QSize, QStringListModel, QTimer, Qt, Slot
+from PySide6.QtGui import QAction, QCursor, QIcon
 from PySide6.QtWidgets import (
     QApplication,
     QCompleter,
@@ -75,6 +76,19 @@ def create_pdf_from_images() -> None:
 class CommanderWindow(QMainWindow):
     """Floating bottom-center Obsidian Neural HUD dock for multi-search and agent control."""
 
+    _active_instance: CommanderWindow | None = None
+
+    @classmethod
+    def raise_active(cls) -> None:
+        inst = cls._active_instance
+        if inst is None:
+            return
+        try:
+            if inst.isVisible():
+                inst._ensure_topmost()
+        except RuntimeError:
+            cls._active_instance = None
+
     def __init__(
         self,
         workspace: WorkspaceManager,
@@ -84,6 +98,7 @@ class CommanderWindow(QMainWindow):
         parent=None,
     ) -> None:
         super().__init__(parent)
+        CommanderWindow._active_instance = self
         self.workspace = workspace
         self.viz_manager = viz_manager
         self.bridge = bridge
@@ -92,6 +107,7 @@ class CommanderWindow(QMainWindow):
         self.setWindowFlags(
             Qt.WindowType.FramelessWindowHint | Qt.WindowType.WindowStaysOnTopHint
         )
+        self.setAttribute(Qt.WidgetAttribute.WA_Hover, True)
         icon_path = IMAGES_DIR / "Designer 128.ico"
         if icon_path.exists():
             self.setWindowIcon(QIcon(str(icon_path)))
@@ -125,21 +141,31 @@ class CommanderWindow(QMainWindow):
 
         self.bridge.voice_text_ready.connect(self._on_voice_text)
         self.bridge.explore_urls_ready.connect(self._on_explore_urls)
-        self.viz_manager.visualizations_changed.connect(self._refresh_viz_menu)
+        self.viz_manager.visualizations_changed.connect(self._on_visualizations_changed)
         self.bridge.mcp_status_changed.connect(self._on_mcp_status_changed)
 
         self._active_req_id: str | None = None
+        self._last_query: str = ""
+        self._has_direct_agent_response: bool = False
         self._perf_hud = None
         self._agy_auth = None
         self._agy_models = None
         self._agy_controller = None
         self._init_antigravity_bindings()
 
+        self._hover_leave_timer = QTimer(self)
+        self._hover_leave_timer.setSingleShot(True)
+        self._hover_leave_timer.setInterval(260)
+        self._hover_leave_timer.timeout.connect(self._on_hover_leave_timeout)
+
         self.snap1 = 0
         self.txt3 = ""
         self.min1 = False
         self.border = True
 
+        self._search_bar.setAttribute(Qt.WidgetAttribute.WA_Hover, True)
+        if self.workspace.hud_coordinator is not None:
+            self.workspace.hud_coordinator.set_tab_host(self._search_bar)
         self.installEventFilter(self)
         self.adjust_window_size()
 
@@ -207,6 +233,7 @@ class CommanderWindow(QMainWindow):
 
         m_win = self._menubar.addMenu("Window")
         self._act_min = m_win.addAction("Minimize (Ctrl+M)", self.minimiser)
+        m_win.addAction("Hide Summary Panel", self.hide_summary_panel)
         m_win.addAction("Hide Commander (Ctrl+H)", self.showMinimized)
         self._act_borders = m_win.addAction("Hide Borders (Ctrl+B)", self.hide_border)
         m_win.addAction("Tile Grid", lambda: self.viz_manager.arrange_workspace("grid"))
@@ -497,6 +524,8 @@ class CommanderWindow(QMainWindow):
     @Slot(str, str)
     def _on_agent_started(self, req_id: str, query: str) -> None:
         self._active_req_id = req_id
+        self._last_query = query
+        self._has_direct_agent_response = True
         self._badge.setText("◈ PROCESSING...")
         self._badge.setStyleSheet(
             "color: #FF9D35; font-family: 'Cascadia Mono', Consolas, monospace; "
@@ -507,6 +536,7 @@ class CommanderWindow(QMainWindow):
             model_id = self._search_bar.selected_model_id() or ao.settings.antigravity_model
             self._search_bar.begin_stream(req_id, query, model_id=model_id)
         else:
+            self._search_bar.prepare_summary(query)
             self._search_bar.set_execution_state("Thinking", busy=True)
 
     @Slot(str, dict)
@@ -550,8 +580,14 @@ class CommanderWindow(QMainWindow):
         )
         if req_id == self._active_req_id:
             self._active_req_id = None
-            final_txt = str(res.get("spoken_summary") or "")
-            self._search_bar.finish_stream(final_txt)
+            self._has_direct_agent_response = True
+            final_txt = str(res.get("spoken_summary") or res.get("summary") or "").strip()
+            if not final_txt and res.get("title"):
+                final_txt = f"Projected: {res.get('title')}"
+            summary_title = f"AGENT SUMMARY // {str(res.get('title') or self._last_query or 'RESPONSE')[:44]}"
+            self._search_bar.finish_stream(final_txt, title=summary_title)
+            if self.isVisible() and (self.underMouse() or self._search_bar.output_drawer.isVisible()):
+                self._ensure_topmost()
 
     @Slot(str, str)
     def _on_agent_failed(self, req_id: str, err: str) -> None:
@@ -584,6 +620,13 @@ class CommanderWindow(QMainWindow):
     def _on_mcp_status_changed(self, running: bool, info: str) -> None:
         label = f"MCP ON ({info})" if running else f"MCP OFF ({info})"
         self._mcp_info_action.setText(label)
+
+    def _on_visualizations_changed(self) -> None:
+        self._refresh_viz_menu()
+        if not self._has_direct_agent_response:
+            self._sync_hover_summary()
+        if self.isVisible():
+            self._ensure_topmost()
 
     def _refresh_viz_menu(self) -> None:
         records = self.viz_manager.list_records()
@@ -660,17 +703,18 @@ class CommanderWindow(QMainWindow):
     def adjust_window_size(self) -> None:
         avail = QApplication.primaryScreen().availableGeometry() if QApplication.primaryScreen() else None
         max_w = (avail.width() - 40) if avail else 1360
-        max_h = int(avail.height() * 0.60) if avail else 540
+        max_h = int(avail.height() * 0.65) if avail else 600
         text_width = (
             self._search_edit.fontMetrics().boundingRect(self._search_edit.text()).width() + 740
         )
         new_width = min(max_w, max(980, text_width))
         hint_h = self.centralWidget().sizeHint().height() if self.centralWidget() is not None else 112
         new_height = min(max_h, max(108, hint_h + 6))
-        if abs(new_width - self.width()) < 16 and abs(new_height - self.height()) < 4:
-            return
-        self.setFixedSize(new_width, new_height)
-        self.center_window()
+        if new_width != self.width() or new_height != self.height():
+            self.setFixedSize(new_width, new_height)
+            self.center_window()
+        if self.isVisible() and self._search_bar.output_drawer.isVisible():
+            self._ensure_topmost()
 
     def center_window(self) -> None:
         if QApplication.primaryScreen() is None:
@@ -680,14 +724,110 @@ class CommanderWindow(QMainWindow):
         y = avail.y() + avail.height() - self.height() - 8
         self.move(x, y)
 
+    def _ensure_topmost(self) -> None:
+        """Keep CommanderWindow and its expanded response panel topmost above other HUDs and windows."""
+        flags = self.windowFlags()
+        if not (flags & Qt.WindowType.WindowStaysOnTopHint):
+            self.setWindowFlags(flags | Qt.WindowType.WindowStaysOnTopHint)
+            if self.isVisible():
+                self.show()
+        self.raise_()
+        if sys.platform == "win32" and os.environ.get("QT_QPA_PLATFORM") != "offscreen" and self.isVisible():
+            try:
+                hwnd = int(self.winId())
+                # HWND_TOPMOST (-1), SWP_NOSIZE (0x0001) | SWP_NOMOVE (0x0002) | SWP_NOACTIVATE (0x0010)
+                ctypes.windll.user32.SetWindowPos(hwnd, -1, 0, 0, 0, 0, 0x0001 | 0x0002 | 0x0010)
+            except Exception:
+                pass
+
+    def _build_workspace_summary(self) -> tuple[str, str]:
+        """Build a concise summary from active AgentIntelligence or open HUDs for hover display."""
+        lines: list[str] = []
+        title = "AGENT SUMMARY // WORKSPACE"
+        ai = self.workspace.agent_intelligence
+        if ai is not None:
+            snap = ai.get_task_snapshot()
+            if snap:
+                intent = snap.get("intent") or {}
+                if intent.get("goal"):
+                    title = f"AGENT SUMMARY // {str(intent['goal'])[:40]}"
+                if snap.get("summary"):
+                    lines.append(str(snap["summary"]).strip())
+                findings = snap.get("findings") or []
+                for f in findings[:3]:
+                    claim = str(f.get("claim") or "").strip()
+                    if claim:
+                        lines.append(f"- {claim}")
+
+        records = self.viz_manager.list_records()
+        if records and not lines:
+            title = f"ACTIVE HUDS SUMMARY ({len(records)})"
+            for rec in records[:6]:
+                payload = rec.payload or {}
+                desc = str(
+                    payload.get("summary")
+                    or payload.get("plan_summary")
+                    or payload.get("caption")
+                    or payload.get("subtitle")
+                    or ""
+                ).strip()
+                if desc:
+                    lines.append(f"- **{rec.title}** (`{rec.viz_type}`): {desc[:120]}")
+                else:
+                    lines.append(f"- **{rec.title}** (`{rec.viz_type}`)")
+        return title, "\n".join(lines)
+
+    def _sync_hover_summary(self) -> None:
+        if self._has_direct_agent_response and self._search_bar.has_summary():
+            return
+        title, summary = self._build_workspace_summary()
+        if summary:
+            self._search_bar.set_summary(summary, title=title, show_drawer=False)
+
+    def hide_summary_panel(self) -> None:
+        """Collapse the bottom searchbar summary panel downward in an animated way."""
+        self._search_bar.hide_output_drawer(animated=True)
+
+    def _on_hover_enter(self) -> None:
+        self._hover_leave_timer.stop()
+        if self.windowOpacity() < 0.96:
+            self.setWindowOpacity(0.98)
+        self._ensure_topmost()
+        self._sync_hover_summary()
+        self._search_bar.set_hovered(True)
+        if self._search_bar.output_drawer.isVisible():
+            self.adjust_window_size()
+            self._ensure_topmost()
+
+    def _on_hover_leave_timeout(self) -> None:
+        if QApplication.activePopupWidget() is not None:
+            return
+        if self.isVisible() and self.frameGeometry().contains(QCursor.pos()):
+            return
+        if self.windowOpacity() > 0.75:
+            self.setWindowOpacity(0.72)
+        self._search_bar.set_hovered(False)
+
+    def showEvent(self, event) -> None:
+        super().showEvent(event)
+        self._ensure_topmost()
+
+    def enterEvent(self, event) -> None:
+        self._on_hover_enter()
+        super().enterEvent(event)
+
+    def leaveEvent(self, event) -> None:
+        self._hover_leave_timer.start()
+        super().leaveEvent(event)
+
     def eventFilter(self, source, event) -> bool:
         et = event.type()
         if et in (QEvent.Type.Enter, QEvent.Type.HoverEnter):
-            if self.windowOpacity() < 0.96:
-                self.setWindowOpacity(0.98)
+            self._on_hover_enter()
         elif et == QEvent.Type.Leave:
-            if self.windowOpacity() > 0.75:
-                self.setWindowOpacity(0.72)
+            self._hover_leave_timer.start()
+        elif et == QEvent.Type.WindowDeactivate and self.isVisible():
+            QTimer.singleShot(0, self._ensure_topmost)
         return super().eventFilter(source, event)
 
     def tester(self) -> None:
@@ -893,6 +1033,10 @@ class CommanderWindow(QMainWindow):
                 self._agy_controller.conversation_updated.disconnect(self._on_agy_conversation_updated)
             except Exception:
                 pass
+        if self.workspace.hud_coordinator is not None:
+            self.workspace.hud_coordinator.set_tab_host(None)
+        if CommanderWindow._active_instance is self:
+            CommanderWindow._active_instance = None
         self.workspace.commander_window = None
         self.deleteLater()
         super().closeEvent(event)

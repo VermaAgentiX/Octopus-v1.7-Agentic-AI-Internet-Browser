@@ -95,3 +95,50 @@ def test_browser_address_bar_routes_queries_to_google():
     assert resolve_address_input("127.0.0.1:8766/viz_shell.html") == "http://127.0.0.1:8766/viz_shell.html"
 
 
+def test_new_hud_uses_empty_space_and_overlays_when_screen_filled(tmp_path):
+    from vision.core.layout_engine import LayoutEngine
+    from vision.core.storage import StateStore
+    from vision.core.viz_manager import VisualizationManager
+    from vision.core.workspace_manager import WorkspaceManager
+
+    store = StateStore(db_path=tmp_path / "overlay_layout.db")
+    cfg = VisionConfig()
+    ws = WorkspaceManager(config=cfg, store=store)
+    le = LayoutEngine(config=cfg)
+    vm = VisualizationManager(ws, le, store, "http://127.0.0.1:8766")
+
+    # Fill the 9 spatial slots without rearranging earlier HUDs into a grid
+    initial_geos: dict[str, WindowGeometry] = {}
+    for idx in range(9):
+        res = vm.create_or_replace(
+            viz_type="information",
+            title=f"HUD {idx}",
+            payload={"summary": f"Item {idx}"},
+            viz_id=f"hud-{idx}",
+        )
+        initial_geos[res.viz_id] = res.geometry
+
+    # Verify earlier HUDs were NOT moved into a grid by later creations
+    for vid, orig_geo in initial_geos.items():
+        assert vm._records[vid].geometry == orig_geo
+
+    # Add more HUDs past screen capacity: must overlay without moving any existing HUD
+    bounds = le.get_workspace_bounds()
+    for extra in range(9, 12):
+        res = vm.create_or_replace(
+            viz_type="information",
+            title=f"Overlay HUD {extra}",
+            payload={"summary": f"Overlay {extra}"},
+            viz_id=f"hud-{extra}",
+        )
+        assert (res.geometry.x or 0) >= bounds.x()
+        assert (res.geometry.y or 0) >= bounds.y()
+        assert (res.geometry.x or 0) + res.geometry.width <= bounds.x() + bounds.width()
+        assert (res.geometry.y or 0) + res.geometry.height <= bounds.y() + bounds.height()
+
+    for vid, orig_geo in initial_geos.items():
+        assert vm._records[vid].geometry == orig_geo
+
+    vm.close_visualization(close_all=True)
+
+

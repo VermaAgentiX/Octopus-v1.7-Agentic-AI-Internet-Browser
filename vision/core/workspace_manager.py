@@ -173,7 +173,19 @@ class WorkspaceManager:
         widget.show()
         widget.raise_()
         widget.activateWindow()
+        self.keep_commander_on_top()
         return "floating"
+
+    def keep_commander_on_top(self) -> None:
+        """Keep the bottom searchbar (CommanderWindow) above all HUDs and browsers."""
+        cmd = self.commander_window
+        if cmd is None:
+            return
+        try:
+            if cmd.isVisible() and hasattr(cmd, "_ensure_topmost"):
+                cmd._ensure_topmost()
+        except RuntimeError:
+            pass
 
     def set_source_opener(self, opener: Callable[..., Any] | None) -> None:
         """Register the handler that opens clicked source URLs inside VISION Browser HUD."""

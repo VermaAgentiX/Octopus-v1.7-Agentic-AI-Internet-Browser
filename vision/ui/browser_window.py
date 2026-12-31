@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
+import ctypes
 import os
 import re
+import sys
 import uuid
 import webbrowser
 from dataclasses import dataclass
@@ -176,6 +178,7 @@ class BrowserWindow(QMainWindow):
         self._draft_mode = False
         self._allow_close = True
         self._is_pinned = bool(getattr(workspace.hud_settings, "always_on_top_default", False))
+        self._is_hover_topmost = False
         self._is_frozen = False
         self.click_through = False
         self._hud_settings: HudSettings = getattr(workspace, "hud_settings", HudSettings())
@@ -445,6 +448,9 @@ class BrowserWindow(QMainWindow):
 
         self._top_bar.installEventFilter(self)
         self._drag_grip.installEventFilter(self)
+        self._toolbar.installEventFilter(self)
+        self._tab_widget.installEventFilter(self)
+        self._url_edit.installEventFilter(self)
 
         self.form_designer = SimpleNamespace(
             webEngineView_5=self._web_view,
@@ -1213,19 +1219,45 @@ class BrowserWindow(QMainWindow):
         elif action == "close":
             self.close()
 
+    def _set_win32_topmost(self, topmost: bool) -> None:
+        if sys.platform == "win32" and os.environ.get("QT_QPA_PLATFORM") != "offscreen" and self.isWindow() and self.isVisible():
+            try:
+                hwnd = int(self.winId())
+                hwnd_after = -1 if topmost else -2  # HWND_TOPMOST vs HWND_NOTOPMOST
+                ctypes.windll.user32.SetWindowPos(hwnd, hwnd_after, 0, 0, 0, 0, 0x0001 | 0x0002 | 0x0010)
+            except Exception:
+                pass
+
     def _show_hover_controls(self) -> None:
         self._hover_hide_timer.stop()
         self._glass.set_hovered(True)
         self._apply_top_bar_style(hovered=True)
+        if self.isWindow() and not self.click_through:
+            self._is_hover_topmost = True
+            self._set_win32_topmost(True)
+            self.raise_()
+            self.workspace.keep_commander_on_top()
 
     def _hide_hover_controls(self) -> None:
-        if self._drag_offset is not None or self._resize_edges or self._context_menu_open:
+        if (
+            self._drag_offset is not None
+            or self._resize_edges
+            or self._context_menu_open
+            or self._url_edit.hasFocus()
+        ):
             return
         if os.environ.get("QT_QPA_PLATFORM") != "offscreen":
             if self.rect().contains(self.mapFromGlobal(QCursor.pos())):
                 return
+            if QApplication.mouseButtons() != Qt.MouseButton.NoButton:
+                return
         self._glass.set_hovered(False)
         self._apply_top_bar_style(hovered=False)
+        if self._is_hover_topmost:
+            self._is_hover_topmost = False
+            if not self._is_pinned:
+                self._set_win32_topmost(False)
+            self.workspace.keep_commander_on_top()
 
     def enterEvent(self, event) -> None:
         self._show_hover_controls()
@@ -1236,9 +1268,18 @@ class BrowserWindow(QMainWindow):
         super().leaveEvent(event)
 
     def eventFilter(self, watched, event) -> bool:
-        is_web_tab = isinstance(watched, QWebEngineView)
-        if watched is not None and (is_web_tab or watched in (self._top_bar, self._drag_grip)):
-            if event.type() in (QEvent.Type.Enter, QEvent.Type.HoverEnter):
+        is_web_tab = isinstance(watched, QWebEngineView) or (
+            watched is not None and isinstance(watched.parent(), QWebEngineView)
+        )
+        if watched is not None and (
+            is_web_tab
+            or watched in (self._top_bar, self._drag_grip, self._toolbar, self._tab_widget, self._url_edit)
+        ):
+            if event.type() == QEvent.Type.ChildAdded and isinstance(watched, QWebEngineView):
+                child = event.child()
+                if child is not None:
+                    child.installEventFilter(self)
+            elif event.type() in (QEvent.Type.Enter, QEvent.Type.HoverEnter, QEvent.Type.MouseMove):
                 self._show_hover_controls()
             elif event.type() == QEvent.Type.Leave:
                 self._hover_hide_timer.start(240)

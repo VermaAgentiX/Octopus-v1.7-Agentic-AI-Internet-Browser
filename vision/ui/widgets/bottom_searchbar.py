@@ -2,9 +2,10 @@
 
 from __future__ import annotations
 
+import os
 from typing import Any, Callable, Optional
 
-from PySide6.QtCore import QSize, Qt, Signal, Slot
+from PySide6.QtCore import QEasingCurve, QPropertyAnimation, QSize, Qt, Signal, Slot
 from PySide6.QtWidgets import (
     QApplication,
     QComboBox,
@@ -15,6 +16,9 @@ from PySide6.QtWidgets import (
     QListWidget,
     QListWidgetItem,
     QPushButton,
+    QScrollArea,
+    QSizePolicy,
+    QTabWidget,
     QTextBrowser,
     QVBoxLayout,
     QWidget,
@@ -30,6 +34,21 @@ from vision.ui.icons import make_hud_icon
 
 class BottomSearchBarWidget(QWidget):
     """Unified bottom search bar with Antigravity provider/model controls, auth status, and live output."""
+
+    _INTEL_TAB_ORDER: tuple[str, ...] = (
+        "intent",
+        "agent_performance",
+        "terminal",
+        "context",
+        "neural_graph",
+    )
+    _INTEL_TAB_LABELS: dict[str, str] = {
+        "intent": "Intent",
+        "agent_performance": "Agent Performance",
+        "terminal": "Terminal",
+        "context": "Context",
+        "neural_graph": "Neural Graph",
+    }
 
     ask_requested = Signal()
     provider_changed = Signal(str)
@@ -58,7 +77,14 @@ class BottomSearchBarWidget(QWidget):
         self._expanded_output = False
         self._active_req_id: str | None = None
         self._acc_text: str = ""
+        self._summary_text: str = ""
+        self._summary_title: str = ""
+        self._hovered: bool = False
+        self._manually_hidden_while_hovered: bool = False
+        self._drawer_anim: QPropertyAnimation | None = None
+        self._animating_close: bool = False
         self._tool_items_by_step: dict[str, QListWidgetItem] = {}
+        self._intel_tabs: dict[str, QWidget] = {}
         self._syncing_combos = False
 
         self.setStyleSheet("background-color: transparent;")
@@ -110,43 +136,58 @@ class BottomSearchBarWidget(QWidget):
 
         self.hide_output_btn = QPushButton("Hide", self.output_drawer)
         self.hide_output_btn.setStyleSheet(pill_css)
-        self.hide_output_btn.clicked.connect(self.hide_output_drawer)
+        self.hide_output_btn.clicked.connect(lambda: self.hide_output_drawer(animated=True))
         drawer_head.addWidget(self.hide_output_btn)
         drawer_lay.addLayout(drawer_head)
 
-        self.error_banner = QLabel("", self.output_drawer)
-        self.error_banner.setWordWrap(True)
-        self.error_banner.setVisible(False)
-        self.error_banner.setStyleSheet(
-            "color: #FFD6DC; background-color: rgba(127, 29, 29, 180); border: 1px solid #FF5263; "
-            "border-radius: 5px; padding: 5px 8px; font-family: 'Segoe UI', sans-serif; font-size: 11px;"
-        )
-        drawer_lay.addWidget(self.error_banner)
-
-        self.tool_list = QListWidget(self.output_drawer)
-        self.tool_list.setVisible(False)
-        self.tool_list.setMaximumHeight(86)
-        self.tool_list.setStyleSheet(
+        self.drawer_tabs = QTabWidget(self.output_drawer)
+        self.drawer_tabs.setDocumentMode(True)
+        self.drawer_tabs.setStyleSheet(
             """
-            QListWidget {
-                background-color: #06131E;
-                color: #B8DCE6;
+            QTabWidget::pane {
                 border: 1px solid #102C3D;
-                border-radius: 5px;
-                font-family: "Cascadia Mono", Consolas, monospace;
-                font-size: 10.5px;
-                padding: 2px;
+                border-radius: 6px;
+                background-color: #040D15;
+                top: -1px;
             }
-            QListWidget::item { padding: 2px 6px; }
+            QTabBar::tab {
+                background-color: #071622;
+                color: #83BFCB;
+                border: 1px solid #13475E;
+                border-bottom: none;
+                border-top-left-radius: 5px;
+                border-top-right-radius: 5px;
+                padding: 4px 10px;
+                margin-right: 3px;
+                font-family: "Cascadia Mono", Consolas, monospace;
+                font-size: 10px;
+                font-weight: 700;
+            }
+            QTabBar::tab:selected {
+                background-color: #0B1E2E;
+                color: #00FFD1;
+                border-color: #00E5FF;
+            }
+            QTabBar::tab:hover:!selected {
+                color: #E8FCFF;
+                border-color: #1F6E8C;
+            }
             """
         )
-        drawer_lay.addWidget(self.tool_list)
 
-        self.response_view = QTextBrowser(self.output_drawer)
+        self._summary_tab = QWidget(self.drawer_tabs)
+        sum_lay = QVBoxLayout(self._summary_tab)
+        sum_lay.setContentsMargins(4, 4, 4, 4)
+        sum_lay.setSpacing(4)
+
+        self.response_view = QTextBrowser(self._summary_tab)
         self.response_view.setOpenExternalLinks(False)
         self.response_view.setOpenLinks(False)
-        self.response_view.setMinimumHeight(110)
-        self.response_view.setMaximumHeight(150)
+        self.response_view.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        self.response_view.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Expanding)
+        self.response_view.setMinimumHeight(64)
+        self.response_view.setMaximumHeight(300)
+        self.response_view.document().setDocumentMargin(6)
         self.response_view.setStyleSheet(
             """
             QTextBrowser {
@@ -160,8 +201,61 @@ class BottomSearchBarWidget(QWidget):
             }
             """
         )
-        drawer_lay.addWidget(self.response_view, 1)
+        sum_lay.addWidget(self.response_view, 1)
+        self.drawer_tabs.addTab(self._summary_tab, "Summary")
+
+        self._tools_tab = QWidget(self.drawer_tabs)
+        tools_lay = QVBoxLayout(self._tools_tab)
+        tools_lay.setContentsMargins(4, 4, 4, 4)
+        tools_lay.setSpacing(4)
+        self.tool_list = QListWidget(self._tools_tab)
+        self.tool_list.setVisible(False)
+        self.tool_list.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Expanding)
+        self.tool_list.setStyleSheet(
+            """
+            QListWidget {
+                background-color: #06131E;
+                color: #B8DCE6;
+                border: 1px solid #102C3D;
+                border-radius: 5px;
+                font-family: "Cascadia Mono", Consolas, monospace;
+                font-size: 10.5px;
+                padding: 4px;
+            }
+            QListWidget::item { padding: 3px 6px; }
+            """
+        )
+        tools_lay.addWidget(self.tool_list, 1)
+        self._tools_tab_added = False
+
+        self.drawer_tabs.currentChanged.connect(self._on_drawer_tab_changed)
+        drawer_lay.addWidget(self.drawer_tabs, 1)
         root.addWidget(self.output_drawer)
+
+        self.error_scroll = QScrollArea(self)
+        self.error_scroll.setWidgetResizable(True)
+        self.error_scroll.setFrameShape(QFrame.Shape.NoFrame)
+        self.error_scroll.setMaximumHeight(92)
+        self.error_scroll.setVisible(False)
+        self.error_scroll.setStyleSheet(
+            "QScrollArea { background-color: rgba(127, 29, 29, 180); border: 1px solid #FF5263; border-radius: 5px; }"
+            "QScrollArea > QWidget > QWidget { background: transparent; }"
+        )
+        self.error_banner = QLabel("", self.error_scroll)
+        self.error_banner.setWordWrap(True)
+        self.error_banner.setVisible(False)
+        self.error_banner.setStyleSheet(
+            "color: #FFD6DC; background: transparent; padding: 5px 8px; "
+            "font-family: 'Segoe UI', sans-serif; font-size: 11px;"
+        )
+        self.error_scroll.setWidget(self.error_banner)
+        root.addWidget(self.error_scroll)
+
+        self._drawer_anim = QPropertyAnimation(self.output_drawer, b"maximumHeight", self)
+        self._drawer_anim.setEasingCurve(QEasingCurve.Type.OutCubic)
+        self._drawer_anim.setDuration(190)
+        self._drawer_anim.valueChanged.connect(lambda _v: self.layout_size_changed.emit())
+        self._drawer_anim.finished.connect(self._on_drawer_anim_finished)
 
         # Row 1: Provider + Model + Prompt Input + Execute/Cancel + Action Buttons
         row = QHBoxLayout()
@@ -475,29 +569,240 @@ class BottomSearchBarWidget(QWidget):
     def begin_stream(self, req_id: str, query: str, model_id: str = "") -> None:
         self._active_req_id = req_id
         self._acc_text = ""
+        self._summary_text = ""
+        self._summary_title = f"ANTIGRAVITY // {model_id or 'STREAM'} — {query[:44]}"
+        self._manually_hidden_while_hovered = False
         self._tool_items_by_step.clear()
         self.tool_list.clear()
         self.tool_list.setVisible(False)
         self.error_banner.clear()
         self.error_banner.setVisible(False)
+        self.error_scroll.setVisible(False)
         self.response_view.clear()
-        self.drawer_title_label.setText(
-            f"ANTIGRAVITY // {model_id or 'STREAM'} — {query[:44]}"
-        )
+        self.drawer_title_label.setText(self._summary_title)
         self.toggle_output_btn.setVisible(True)
-        self.output_drawer.setVisible(True)
         self.set_execution_state("Thinking", busy=True)
+        if self._hovered:
+            self._animate_drawer_open(animated=True)
+        else:
+            self.output_drawer.setVisible(False)
         self.layout_size_changed.emit()
+
+    def prepare_summary(self, query: str) -> None:
+        """Reset stream buffers for a non-streaming agent turn while preserving clean summary metadata."""
+        self._acc_text = ""
+        self._summary_text = ""
+        self._summary_title = f"AGENT RESPONSE // {query[:44]}" if query else "AGENT RESPONSE // SUMMARY"
+        self._manually_hidden_while_hovered = False
+        self._tool_items_by_step.clear()
+        self.tool_list.clear()
+        self.tool_list.setVisible(False)
+        self.error_banner.clear()
+        self.error_banner.setVisible(False)
+        self.error_scroll.setVisible(False)
+        self.response_view.clear()
+        self.drawer_title_label.setText(self._summary_title)
+
+    def _render_response_content(self) -> None:
+        if self._acc_text and self._summary_text and self._summary_text not in self._acc_text:
+            self.response_view.setMarkdown(f"**Summary:** {self._summary_text}\n\n---\n\n{self._acc_text}")
+        elif self._acc_text:
+            self.response_view.setMarkdown(self._acc_text)
+        elif self._summary_text:
+            self.response_view.setMarkdown(self._summary_text)
+
+    def set_summary(self, summary: str, *, title: str = "", show_drawer: bool = False) -> None:
+        """Store an agent/workspace summary so hovering reveals it in the response panel."""
+        cleaned = (summary or "").strip()
+        self._summary_text = cleaned
+        if title:
+            self._summary_title = title.strip()
+        if self._summary_title:
+            self.drawer_title_label.setText(self._summary_title)
+        if cleaned:
+            self.toggle_output_btn.setVisible(True)
+            self._render_response_content()
+        if show_drawer and self._hovered and not self._manually_hidden_while_hovered and self.has_summary():
+            self._animate_drawer_open(animated=True)
+
+    def has_summary(self) -> bool:
+        return bool(
+            self._summary_text
+            or self._acc_text
+            or self.tool_list.count() > 0
+            or self.response_view.toPlainText().strip()
+            or self._intel_tabs
+        )
+
+    def attach_intel_hud_tab(self, category: str, hud: QWidget) -> None:
+        """Embed an intelligence HUD (intent, performance, terminal, context, neural_graph) as a tab."""
+        label = self._INTEL_TAB_LABELS.get(category)
+        if not label:
+            return
+        if self._intel_tabs.get(category) is hud:
+            return
+        if hasattr(hud, "set_embedded_mode"):
+            hud.set_embedded_mode(True)
+        old = self._intel_tabs.pop(category, None)
+        if old is not None:
+            old_idx = self.drawer_tabs.indexOf(old)
+            if old_idx >= 0:
+                self.drawer_tabs.removeTab(old_idx)
+
+        # Insert in deterministic order after Summary (index 0)
+        insert_idx = 1
+        target_pos = self._INTEL_TAB_ORDER.index(category)
+        for cat in self._INTEL_TAB_ORDER[:target_pos]:
+            existing_w = self._intel_tabs.get(cat)
+            if existing_w is not None:
+                ex_idx = self.drawer_tabs.indexOf(existing_w)
+                if ex_idx >= 0:
+                    insert_idx = max(insert_idx, ex_idx + 1)
+
+        self.drawer_tabs.insertTab(insert_idx, hud, label)
+        self._intel_tabs[category] = hud
+        hud.setVisible(True)
+        self._sync_tab_size_policies()
+        self.toggle_output_btn.setVisible(True)
+        if self._hovered and not self._manually_hidden_while_hovered and not self.output_drawer.isVisible():
+            self._animate_drawer_open(animated=True)
+
+    def focus_intel_hud_tab(self, category: str) -> None:
+        widget = self._intel_tabs.get(category)
+        if widget is not None:
+            self.drawer_tabs.setCurrentWidget(widget)
+
+    def focus_summary_tab(self) -> None:
+        self.drawer_tabs.setCurrentWidget(self._summary_tab)
+
+    def _sync_tab_size_policies(self) -> None:
+        cur = self.drawer_tabs.currentWidget()
+        for i in range(self.drawer_tabs.count()):
+            w = self.drawer_tabs.widget(i)
+            if w is None:
+                continue
+            if w is cur:
+                w.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Expanding)
+            else:
+                w.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Ignored)
+
+    def _on_drawer_tab_changed(self, _index: int) -> None:
+        self._sync_tab_size_policies()
+        if self.output_drawer.isVisible() and not self._animating_close:
+            self._animate_drawer_open(animated=False)
+
+    def _summary_content_height(self) -> int:
+        vp_w = max(420, self.response_view.viewport().width() or (self.width() - 48))
+        self.response_view.document().setTextWidth(float(vp_w))
+        doc_h = int(self.response_view.document().documentLayout().documentSize().height()) + 20
+        chrome_h = 68  # drawer header + tab bar + margins
+        desired = doc_h + chrome_h
+        max_h = 460 if self._expanded_output else 340
+        return max(118, min(max_h, desired))
+
+    def _drawer_target_height(self) -> int:
+        if self.drawer_tabs.currentWidget() is self._summary_tab:
+            return self._summary_content_height()
+        return 380 if self._expanded_output else 280
+
+    def _sync_open_drawer_height(self) -> None:
+        if not self.output_drawer.isVisible() or self._animating_close:
+            return
+        if self._drawer_anim is not None and self._drawer_anim.state() == QPropertyAnimation.State.Running:
+            return
+        target_h = self._drawer_target_height()
+        self.output_drawer.setMaximumHeight(target_h)
+        self.layout_size_changed.emit()
+
+    def _on_drawer_anim_finished(self) -> None:
+        if self._animating_close:
+            self._animating_close = False
+            self.output_drawer.setVisible(False)
+            self.output_drawer.setMaximumHeight(16777215)
+            self.layout_size_changed.emit()
+        else:
+            self.output_drawer.setMaximumHeight(self._drawer_target_height())
+            self.layout_size_changed.emit()
+
+    def _animate_drawer_open(self, *, animated: bool = True) -> None:
+        if not self.has_summary():
+            return
+        self._animating_close = False
+        self._sync_tab_size_policies()
+        target_h = self._drawer_target_height()
+        if not self.output_drawer.isVisible():
+            self.output_drawer.setMaximumHeight(0 if animated and os.environ.get("QT_QPA_PLATFORM") != "offscreen" else target_h)
+            self.output_drawer.setVisible(True)
+        if not animated or self._drawer_anim is None or os.environ.get("QT_QPA_PLATFORM") == "offscreen":
+            self.output_drawer.setMaximumHeight(target_h)
+            self.layout_size_changed.emit()
+            return
+        cur_h = self.output_drawer.height() if self.output_drawer.isVisible() else 0
+        self._drawer_anim.stop()
+        self._drawer_anim.setStartValue(max(0, cur_h))
+        self._drawer_anim.setEndValue(target_h)
+        self._drawer_anim.start()
+
+    def _animate_drawer_close(self, *, animated: bool = True) -> None:
+        if not self.output_drawer.isVisible():
+            return
+        if not animated or self._drawer_anim is None or os.environ.get("QT_QPA_PLATFORM") == "offscreen":
+            self._animating_close = False
+            self._drawer_anim.stop() if self._drawer_anim is not None else None
+            self.output_drawer.setVisible(False)
+            self.output_drawer.setMaximumHeight(16777215)
+            self.layout_size_changed.emit()
+            return
+        cur_h = max(1, self.output_drawer.height() or self._drawer_target_height())
+        self._animating_close = True
+        self._drawer_anim.stop()
+        self._drawer_anim.setStartValue(cur_h)
+        self._drawer_anim.setEndValue(0)
+        self._drawer_anim.start()
+
+    def set_hovered(self, hovered: bool) -> None:
+        """Show summary panel only when hovered on bottom searchbar or summary panel."""
+        self._hovered = hovered
+        if hovered:
+            if not self._manually_hidden_while_hovered and self.has_summary():
+                self._render_response_content()
+                if self._summary_title:
+                    self.drawer_title_label.setText(self._summary_title)
+                self.toggle_output_btn.setVisible(True)
+                self._animate_drawer_open(animated=True)
+        else:
+            self._manually_hidden_while_hovered = False
+            self._animate_drawer_close(animated=True)
+
+    def show_summary_on_hover(self) -> bool:
+        """Reveal the response panel on searchbar hover if a summary/response exists."""
+        self._hovered = True
+        if self._manually_hidden_while_hovered or not self.has_summary():
+            return False
+        self._render_response_content()
+        if self._summary_title:
+            self.drawer_title_label.setText(self._summary_title)
+        self.toggle_output_btn.setVisible(True)
+        self._animate_drawer_open(animated=True)
+        return True
+
+    def hide_hover_summary(self) -> None:
+        """Collapse the response panel downward when hover leaves searchbar and summary panel."""
+        self._hovered = False
+        self._manually_hidden_while_hovered = False
+        self._animate_drawer_close(animated=True)
 
     def append_stream_text(self, accumulated_text: str) -> None:
         self._acc_text = accumulated_text or ""
-        self.response_view.setMarkdown(self._acc_text)
+        self._render_response_content()
         sb = self.response_view.verticalScrollBar()
         sb.setValue(sb.maximum())
-        if not self.output_drawer.isVisible():
-            self.output_drawer.setVisible(True)
-            self.toggle_output_btn.setVisible(True)
-            self.layout_size_changed.emit()
+        self.toggle_output_btn.setVisible(True)
+        if self._hovered and not self._manually_hidden_while_hovered:
+            if not self.output_drawer.isVisible():
+                self._animate_drawer_open(animated=True)
+            else:
+                self._sync_open_drawer_height()
 
     def add_tool_event(self, ev: dict[str, Any]) -> None:
         tool_name = str(ev.get("tool") or "tool")
@@ -525,11 +830,20 @@ class BottomSearchBarWidget(QWidget):
         if status == "error":
             item.setForeground(Qt.GlobalColor.red)
             self.show_error(str(ev.get("error") or f"Tool `{tool_name}` failed."))
+        if not self._tools_tab_added:
+            self.drawer_tabs.addTab(self._tools_tab, "Tools")
+            self._tools_tab_added = True
+            self._sync_tab_size_policies()
         self.tool_list.setVisible(True)
         self.tool_list.scrollToBottom()
-        self.output_drawer.setVisible(True)
         self.toggle_output_btn.setVisible(True)
-        self.layout_size_changed.emit()
+        if self._hovered and not self._manually_hidden_while_hovered and not self.output_drawer.isVisible():
+            self._animate_drawer_open(animated=True)
+
+    def resizeEvent(self, event) -> None:
+        super().resizeEvent(event)
+        if self.output_drawer.isVisible() and self.drawer_tabs.currentWidget() is self._summary_tab and not self._animating_close:
+            self._sync_open_drawer_height()
 
     def show_error(self, error_msg: str) -> None:
         cleaned = (error_msg or "").strip()
@@ -537,15 +851,31 @@ class BottomSearchBarWidget(QWidget):
             return
         self.error_banner.setText(cleaned)
         self.error_banner.setVisible(True)
-        self.output_drawer.setVisible(True)
+        self.error_scroll.setVisible(True)
         self.toggle_output_btn.setVisible(True)
         self.layout_size_changed.emit()
 
-    def finish_stream(self, final_text: str = "") -> None:
-        if final_text and not self._acc_text:
-            self._acc_text = final_text
-            self.response_view.setMarkdown(final_text)
+    def finish_stream(self, final_text: str = "", *, title: str = "") -> None:
+        summary = (final_text or "").strip()
+        if summary:
+            self._summary_text = summary
+        elif self._acc_text and not self._summary_text:
+            self._summary_text = self._acc_text.strip()
+        if title:
+            self._summary_title = title.strip()
+        if self._summary_text:
+            self.toggle_output_btn.setVisible(True)
+            if not self._acc_text:
+                self._acc_text = self._summary_text
+            self._render_response_content()
+            if self._summary_title:
+                self.drawer_title_label.setText(self._summary_title)
+        self.error_banner.clear()
+        self.error_banner.setVisible(False)
+        self.error_scroll.setVisible(False)
         self.set_execution_state("Completed", busy=False)
+        if self._hovered and not self._manually_hidden_while_hovered and self.has_summary():
+            self._animate_drawer_open(animated=True)
         self.layout_size_changed.emit()
 
     def fail_stream(self, error_msg: str) -> None:
@@ -559,25 +889,30 @@ class BottomSearchBarWidget(QWidget):
     def toggle_output_expanded(self) -> None:
         self._expanded_output = not self._expanded_output
         if self._expanded_output:
-            self.response_view.setMinimumHeight(260)
-            self.response_view.setMaximumHeight(340)
+            self.response_view.setMinimumHeight(180)
+            self.response_view.setMaximumHeight(420)
             self.expand_output_btn.setText("Compact")
         else:
-            self.response_view.setMinimumHeight(110)
-            self.response_view.setMaximumHeight(150)
+            self.response_view.setMinimumHeight(64)
+            self.response_view.setMaximumHeight(300)
             self.expand_output_btn.setText("Expand")
-        self.output_drawer.setVisible(True)
+        if self._hovered and not self._manually_hidden_while_hovered and self.has_summary():
+            self._animate_drawer_open(animated=True)
         self.layout_size_changed.emit()
 
-    def hide_output_drawer(self) -> None:
-        self.output_drawer.setVisible(False)
-        self.layout_size_changed.emit()
+    def hide_output_drawer(self, *, animated: bool = True) -> None:
+        if self._hovered:
+            self._manually_hidden_while_hovered = True
+        self._animate_drawer_close(animated=animated)
 
     def _toggle_drawer_visibility(self) -> None:
-        self.output_drawer.setVisible(not self.output_drawer.isVisible())
-        self.layout_size_changed.emit()
+        if self.output_drawer.isVisible() and not self._animating_close:
+            self.hide_output_drawer(animated=True)
+        elif self._hovered and self.has_summary():
+            self._manually_hidden_while_hovered = False
+            self._animate_drawer_open(animated=True)
 
     def _copy_response(self) -> None:
         cb = QApplication.clipboard()
         if cb is not None:
-            cb.setText(self._acc_text or self.response_view.toPlainText())
+            cb.setText(self.response_view.toPlainText() or self._summary_text or self._acc_text)

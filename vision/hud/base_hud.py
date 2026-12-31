@@ -88,6 +88,7 @@ class BaseHoloHud(QFrame):
         self._base_geo: Optional[QRect] = None
         self._is_hover_expanded = False
         self._is_hover_animating = False
+        self._embedded = False
         self._context_menu_open = False
         self._density_state: DensityState = "compact"
         self._peer_rects_provider: Any = None
@@ -506,10 +507,41 @@ class BaseHoloHud(QFrame):
             self.resize(self.width(), max(300, self._expanded_height or 440))
             self._btn_collapse.setText("▾")
 
+    def set_embedded_mode(self, embedded: bool = True) -> None:
+        """Configure HUD to render cleanly inside a parent tab widget instead of floating."""
+        self._embedded = bool(embedded)
+        if self._embedded:
+            self._hover_hide_timer.stop()
+            self._geo_anim.stop()
+            self._is_hover_expanded = False
+            self._is_hover_animating = False
+            self._pinned = False
+            self.setWindowFlags(Qt.WindowType.Widget)
+            self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground, False)
+            self.setMinimumSize(0, 0)
+            self._header_bar.setVisible(False)
+            self._footer_bar.setVisible(False)
+            self._root.setContentsMargins(4, 4, 4, 4)
+            self.update()
+        else:
+            flags = Qt.WindowType.FramelessWindowHint | Qt.WindowType.Tool | Qt.WindowType.WindowStaysOnTopHint
+            self._pinned = True
+            self.setWindowFlags(flags)
+            self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground, True)
+            self.setMinimumSize(320, 180)
+            self._header_bar.setVisible(True)
+            self._footer_bar.setVisible(True)
+            self._root.setContentsMargins(10, 8, 10, 10)
+            self.update()
+
     def animated_show(self) -> None:
+        if self._embedded:
+            return
         self._anim.fade_in(self, duration_ms=150)
 
     def animated_hide(self) -> None:
+        if self._embedded:
+            return
         self._anim.fade_out(self, duration_ms=130)
 
     def set_peer_rects_provider(self, provider: Any) -> None:
@@ -597,14 +629,23 @@ class BaseHoloHud(QFrame):
         self.update()
 
     def enterEvent(self, event) -> None:
+        if self._embedded:
+            super().enterEvent(event)
+            return
         self._expand_hover()
         super().enterEvent(event)
 
     def leaveEvent(self, event) -> None:
+        if self._embedded:
+            super().leaveEvent(event)
+            return
         self._hover_hide_timer.start(280)
         super().leaveEvent(event)
 
     def wheelEvent(self, event) -> None:
+        if self._embedded:
+            super().wheelEvent(event)
+            return
         if event.position().y() <= 42 and event.angleDelta().y() != 0:
             step = 0.05 if event.angleDelta().y() > 0 else -0.05
             self._glass_opacity = max(0.45, min(0.98, self._glass_opacity + step))
@@ -614,6 +655,9 @@ class BaseHoloHud(QFrame):
         super().wheelEvent(event)
 
     def contextMenuEvent(self, event) -> None:
+        if self._embedded:
+            super().contextMenuEvent(event)
+            return
         if event.pos().y() <= 42:
             self._context_menu_open = True
             menu = QMenu(self)
@@ -675,6 +719,12 @@ class BaseHoloHud(QFrame):
     def paintEvent(self, event) -> None:
         painter = QPainter(self)
         painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+        if self._embedded:
+            r = self.rect().adjusted(1, 1, -1, -1)
+            painter.setPen(QPen(QColor("#102C3D"), 1.0))
+            painter.setBrush(QColor(4, 13, 21, 235))
+            painter.drawRoundedRect(r, 6, 6)
+            return
         r = self.rect().adjusted(2, 2, -2, -2)
         bg_alpha = int(round(self._glass_opacity * 255))
         border_alpha = 185 if self._hovered else 115
@@ -699,6 +749,9 @@ class BaseHoloHud(QFrame):
             painter.drawLine(x2 - 5, y2 - 3, x2 - 3, y2 - 5)
 
     def mouseDoubleClickEvent(self, event: QMouseEvent) -> None:
+        if self._embedded:
+            super().mouseDoubleClickEvent(event)
+            return
         if event.button() == Qt.MouseButton.LeftButton and event.position().y() <= 40:
             self.toggle_maximized()
             event.accept()
@@ -706,6 +759,9 @@ class BaseHoloHud(QFrame):
         super().mouseDoubleClickEvent(event)
 
     def mousePressEvent(self, event: QMouseEvent) -> None:
+        if self._embedded:
+            super().mousePressEvent(event)
+            return
         if event.button() == Qt.MouseButton.LeftButton:
             pos = event.position().toPoint()
             edges = self._hit_test_edges(pos)
@@ -734,6 +790,9 @@ class BaseHoloHud(QFrame):
         super().mousePressEvent(event)
 
     def mouseMoveEvent(self, event: QMouseEvent) -> None:
+        if self._embedded:
+            super().mouseMoveEvent(event)
+            return
         pos = event.position().toPoint()
         if self._resize_edges and self._resize_start_geo and self._resize_start_pos:
             delta = event.globalPosition().toPoint() - self._resize_start_pos

@@ -200,6 +200,8 @@ class VisualizationManager(QObject):
         window_mode: WindowMode | None = None,
         research_session_id: str | None = None,
         _skip_auto_visuals: bool = False,
+        _zone: SpatialZone = "auto",
+        _emphasis: str | None = None,
     ) -> VisualizationResult:
         """Create a new persistent visualization window, or update if viz_id already exists."""
         target_id = (viz_id or "").strip() or f"viz-{uuid.uuid4().hex[:8]}"
@@ -280,14 +282,16 @@ class VisualizationManager(QObject):
         resolved_mode: WindowMode = window_mode or self.workspace.window_mode
         if geometry is None and resolved_mode == "floating":
             existing_geos = [
-                rec.geometry
-                for rec in self._records.values()
-                if rec.window_mode == "floating"
+                self._live_geometry(self._windows[vid], rec.geometry)
+                if vid in self._windows
+                else rec.geometry
+                for vid, rec in self._records.items()
+                if vid != target_id and rec.window_mode == "floating"
             ]
             resolved_geo = self.layout_engine.resolve_spatial_geometry(
                 viz_type=viz_type,
-                zone="auto",
-                emphasis="primary" if len(self._windows) == 0 else "secondary",
+                zone=_zone,
+                emphasis=_emphasis or ("primary" if len(self._windows) == 0 else "secondary"),
                 existing_geos=existing_geos,
             )
         else:
@@ -315,6 +319,8 @@ class VisualizationManager(QObject):
                 win.set_research_session_id(resolved_session)
 
         actual_mode = self.workspace.attach_window(win, mode=resolved_mode)
+        if actual_mode == "floating" and hasattr(win, "raise_"):
+            win.raise_()
 
         record = VisualizationRecord(
             viz_id=target_id,
@@ -333,29 +339,6 @@ class VisualizationManager(QObject):
         )
         self._records[target_id] = record
         self._windows[target_id] = win
-
-        # When auto-placed floating HUDs exceed the 9 spatial zones or overlap > 20%,
-        # re-tile all auto-placed floating HUDs across the screen with <= 20% overlap.
-        if auto_placed and resolved_mode == "floating":
-            auto_ids = [
-                vid
-                for vid, rec in self._records.items()
-                if rec.auto_placed and rec.window_mode == "floating" and vid in self._windows
-            ]
-            other_geos = [
-                rec.geometry
-                for vid, rec in self._records.items()
-                if vid != target_id and rec.window_mode == "floating"
-            ]
-            if len(auto_ids) > 9 or (
-                other_geos and self.layout_engine.max_overlap_ratio(resolved_geo, other_geos) > 0.20
-            ):
-                auto_widgets = [self._windows[vid] for vid in auto_ids]
-                tiled_geos = self.layout_engine.tile_widgets(auto_widgets, layout="grid")
-                for vid, tgeo in zip(auto_ids, tiled_geos):
-                    self._records[vid].geometry = tgeo
-                    self.store.save_visualization(self._records[vid], is_open=True)
-                resolved_geo = self._records[target_id].geometry
 
         if viz_type != "webpage":
             self.browser_instance_manager.register_hud(
@@ -1571,6 +1554,8 @@ class VisualizationManager(QObject):
                     window_mode=resolved_mode,
                     research_session_id=request_session,
                     _skip_auto_visuals=True,
+                    _zone=panel.zone or "auto",
+                    _emphasis=panel.emphasis,
                 )
 
             if panel.geometry is None and res.window_mode == "floating":
@@ -1585,29 +1570,16 @@ class VisualizationManager(QObject):
                 )
             results.append(res.model_dump())
 
-        # Compute organic spatial constellation (or explicit layout if specified)
+        # Compute organic spatial constellation (or explicit layout if requested)
         chosen_layout = "spatial" if request.layout in ("auto", "spatial") else request.layout
 
-        if len(auto_panels) >= 2:
-            if chosen_layout == "spatial":
-                specs_for_spatial = [
-                    (p.viz_type, p.zone or "auto", p.emphasis) for _, p in auto_panels
-                ]
-                geos = self.layout_engine.compute_spatial_rects(specs_for_spatial)
-                for (vid, _p), geo in zip(auto_panels, geos):
-                    win = self._windows.get(vid)
-                    if win is not None:
-                        win.setGeometry(geo.x or 0, geo.y or 0, geo.width, geo.height)
-                    if vid in self._records:
-                        self._records[vid].geometry = geo
-                        self.store.save_visualization(self._records[vid], is_open=True)
-            else:
-                widgets = [self._windows[vid] for vid, _ in auto_panels if vid in self._windows]
-                geos = self.layout_engine.tile_widgets(widgets, layout=chosen_layout)  # type: ignore[arg-type]
-                for (vid, _), geo in zip(auto_panels, geos):
-                    if vid in self._records:
-                        self._records[vid].geometry = geo
-                        self.store.save_visualization(self._records[vid], is_open=True)
+        if len(auto_panels) >= 2 and chosen_layout != "spatial":
+            widgets = [self._windows[vid] for vid, _ in auto_panels if vid in self._windows]
+            geos = self.layout_engine.tile_widgets(widgets, layout=chosen_layout)  # type: ignore[arg-type]
+            for (vid, _), geo in zip(auto_panels, geos):
+                if vid in self._records:
+                    self._records[vid].geometry = geo
+                    self.store.save_visualization(self._records[vid], is_open=True)
             for item in results:
                 if item["viz_id"] in self._records:
                     item["geometry"] = self._records[item["viz_id"]].geometry.model_dump()

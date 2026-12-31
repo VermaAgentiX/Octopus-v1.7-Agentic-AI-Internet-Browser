@@ -153,7 +153,8 @@ def _extract_query_tokens(queries: list[str]) -> tuple[list[str], list[str]]:
     tokens: list[str] = []
     phrases: list[str] = []
     for q in queries:
-        norm = " ".join(re.findall(r"[a-z0-9]+", (q or "").lower()))
+        collapsed = re.sub(r"\b(?:[A-Za-z]\.){2,}", lambda m: m.group(0).replace(".", ""), q or "")
+        norm = " ".join(re.findall(r"[a-z0-9]+", collapsed.lower()))
         if norm and norm not in phrases:
             phrases.append(norm)
         for tok in norm.split():
@@ -171,7 +172,7 @@ def _score_relevance(
 ) -> float:
     """Compute topical relevance score for an ImageMetadata item against the user's query."""
     if not tokens:
-        return 1.0
+        return 0.0
     hay_title = " ".join(re.findall(r"[a-z0-9]+", f"{item.title} {item.alt_text}".lower()))
     hay_url = " ".join(re.findall(r"[a-z0-9]+", f"{item.source_url} {item.url}".lower()))
     hay_ctx = " ".join(re.findall(r"[a-z0-9]+", extra_context.lower()))
@@ -422,12 +423,22 @@ class ImageSearchClient:
         if cap == 0:
             return []
 
-        tokens, phrases = _extract_query_tokens(queries)
+        per_query_tokens = [
+            _extract_query_tokens([q])
+            for q in queries
+            if (q or "").strip()
+        ]
+        per_query_tokens = [(qt, qp) for qt, qp in per_query_tokens if qt]
         scored: list[tuple[float, ImageMetadata]] = []
 
         def _accept_items(items: list[ImageMetadata], *, base_boost: float = 0.0) -> None:
+            if not per_query_tokens:
+                return
             for item in items:
-                s = _score_relevance(item, tokens, phrases)
+                s = max(
+                    (_score_relevance(item, qt, qp) for qt, qp in per_query_tokens),
+                    default=0.0,
+                )
                 if s <= 0.0:
                     continue
                 # Boost items that carry a meaningful description
@@ -470,13 +481,18 @@ class ImageSearchClient:
         # discover top relevant web pages via Wikipedia opensearch + DuckDuckGo HTML and extract on-topic images.
         cur_unique = deduplicate_images([it for _, it in sorted(scored, key=lambda x: x[0], reverse=True)])
         if len(cur_unique) < cap and queries and self._http_get is _default_http_get:
-            primary_q = " ".join((queries[0] or "").split())
-            if primary_q:
+            for q in queries:
+                primary_q = " ".join((q or "").split())
+                if not primary_q:
+                    continue
                 discovered_urls = self._discover_relevant_page_urls(primary_q, max_urls=5)
                 if discovered_urls:
                     with concurrent.futures.ThreadPoolExecutor(max_workers=min(4, len(discovered_urls))) as pool:
                         for imgs in pool.map(lambda u: self._fetch_page_images(u, max_per_page=5), discovered_urls):
                             _accept_items(imgs, base_boost=0.6)
+                cur_unique = deduplicate_images([it for _, it in sorted(scored, key=lambda x: x[0], reverse=True)])
+                if len(cur_unique) >= cap:
+                    break
 
         ranked = [it for _, it in sorted(scored, key=lambda x: x[0], reverse=True)]
         return deduplicate_images(ranked)[:cap]

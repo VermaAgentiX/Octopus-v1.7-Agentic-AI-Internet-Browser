@@ -423,3 +423,55 @@ def test_contextual_relevance_strips_hud_suffixes_and_filters_unrelated_images(q
     assert any("supervillain" in txt.lower() for txt in labels_text)
     dlg.close()
 
+
+def test_jarvis_prefix_stripped_and_typo_entity_resolved_without_unrelated_images() -> None:
+    from vision.visual.image_search import ImageMetadata, ImageSearchClient, _extract_query_tokens, _score_relevance
+    from vision.visual.visual_decision import VisualDecisionEngine
+
+    # 1. "J.A.R.V.I.S. // who is john fabreau" must NOT search for "J.A.R.V.I.S."
+    dec = VisualDecisionEngine().decide(
+        "J.A.R.V.I.S. // who is john fabreau",
+        final_response="You are likely thinking of **Jon Favreau** (born October 19, 1966) — an American filmmaker.",
+    )
+    assert dec.should_show_images is True
+    assert dec.search_queries[0].lower() == "john fabreau"
+    assert "Jon Favreau" in dec.search_queries
+
+    # 2. Empty tokens (e.g. single letters) must never accept arbitrary images
+    qt, qp = _extract_query_tokens(["J.A.R.V.I.S."])
+    assert qt == ["jarvis"]
+    assert _score_relevance(ImageMetadata(url="https://upload.wikimedia.org/cat.jpg", title="Cat"), [], []) == 0.0
+
+    # 3. Unrelated pages ("Cat", "Cosmo Jarvis", "English alphabet", "J. R. R. Tolkien") are rejected,
+    #    while corrected "Jon Favreau" matches cleanly
+    class MockResp:
+        def __init__(self, status_code, payload):
+            self.status_code = status_code
+            self._payload = payload
+            self.headers = {"content-type": "application/json"}
+
+        def json(self):
+            return self._payload
+
+    def fake_http(url, params, timeout):
+        if "en.wikipedia.org" in url:
+            return MockResp(
+                200,
+                {
+                    "query": {
+                        "pages": {
+                            "1": {"title": "Cat", "fullurl": "https://en.wikipedia.org/wiki/Cat", "extract": "The cat is a small mammal.", "thumbnail": {"source": "https://upload.wikimedia.org/cat.jpg"}},
+                            "2": {"title": "Cosmo Jarvis", "fullurl": "https://en.wikipedia.org/wiki/Cosmo_Jarvis", "extract": "Harrison Cosmo Krikoryan-Jarvis.", "thumbnail": {"source": "https://upload.wikimedia.org/cosmo.jpg"}},
+                            "3": {"title": "J. R. R. Tolkien", "fullurl": "https://en.wikipedia.org/wiki/Tolkien", "extract": "John Ronald Reuel Tolkien.", "thumbnail": {"source": "https://upload.wikimedia.org/tolkien.jpg"}},
+                            "4": {"title": "Jon Favreau", "fullurl": "https://en.wikipedia.org/wiki/Jon_Favreau", "extract": "Jonathan Kolia Favreau is an American filmmaker.", "thumbnail": {"source": "https://upload.wikimedia.org/jon_favreau.jpg"}},
+                        }
+                    }
+                },
+            )
+        return MockResp(200, {"query": {"pages": {}}})
+
+    client = ImageSearchClient(http_get=fake_http)
+    items = client.search_images(dec.search_queries, max_images=7)
+    titles = [it.title for it in items]
+    assert titles == ["Jon Favreau"]
+

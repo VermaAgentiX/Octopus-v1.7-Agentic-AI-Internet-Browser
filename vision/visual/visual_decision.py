@@ -80,25 +80,62 @@ _LEADING_FILLER_RE = re.compile(
     r"^(?:explain|tell\s+me\s+about|what\s+is|what\s+are|who\s+is|show\s+me|describe|how\s+does|how\s+do|find)\s+",
     flags=re.IGNORECASE,
 )
+_HUD_PREFIX_NOISE_RE = re.compile(
+    r"^(?:j\.?\s*a\.?\s*r\.?\s*v\.?\s*i\.?\s*s\.?|jarvis|vision|agent|hud|command|info|information|research|summary|dossier)$",
+    flags=re.IGNORECASE,
+)
 _HUD_SUFFIX_NOISE_RE = re.compile(
     r"\b(?:master\s+dossier|dossier|overview|summary|briefing|knowledge\s+graph|comparison|profile|architecture\s+map|neural\s+graph|live\s+cutaway|animation)\b",
     flags=re.IGNORECASE,
+)
+_CORRECTION_RE = re.compile(
+    r"(?:thinking\s+of|did\s+you\s+mean|mean|referring\s+to|likely|probably)\s+\*{0,2}([A-Z][A-Za-z0-9.'-]+(?:\s+[A-Z][A-Za-z0-9.'-]+){0,3})\*{0,2}",
+)
+_LEADING_BOLD_ENTITY_RE = re.compile(
+    r"^\s*(?:[^\n*]{0,50}?\*\*([A-Z][A-Za-z0-9.'-]+(?:\s+[A-Z][A-Za-z0-9.'-]+){0,3})\*\*)"
 )
 
 
 def _clean_query_phrase(text: str) -> str:
     raw = " ".join((text or "").split())
-    # Strip HUD subheader/category segments like "VICTOR VON DOOM // MASTER DOSSIER"
+    # Strip HUD prefix/subheader segments like "J.A.R.V.I.S. // who is john fabreau" or "VICTOR VON DOOM // MASTER DOSSIER"
     if "//" in raw:
         parts = [p.strip() for p in raw.split("//") if p.strip()]
-        # Prefer the first non-boilerplate segment
-        kept = [p for p in parts if _HUD_SUFFIX_NOISE_RE.sub("", p).strip(" -:|")]
-        raw = kept[0] if kept else parts[0]
+        kept = [
+            p
+            for p in parts
+            if not _HUD_PREFIX_NOISE_RE.match(p.strip(" -:|"))
+            and _HUD_SUFFIX_NOISE_RE.sub("", p).strip(" -:|")
+        ]
+        raw = kept[0] if kept else parts[-1]
     cleaned = raw.strip(" ?!.,:-")
     cleaned = _LEADING_FILLER_RE.sub("", cleaned).strip(" ?!.,:-")
     cleaned = _HUD_SUFFIX_NOISE_RE.sub("", cleaned)
     cleaned = " ".join(cleaned.split()).strip(" ?!.,:-")
     return cleaned[:100]
+
+
+def _extract_corrected_subject(topic: str, final_response: str, entities: list[str]) -> str | None:
+    """Extract an explicitly corrected or primary proper-noun subject from the response/entities."""
+    text = (final_response or "").strip()
+    topic_norm = " ".join(re.findall(r"[a-z0-9]+", (topic or "").lower()))
+    candidates: list[str] = []
+    if text:
+        m = _CORRECTION_RE.search(text[:300])
+        if m:
+            candidates.append(m.group(1).strip())
+        m2 = _LEADING_BOLD_ENTITY_RE.match(text[:240])
+        if m2:
+            candidates.append(m2.group(1).strip())
+    for ent in entities or []:
+        s = (ent or "").strip()
+        if 3 <= len(s) <= 50:
+            candidates.append(s)
+    for cand in candidates:
+        cand_norm = " ".join(re.findall(r"[a-z0-9]+", cand.lower()))
+        if cand_norm and cand_norm != topic_norm and not _HUD_PREFIX_NOISE_RE.match(cand):
+            return cand
+    return None
 
 
 class VisualDecisionEngine:
@@ -190,6 +227,13 @@ class VisualDecisionEngine:
         explicit_visual = bool(_EXPLICIT_VISUAL_RE.search(req))
         pure_code_text = bool(_PURE_CODE_TEXT_RE.search(req))
         topic = _clean_query_phrase(req)
+        corrected = _extract_corrected_subject(topic, final_response, entities)
+
+        def _queries_for(primary_q: str) -> list[str]:
+            qs = [primary_q]
+            if corrected and corrected.lower() not in primary_q.lower():
+                qs.append(corrected)
+            return qs
 
         # Pure textual/programming comparisons or trivial greetings without an explicit visual request
         if _TRIVIAL_CHAT_RE.match(req):
@@ -241,7 +285,7 @@ class VisualDecisionEngine:
                 should_show_images=True,
                 visual_type="person",
                 reason="Biographical or public-figure research benefits from portrait imagery.",
-                search_queries=[q],
+                search_queries=_queries_for(q),
                 max_images=max_images,
             )
 
@@ -254,7 +298,7 @@ class VisualDecisionEngine:
                 should_show_images=True,
                 visual_type="diagram",
                 reason="System or neural architecture explanation benefits from a visual diagram.",
-                search_queries=[q],
+                search_queries=_queries_for(q),
                 max_images=max_images,
             )
 
@@ -264,7 +308,7 @@ class VisualDecisionEngine:
                 should_show_images=True,
                 visual_type="scientific",
                 reason="Scientific concept benefits from illustrative visual reference.",
-                search_queries=[topic or "science diagram"],
+                search_queries=_queries_for(topic or "science diagram"),
                 max_images=max_images,
             )
 
@@ -274,7 +318,7 @@ class VisualDecisionEngine:
                 should_show_images=True,
                 visual_type="general",
                 reason="User explicitly requested visual reference material.",
-                search_queries=[topic],
+                search_queries=_queries_for(topic),
                 max_images=max_images,
             )
 
@@ -284,7 +328,7 @@ class VisualDecisionEngine:
                 should_show_images=True,
                 visual_type="general",
                 reason="Topic benefits from contextual visual reference imagery inside VISION HUDs.",
-                search_queries=[topic],
+                search_queries=_queries_for(topic),
                 max_images=max_images,
             )
 

@@ -1147,6 +1147,12 @@ class VisualizationWindow(QMainWindow):
             self._is_hover_expanded = True
             self._animate_geometry(self._compute_hover_geometry(self._base_geo))
             self.raise_()
+            try:
+                from vision.ui.commander_window import CommanderWindow
+
+                CommanderWindow.raise_active()
+            except Exception:
+                pass
         if not self._is_maximized:
             self.set_density_state("expanded")
 
