@@ -313,6 +313,8 @@ def _register_bridge_handlers(
         )
         return {"ok": True, "count": len(entries), "registry": entries}
 
+    _active_toasts: list[Any] = []
+
     def handle_notify(data: dict) -> dict:
         note = NotificationPayload.model_validate(data)
         bridge.notification_requested.emit(note.title, note.message, note.level, note.duration_ms)
@@ -320,7 +322,10 @@ def _register_bridge_handlers(
             from vision.ui.hud_toast import HolographicToast
 
             toast = HolographicToast(note.title, note.message, note.level, note.duration_ms)
+            _active_toasts.append(toast)
+            toast.destroyed.connect(lambda *_, t=toast: _active_toasts.remove(t) if t in _active_toasts else None)
             toast.show()
+            toast.raise_()
         if voice_controller is not None:
             voice_controller.on_hud_event("app.notify", note.model_dump())
         return {"ok": True, "notified": True, "title": note.title, "level": note.level}

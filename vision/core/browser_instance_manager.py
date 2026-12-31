@@ -403,6 +403,8 @@ class BrowserInstanceManager(QObject):
                     requested=geometry,
                     active_count=active_count,
                 )
+                if geometry is None:
+                    resolved_geo = self.layout_engine.ensure_min_browser_geometry(resolved_geo)
 
             browser = BrowserWindow(
                 self.workspace,

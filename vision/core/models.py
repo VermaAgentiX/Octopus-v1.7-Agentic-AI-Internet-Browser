@@ -118,8 +118,8 @@ class WindowGeometry(BaseModel):
 
     x: int | None = None
     y: int | None = None
-    width: int = Field(default=520, ge=240, le=3840)
-    height: int = Field(default=420, ge=160, le=2160)
+    width: int = Field(default=520, ge=140, le=3840)
+    height: int = Field(default=420, ge=110, le=2160)
     x_pct: float | None = Field(default=None, ge=0.0, le=1.0)
     y_pct: float | None = Field(default=None, ge=0.0, le=1.0)
     w_pct: float | None = Field(default=None, gt=0.05, le=1.0)

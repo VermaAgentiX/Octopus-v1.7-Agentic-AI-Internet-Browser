@@ -3,12 +3,13 @@
 from __future__ import annotations
 
 import os
+import re
 import uuid
 import webbrowser
 from dataclasses import dataclass
 from types import SimpleNamespace
 from typing import TYPE_CHECKING, Any, Optional
-from urllib.parse import urlparse
+from urllib.parse import quote_plus, urlparse
 
 from PySide6.QtCore import QEasingCurve, QEvent, QPoint, QPropertyAnimation, QRect, QTimer, QUrl, Qt, Signal
 from PySide6.QtGui import QColor, QCursor, QIcon, QKeySequence, QMouseEvent, QShortcut
@@ -82,6 +83,30 @@ def _norm_tab_url(url: str) -> str:
     path = (parsed.path or "").rstrip("/")
     query = f"?{parsed.query}" if parsed.query else ""
     return f"{parsed.scheme.lower()}://{parsed.netloc.lower()}{path}{query}"
+
+
+_IPV4_HOST_RE = re.compile(r"^\d{1,3}(?:\.\d{1,3}){3}(?::\d+)?$")
+_DOMAIN_HOST_RE = re.compile(r"^[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)+(?::\d+)?$")
+
+
+def resolve_address_input(text: str) -> str:
+    """Resolve address-bar input into a direct URL or a Google search URL."""
+    cleaned = (text or "").strip()
+    if not cleaned:
+        return ""
+    if "://" in cleaned and not any(ch.isspace() for ch in cleaned.split("://", 1)[0]):
+        return cleaned
+    if cleaned.lower().startswith(("about:", "data:")):
+        return cleaned
+    if not any(ch.isspace() for ch in cleaned):
+        host_part = cleaned.split("/", 1)[0].split("?", 1)[0].split("#", 1)[0]
+        if host_part.lower() == "localhost" or host_part.lower().startswith("localhost:") or _IPV4_HOST_RE.match(host_part):
+            return f"http://{cleaned}"
+        if _DOMAIN_HOST_RE.match(host_part):
+            tld = host_part.split(":", 1)[0].rsplit(".", 1)[-1]
+            if len(tld) >= 2 and not tld.isdigit():
+                return f"https://{cleaned}"
+    return f"https://www.google.com/search?q={quote_plus(cleaned)}"
 
 
 @dataclass
@@ -178,7 +203,7 @@ class BrowserWindow(QMainWindow):
             self.setWindowIcon(QIcon(str(icon_path)))
 
         self.setMinimumSize(280, 200)
-        self.resize(720, 440)
+        self.resize(768, 492)
 
         flags = Qt.WindowType.FramelessWindowHint
         if self._is_pinned:
@@ -322,7 +347,7 @@ class BrowserWindow(QMainWindow):
         tb.addWidget(self._btn_reload)
 
         self._url_edit = QLineEdit(self._toolbar)
-        self._url_edit.setPlaceholderText("Enter URL or {query} template...")
+        self._url_edit.setPlaceholderText("Search Google or enter URL...")
         self._url_edit.setStyleSheet(
             "QLineEdit { background-color: rgba(3, 14, 24, 0.85); color: #00FFD1; border: 1px solid rgba(0, 229, 255, 0.26); "
             "border-radius: 4px; padding: 2px 8px; font-family: 'Cascadia Mono', Consolas, monospace; font-size: 10.5px; }"
@@ -1389,11 +1414,9 @@ class BrowserWindow(QMainWindow):
             self.workspace.intro_window.instance_maker()
 
     def navigate(self) -> None:
-        text = self._url_edit.text().strip()
-        if text:
-            if "://" not in text:
-                text = "https://" + text
-            self._web_view.setUrl(QUrl(text))
+        target = resolve_address_input(self._url_edit.text())
+        if target:
+            self.navigate_to(target)
 
     def add_data(self) -> None:
         geometry = self.geometry()
