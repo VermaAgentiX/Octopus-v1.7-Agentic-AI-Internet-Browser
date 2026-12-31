@@ -28,7 +28,7 @@ class VisualContext(BaseModel):
     visual_type: VisualCategory = "none"
     reason: str = ""
     search_queries: list[str] = Field(default_factory=list)
-    max_images: int = Field(default=3, ge=0, le=8)
+    max_images: int = Field(default=7, ge=0, le=10)
 
 
 _PURE_CODE_TEXT_RE = re.compile(
@@ -80,11 +80,24 @@ _LEADING_FILLER_RE = re.compile(
     r"^(?:explain|tell\s+me\s+about|what\s+is|what\s+are|who\s+is|show\s+me|describe|how\s+does|how\s+do|find)\s+",
     flags=re.IGNORECASE,
 )
+_HUD_SUFFIX_NOISE_RE = re.compile(
+    r"\b(?:master\s+dossier|dossier|overview|summary|briefing|knowledge\s+graph|comparison|profile|architecture\s+map|neural\s+graph|live\s+cutaway|animation)\b",
+    flags=re.IGNORECASE,
+)
 
 
 def _clean_query_phrase(text: str) -> str:
-    cleaned = " ".join((text or "").split()).strip(" ?!.,:")
-    cleaned = _LEADING_FILLER_RE.sub("", cleaned).strip(" ?!.,:")
+    raw = " ".join((text or "").split())
+    # Strip HUD subheader/category segments like "VICTOR VON DOOM // MASTER DOSSIER"
+    if "//" in raw:
+        parts = [p.strip() for p in raw.split("//") if p.strip()]
+        # Prefer the first non-boilerplate segment
+        kept = [p for p in parts if _HUD_SUFFIX_NOISE_RE.sub("", p).strip(" -:|")]
+        raw = kept[0] if kept else parts[0]
+    cleaned = raw.strip(" ?!.,:-")
+    cleaned = _LEADING_FILLER_RE.sub("", cleaned).strip(" ?!.,:-")
+    cleaned = _HUD_SUFFIX_NOISE_RE.sub("", cleaned)
+    cleaned = " ".join(cleaned.split()).strip(" ?!.,:-")
     return cleaned[:100]
 
 
@@ -111,10 +124,10 @@ class VisualDecisionEngine:
         search_results: list[dict[str, Any]] | None = None,
         web_content: str = "",
         final_response: str = "",
-        max_images: int = 3,
+        max_images: int = 7,
     ) -> VisualContext:
         """Evaluate request, context, and results to return a validated VisualContext."""
-        cap = max(0, min(8, int(max_images)))
+        cap = max(0, min(10, int(max_images)))
         if cap == 0:
             return VisualContext(
                 should_show_images=False,
@@ -229,7 +242,7 @@ class VisualDecisionEngine:
                 visual_type="person",
                 reason="Biographical or public-figure research benefits from portrait imagery.",
                 search_queries=[q],
-                max_images=min(2, max_images),
+                max_images=max_images,
             )
 
         # 4. Technical Architecture / Diagrams
@@ -242,7 +255,7 @@ class VisualDecisionEngine:
                 visual_type="diagram",
                 reason="System or neural architecture explanation benefits from a visual diagram.",
                 search_queries=[q],
-                max_images=min(2, max_images),
+                max_images=max_images,
             )
 
         # 5. Scientific / Natural Phenomena

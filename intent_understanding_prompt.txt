@@ -1,0 +1,775 @@
+# VISION — Contextual Intelligence & Autonomous Knowledge Exploration Engine
+
+## Mission
+
+Upgrade VISION from a conventional AI response visualization system into an **Autonomous Contextual Knowledge Exploration Platform**.
+
+I do not want an AI agent that simply displays a definition, a short summary, and a few images when the user asks about a subject.
+
+I want an AI agent that understands the user's learning intention, identifies the important dimensions of the subject, independently explores its context, and presents a structured, comprehensive, interactive knowledge experience through VISION HUDs.
+
+The user should be able to understand a subject from its foundations to its practical applications without having to manually ask ten separate questions.
+
+This must work with the external AI agent connected to VISION through FastMCP/MCP.
+
+**Important:** This is an intelligence and presentation architecture upgrade, not just a UI redesign.
+
+---
+
+# PHASE 1 — Understand the Actual Problem
+
+Currently, when a user asks:
+
+"What is a DC motor?"
+
+The agent may display:
+- A definition of a DC motor.
+- A few images.
+- A short information HUD.
+
+This is an incomplete learning experience.
+
+The user still has to ask:
+- What are its components?
+- How does it work?
+- What is its construction?
+- What are its types?
+- What is the working principle?
+- What are its applications?
+- What are its advantages?
+- What are its disadvantages?
+- What are its characteristics?
+- How is it controlled?
+- How is it different from an AC motor?
+
+I do not want the user to have to ask all these questions individually.
+
+The agent must proactively identify the important information that provides a complete understanding of the subject.
+
+# PHASE 2 — Implement Contextual Knowledge Expansion
+
+Create a new intelligence capability named:
+
+`ContextualKnowledgeEngine`
+
+Its responsibility is to transform a simple user query into a comprehensive subject-understanding plan.
+
+Example:
+
+User query:
+
+"What is a tree?"
+
+Instead of returning only a definition, the engine should identify the relevant knowledge dimensions.
+
+### Universal knowledge dimensions
+
+For a general subject, evaluate these dimensions:
+
+1. **Definition and Identity**
+   - What is it?
+   - What does it mean?
+   - What is its purpose?
+   - Why does it exist?
+
+2. **Appearance and Structure**
+   - What does it look like?
+   - What are its physical or logical characteristics?
+   - What are its major components?
+   - How are the components connected?
+
+3. **Working Principle**
+   - How does it work?
+   - What processes make it function?
+   - What happens internally?
+   - What is the step-by-step mechanism?
+
+4. **Types and Classification**
+   - What are its different types?
+   - How are they classified?
+   - What distinguishes one type from another?
+
+5. **Components and Architecture**
+   - What are its individual parts?
+   - What does each component do?
+   - How do the components interact?
+   - What is its internal architecture?
+
+6. **Benefits and Importance**
+   - Why is it useful?
+   - What problems does it solve?
+   - What value does it provide?
+
+7. **Advantages and Limitations**
+   - What are its strengths?
+   - What are its weaknesses?
+   - What are its limitations and trade-offs?
+
+8. **Applications and Practical Uses**
+   - Where is it used?
+   - What can humans do with it?
+   - What are real-world examples?
+   - How is it used in industries and everyday life?
+
+9. **History and Evolution**
+   - Where did it originate?
+   - How did it develop?
+   - What important discoveries or developments shaped it?
+
+10. **Relationships and Broader Context**
+    - What is related to it?
+    - What concepts should be understood alongside it?
+    - What are its dependencies?
+    - How does it interact with the surrounding environment?
+
+11. **Practical Demonstration**
+    - Give an understandable real-world example.
+    - Show how it behaves in practice.
+    - Demonstrate important processes wherever possible.
+
+12. **Further Exploration**
+    - What advanced concepts should the user know?
+    - What questions naturally arise after understanding the basics?
+    - What related topics should be explored next?
+
+These are knowledge dimensions, NOT a rigid checklist.
+
+The engine must select, combine, prioritize, and adapt them according to the subject.
+
+For example:
+- A tree requires biological structure, growth, reproduction, ecology, and environmental relationships.
+- A DC motor requires electromagnetic principles, components, construction, operation, motor types, electrical characteristics, and applications.
+- A programming language requires syntax, runtime, memory, execution model, libraries, ecosystem, and practical coding examples.
+- A machine learning algorithm requires mathematical foundations, assumptions, training, inference, evaluation, limitations, and use cases.
+- A historical event requires chronology, causes, participants, consequences, historical context, and evidence.
+
+Do not force irrelevant categories into a subject.
+
+# PHASE 3 — Domain-Aware Knowledge Planning
+
+Implement intelligent domain classification.
+
+Suggested subject domains:
+
+- Science
+- Biology
+- Physics
+- Chemistry
+- Mathematics
+- Engineering
+- Electronics
+- Mechanical Engineering
+- Computer Science
+- Artificial Intelligence
+- Software Development
+- History
+- Geography
+- Economics
+- Business
+- Technology
+- Medicine and Health Information
+- Nature and Environment
+- General Knowledge
+
+For each domain, generate an appropriate knowledge plan.
+
+For example:
+
+### Example A: DC Motor
+
+User:
+
+"What is a DC motor?"
+
+Expected knowledge plan:
+
+| Dimension | Required Information |
+|---|---|
+| Definition | What a DC motor is |
+| Principle | Electromagnetic force and motor action |
+| Construction | Internal construction |
+| Components | Armature, stator, commutator, brushes, shaft, bearings |
+| Working | Step-by-step operation |
+| Diagram | Labeled motor diagram |
+| Types | Series, shunt, compound, permanent-magnet DC motors |
+| Characteristics | Speed, torque, voltage and current relationships |
+| Equations | Relevant electrical and mechanical equations |
+| Applications | Electric vehicles, robotics, fans, industrial machines |
+| Advantages | Control, starting torque where applicable, etc. |
+| Limitations | Brush maintenance, wear, and other relevant limitations |
+| Comparison | DC motor vs AC motor |
+| Practical example | How a motor drives a real machine |
+| Further learning | Motor control, PWM, speed regulation, motor drivers |
+
+The agent should determine which of these are essential, relevant, or optional for the introductory question.
+
+### Example B: Tree
+
+User:
+
+"What is a tree?"
+
+Expected knowledge plan:
+
+| Dimension | Required Information |
+|---|---|
+| Definition | What constitutes a tree |
+| Appearance | How a tree looks |
+| Structure | Roots, trunk, branches, leaves |
+| Function | What different parts do |
+| Biology | Photosynthesis, respiration, transpiration |
+| Growth | How trees grow |
+| Reproduction | Seeds, flowers, fruits and other mechanisms |
+| Types | Different classifications of trees |
+| Ecology | Role in ecosystems |
+| Benefits | Oxygen, food, shade, habitat, resources |
+| Limitations | Ecological and environmental challenges |
+| History | Evolution and human relationship with trees |
+| Applications | Wood, food, medicine, construction |
+| Relationships | Soil, water, sunlight, animals, climate |
+| Practical understanding | How a tree survives and grows |
+
+The output should help a person understand the entire subject rather than memorize a single definition.
+
+# PHASE 4 — Build a Knowledge Coverage Planner
+
+Create a structured planning system.
+
+Suggested module:
+
+`vision/core/contextual_knowledge.py`
+
+Suggested components:
+
+- `ContextualKnowledgeEngine`
+- `KnowledgeDomainClassifier`
+- `KnowledgeCoveragePlanner`
+- `KnowledgeDependencyResolver`
+- `KnowledgePriorityScorer`
+- `KnowledgeRelationshipBuilder`
+- `KnowledgeBriefingGenerator`
+
+### Knowledge planning pipeline
+
+```text
+USER QUERY
+    |
+    v
+INTENT CLASSIFICATION
+    |
+    v
+SUBJECT IDENTIFICATION
+    |
+    v
+DOMAIN CLASSIFICATION
+    |
+    v
+CONTEXTUAL KNOWLEDGE EXPANSION
+    |
+    v
+KNOWLEDGE DIMENSION SELECTION
+    |
+    v
+KNOWLEDGE DEPENDENCY MAPPING
+    |
+    v
+RESEARCH / EVIDENCE GATHERING
+    |
+    v
+KNOWLEDGE COVERAGE VALIDATION
+    |
+    v
+INFORMATION PRIORITIZATION
+    |
+    v
+HUD PRESENTATION PLANNING
+    |
+    v
+VISION SPATIAL KNOWLEDGE EXPERIENCE
+```
+
+### Important requirement
+
+Do not rely on the language model to randomly list topics.
+
+The engine should generate a structured knowledge plan before presentation.
+
+For every planned dimension, maintain:
+
+- Dimension identifier.
+- Title.
+- Description.
+- Relevance.
+- Priority.
+- Information content.
+- Supporting evidence.
+- Related concepts.
+- Suitable visualization.
+- Completion status.
+- Confidence and verification status.
+
+Suggested priority categories:
+
+- `ESSENTIAL`
+- `RELEVANT`
+- `OPTIONAL`
+
+Use the existing `InformationPreferenceEngine` rather than creating a competing prioritization system.
+
+# PHASE 5 — Implement a Complete Knowledge Briefing
+
+When the user asks a broad educational or exploratory question, the agent should produce a structured knowledge briefing.
+
+This briefing should have the following layers:
+
+### Layer 1 — Subject Overview
+
+Answer the fundamental questions:
+
+- What is it?
+- Why is it important?
+- What problem does it solve?
+- What should the user understand first?
+
+The overview should be short and understandable.
+
+### Layer 2 — Fundamental Understanding
+
+Present the foundations:
+
+- Core principles.
+- Structure.
+- Major components.
+- Classification.
+- Internal working.
+
+### Layer 3 — Functional Understanding
+
+Explain:
+
+- How it works.
+- How its parts interact.
+- What happens step by step.
+- What mechanisms are involved.
+
+### Layer 4 — Practical Understanding
+
+Show:
+
+- Real-world applications.
+- Examples.
+- Benefits.
+- Advantages.
+- Limitations.
+- Comparisons.
+- Practical demonstrations.
+
+### Layer 5 — Broader Context
+
+Show:
+
+- History and evolution where relevant.
+- Related subjects.
+- Dependencies.
+- Relationships.
+- Important terminology.
+- Advanced concepts.
+
+### Layer 6 — Learning Continuation
+
+Identify:
+
+- What remains important to learn.
+- What concepts depend on this topic.
+- What advanced material follows naturally.
+- What questions the user may reasonably ask next.
+
+The briefing should be complete enough for an introductory understanding, but should not become an unstructured encyclopedia dump.
+
+# PHASE 6 — Turn Knowledge into Spatial Visualizations
+
+This is one of the most important requirements.
+
+Do not display all knowledge inside one generic `information` HUD.
+
+Do not simply create one definition panel and one image gallery.
+
+Use VISION's existing visualization engine to represent different dimensions through different visualization types.
+
+### Example: DC Motor Knowledge Experience
+
+The agent should intelligently orchestrate a collection of HUDs such as:
+
+| Spatial Presentation | Visualization |
+|---|---|
+| Main HUD | Subject overview |
+| Technical HUD | Motor construction and components |
+| Diagram HUD | Labeled DC motor architecture |
+| Process HUD | Step-by-step working principle |
+| Classification HUD | Motor types |
+| Chart HUD | Relevant speed/torque characteristics |
+| Comparison HUD | DC motor vs AC motor |
+| Research HUD | Evidence and technical findings |
+| Application HUD | Real-world applications |
+| Knowledge Graph | Relationships between components and principles |
+
+Use the actual 13 supported visualization types and specialized HUDs wherever appropriate.
+
+A visualization should have a clear purpose.
+
+Do not display the same information in multiple panels.
+
+### Spatial presentation principles
+
+- Put the most important overview in the primary visual position.
+- Place structural and functional information around it.
+- Put advanced details in secondary panels.
+- Use a knowledge graph to show relationships.
+- Use diagrams to explain architecture.
+- Use timelines for historical evolution.
+- Use charts when numerical relationships are meaningful.
+- Use images when they genuinely improve visual understanding.
+- Use comparisons when there are meaningful alternatives.
+
+The agent must decide which HUDs are useful for the current subject.
+
+Avoid creating unnecessary HUDs just to increase their number.
+
+# PHASE 7 — Implement a Contextual Knowledge Graph
+
+Every complex subject has relationships.
+
+The agent should identify these relationships and represent them visually.
+
+Example:
+
+```mermaid
+flowchart TD
+    A[DC Motor] --> B[Electromagnetic Principle]
+    A --> C[Construction]
+    A --> D[Types]
+    A --> E[Applications]
+
+    C --> F[Armature]
+    C --> G[Stator]
+    C --> H[Commutator]
+    C --> I[Brushes]
+
+    B --> J[Magnetic Field]
+    B --> K[Current]
+    B --> L[Force]
+
+    D --> M[Series Motor]
+    D --> N[Shunt Motor]
+    D --> O[Compound Motor]
+
+    E --> P[Robotics]
+    E --> Q[Electric Vehicles]
+    E --> R[Industrial Machinery]
+```
+
+The graph should allow:
+
+- Node inspection.
+- Relationship exploration.
+- Zooming and panning.
+- Highlighting connected concepts.
+- Opening a node in a dedicated HUD.
+- Expanding related concepts on demand.
+
+Do not create arbitrary relationships. They must be supported by actual subject knowledge.
+
+# PHASE 8 — Progressive Knowledge Exploration
+
+I want an interaction model where the user can start with a broad understanding and progressively explore deeper.
+
+The initial briefing should not require manual interrogation.
+
+However, the agent must not dump every possible technical detail at once.
+
+Implement three levels of information:
+
+### Level 1 — Overview
+
+The essential information needed to understand the subject.
+
+### Level 2 — Detailed Understanding
+
+Supporting explanations, examples, mechanisms, diagrams, and important distinctions.
+
+### Level 3 — Advanced Exploration
+
+Mathematics, deeper theory, engineering details, research, edge cases, and advanced relationships where relevant.
+
+Provide these through expandable HUD sections and interactive controls.
+
+Hover expansion should reveal additional content, not merely increase the empty window dimensions.
+
+Clicking a knowledge dimension should open or update its corresponding detailed HUD.
+
+Preserve the existing manual interaction options.
+
+Do not force the user through a fixed tutorial.
+
+The user should remain free to ask questions at any point.
+
+# PHASE 9 — Improve the MCP Agent Instructions
+
+This capability MUST be available to external agents connected through FastMCP.
+
+Do not implement it solely inside the VISION user interface.
+
+Inspect and upgrade:
+
+- `vision/mcp_server/tools.py`
+- `AUTONOMOUS_AGENT_INSTRUCTIONS`
+- `autonomous_presentation_guide`
+- `vision://presentation-capabilities`
+- `vision/core/intent_router.py`
+- `vision/presentation/hud_router.py`
+- `vision/presentation/preference_engine.py`
+- `vision/hud/hud_coordinator.py`
+- `vision/core/viz_manager.py`
+- Existing visualization schemas and renderers.
+
+Expose the contextual knowledge capabilities through a suitable MCP tool interface.
+
+Suggested tools:
+
+```text
+plan_contextual_knowledge
+get_knowledge_briefing
+expand_knowledge_dimension
+explore_related_concept
+get_knowledge_coverage
+```
+
+These names are proposed interfaces. Adapt the actual implementation to the existing architecture and MCP naming conventions.
+
+An external agent should be able to:
+
+1. Understand the user's learning intention.
+2. Generate a contextual knowledge plan.
+3. Research the selected dimensions.
+4. Publish its intent and execution plan.
+5. Send structured findings to VISION.
+6. Present a multi-HUD knowledge briefing.
+7. Expand selected dimensions.
+8. Update related visualizations.
+9. Answer deeper follow-up questions.
+
+The agent should receive explicit instructions to use this capability for broad educational and exploratory questions.
+
+# PHASE 10 — Understand User Intent Correctly
+
+Not every question requires a comprehensive knowledge briefing.
+
+Add proper intent classification.
+
+Examples:
+
+| User Query | Intended Behavior |
+|---|---|
+| What is a DC motor? | Contextual knowledge briefing |
+| Explain how a DC motor works | Detailed functional explanation |
+| Show me an image of a DC motor | Primarily visual retrieval |
+| Compare DC and AC motors | Focused comparison |
+| Calculate the motor speed | Calculation |
+| Write Python code for motor control | Code-focused response |
+| Teach me electromagnetic induction | Structured learning experience |
+| What is the latest motor technology? | Current research with recent sources |
+
+Only activate the comprehensive briefing when the request indicates broad learning, exploration, or subject understanding.
+
+When a question is focused, answer it directly and provide relevant context without unnecessarily opening a full knowledge workspace.
+
+# PHASE 11 — Evidence, Accuracy and Research
+
+The system must prioritize factual correctness.
+
+For each factual finding:
+
+- Store its source when available.
+- Preserve important technical qualifications.
+- Distinguish established facts from uncertain information.
+- Track verification status.
+- Avoid fabricated history, components, statistics, and equations.
+- Avoid inventing citations.
+- Use relevant and trustworthy research sources.
+- Distinguish current information from historical information.
+
+For research-heavy or time-sensitive topics, use appropriate retrieval tools rather than relying exclusively on model memory.
+
+Never label information `VERIFIED` without adequate evidence.
+
+# PHASE 12 — Presentation Quality
+
+The objective is not to make more windows.
+
+The objective is to help the user understand more effectively.
+
+Follow these rules:
+
+1. No generic definition-only presentation for broad learning requests.
+2. No unnecessary image galleries.
+3. No repeated information across HUDs.
+4. No arbitrary collection of unrelated facts.
+5. No irrelevant knowledge dimensions.
+6. No excessive number of simultaneous windows.
+7. No fabricated research.
+8. No static placeholder diagrams pretending to be interactive.
+9. No requirement to manually request every basic dimension.
+10. No removal of existing VISION functionality.
+
+Information should be structured, visually meaningful, concise at first glance, and expandable when needed.
+
+# PHASE 13 — Testing and Validation
+
+Do not stop after implementing classes or adding a new MCP tool.
+
+Test the complete behavior through the actual connected agent and VISION MCP server.
+
+Create test scenarios for at least these queries:
+
+### Test 1: General Knowledge
+
+User:
+
+"What is a tree?"
+
+Expected:
+- Definition.
+- Structure.
+- Biological processes.
+- Growth and reproduction.
+- Classification.
+- Environmental importance.
+- Uses and applications.
+- Historical and ecological context where appropriate.
+- Meaningful knowledge graph.
+- Appropriate visual material.
+
+### Test 2: Engineering
+
+User:
+
+"What is a DC motor?"
+
+Expected:
+- Definition.
+- Electromagnetic principle.
+- Construction.
+- Components.
+- Working.
+- Types.
+- Equations and characteristics where relevant.
+- Applications.
+- Advantages and limitations.
+- DC vs AC comparison.
+- Labeled structural diagram.
+- Supporting visualizations.
+
+### Test 3: Computer Science
+
+User:
+
+"What is an operating system?"
+
+Expected:
+- Purpose.
+- Architecture.
+- Kernel.
+- Process management.
+- Memory management.
+- File systems.
+- Scheduling.
+- Types.
+- Examples.
+- Security.
+- Advantages and limitations.
+- Related concepts.
+
+### Test 4: Artificial Intelligence
+
+User:
+
+"What is a transformer model?"
+
+Expected:
+- Foundations.
+- Architecture.
+- Tokenization.
+- Embeddings.
+- Attention.
+- Self-attention.
+- Positional information.
+- Training.
+- Inference.
+- Applications.
+- Limitations.
+- Related architectures.
+
+### Test 5: Focused Question
+
+User:
+
+"What is the formula for torque?"
+
+Expected:
+- Direct answer.
+- Explanation of variables and units.
+- Relevant context.
+- No unnecessary multi-HUD knowledge briefing.
+
+### Acceptance Criteria
+
+The implementation is successful only when:
+
+- The connected agent recognizes broad learning intent.
+- It creates an appropriate knowledge plan.
+- The plan covers the important dimensions of the subject.
+- Different domains receive different knowledge structures.
+- Multiple relevant HUDs present the information.
+- Diagrams and graphs explain relationships rather than merely decorate the workspace.
+- The user can expand individual dimensions.
+- Follow-up questions preserve subject context.
+- Focused questions do not trigger unnecessary presentations.
+- Information is evidence-aware.
+- Existing VISION functions continue working.
+- Automated tests validate the implementation.
+- The full workflow works through the real MCP connection.
+
+# FINAL IMPLEMENTATION INSTRUCTION
+
+First inspect the complete existing VISION architecture and understand how the agent currently communicates with the FastMCP server.
+
+Reuse existing modules, schemas, HUDs, visualization tools, context management, preference engine, and presentation router wherever possible.
+
+Do not create duplicate engines or parallel implementations of existing functionality.
+
+Implement the contextual knowledge planning and presentation pipeline end to end.
+
+Update the external-agent instructions and MCP capability descriptions so that connected AI agents actually use the new functionality.
+
+Do not stop at a design proposal, architecture diagram, mockup, or placeholder implementation.
+
+Run the tests, test the actual MCP workflow, fix integration problems, and document the final implementation.
+
+At completion, report:
+
+1. Files created.
+2. Files modified.
+3. Architecture changes.
+4. New MCP interfaces.
+5. Knowledge planning behavior.
+6. Visualization behavior.
+7. Test results.
+8. Remaining limitations.
+
+**Ultimate objective:**
+
+When a user asks VISION a simple question such as "What is a DC motor?", the agent should understand that the user wants to learn about DC motors—not merely receive a definition.
+
+It should independently identify the important knowledge, organize it, research it where necessary, and transform it into a comprehensive, interactive, multi-dimensional visual learning experience.
+
+**VISION should not just tell users what something is. It should help them understand the subject, its structure, its operation, its purpose, its relationships, and its real-world significance.**

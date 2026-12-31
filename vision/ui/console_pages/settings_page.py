@@ -522,7 +522,7 @@ class HudSettingsPage(QWidget):
 
         vis_form.addWidget(make_label("Max Images", "muted"), 1, 0)
         self.slider_vis_max = QSlider(Qt.Orientation.Horizontal)
-        self.slider_vis_max.setRange(1, 8)
+        self.slider_vis_max.setRange(1, 10)
         self.slider_vis_max.setValue(vis_s.max_images)
         self.lbl_vis_max_val = make_label(str(vis_s.max_images), "online")
         self.slider_vis_max.valueChanged.connect(lambda v: self.lbl_vis_max_val.setText(str(v)))

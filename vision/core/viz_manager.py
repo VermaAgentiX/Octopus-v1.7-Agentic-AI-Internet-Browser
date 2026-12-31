@@ -374,10 +374,26 @@ class VisualizationManager(QObject):
             and viz_type in {"information", "research", "comparison"}
             and not effective_payload.get("disable_auto_visuals")
         ):
+            payload_entities: list[str] = []
+            for fact in effective_payload.get("facts") or []:
+                if isinstance(fact, dict) and fact.get("value"):
+                    val = str(fact["value"]).strip()
+                    if 2 <= len(val) <= 60:
+                        payload_entities.append(val)
+            for tag in effective_payload.get("tags") or []:
+                if isinstance(tag, str) and tag.strip():
+                    payload_entities.append(tag.strip())
+            payload_urls = [
+                str(src.get("url") or "").strip()
+                for src in (effective_payload.get("sources") or [])
+                if isinstance(src, dict) and str(src.get("url") or "").startswith(("http://", "https://"))
+            ]
             self.workspace.visual_engine.process_request(
                 target_id=target_id,
                 user_request=str(effective_payload.get("query") or title),
+                entities=payload_entities[:8],
                 search_results=list(effective_payload.get("results") or []),
+                page_urls=payload_urls[:4],
                 final_response=str(effective_payload.get("summary") or effective_payload.get("verdict") or ""),
             )
 
@@ -1616,11 +1632,17 @@ class VisualizationManager(QObject):
                 )
                 panel_summary = str(spec.content.get("summary") or spec.content.get("verdict") or request.plan_summary or "")
                 panel_results = list(spec.content.get("results") or [])
+                panel_urls = [
+                    str(src.get("url") or "").strip()
+                    for src in (spec.content.get("sources") or request.sources or [])
+                    if isinstance(src, dict) and str(src.get("url") or "").startswith(("http://", "https://"))
+                ]
                 self.workspace.visual_engine.process_request(
                     target_id=vid,
                     user_request=panel_query,
                     task_context={"title": spec.title, "plan_summary": request.plan_summary},
                     search_results=panel_results,
+                    page_urls=panel_urls[:4],
                     final_response=panel_summary,
                 )
 

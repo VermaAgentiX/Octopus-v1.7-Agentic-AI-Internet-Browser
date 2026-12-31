@@ -88,13 +88,28 @@ class ImagePreviewDialog(QDialog):
         )
         root.addWidget(title_lbl)
 
-        if metadata.alt_text and metadata.alt_text != metadata.title:
-            desc_lbl = QLabel(metadata.alt_text, self)
-            desc_lbl.setWordWrap(True)
-            desc_lbl.setStyleSheet(
-                "color: #83BFCB; font-family: 'Segoe UI', sans-serif; font-size: 11.5px; background: transparent;"
-            )
-            root.addWidget(desc_lbl)
+        raw_desc = (metadata.alt_text or "").strip()
+        if not raw_desc or raw_desc.lower() == (metadata.title or "").strip().lower():
+            src_label = (metadata.source_name or "web source").strip()
+            dim_txt = f" ({metadata.width}×{metadata.height})" if metadata.width and metadata.height else ""
+            raw_desc = f"{metadata.title or 'Visual reference'} — retrieved from {src_label}{dim_txt}."
+
+        desc_hdr = QLabel("IMAGE DESCRIPTION", self)
+        desc_hdr.setStyleSheet(
+            "color: #00E5FF; font-family: 'Cascadia Mono', Consolas, monospace; "
+            "font-size: 9.5px; font-weight: 700; letter-spacing: 0.8px; background: transparent;"
+        )
+        root.addWidget(desc_hdr)
+
+        desc_lbl = QLabel(raw_desc, self)
+        desc_lbl.setWordWrap(True)
+        desc_lbl.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
+        desc_lbl.setStyleSheet(
+            "color: #CBEBF2; font-family: 'Segoe UI', sans-serif; font-size: 11.5px; "
+            "background-color: rgba(3, 20, 30, 0.72); border: 1px solid rgba(0, 229, 255, 0.25); "
+            "border-radius: 5px; padding: 8px 10px;"
+        )
+        root.addWidget(desc_lbl)
 
         attr = SourceAttributionWidget(
             source_name=metadata.source_name,

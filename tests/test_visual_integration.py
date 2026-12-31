@@ -140,7 +140,8 @@ def test_visual_settings_persistence(tmp_path: Path):
     store = StateStore(db_path=tmp_path / "vis_settings.db")
     defaults = store.load_visual_settings()
     assert defaults.enabled is True
-    assert defaults.max_images == 3
+    assert 5 <= defaults.max_images <= 10
+    assert defaults.max_images == 7
     assert defaults.gallery_layout == "horizontal"
 
     custom = VisualSettings(
@@ -329,3 +330,96 @@ def test_scenarios_6_to_13_async_cache_errors_hud_and_voice(qt_app, tmp_path: Pa
     vc.shutdown()
     qt_app.processEvents()
     assert list((tmp_path / "img_cache").glob("*.part")) == []
+
+
+def test_contextual_relevance_strips_hud_suffixes_and_filters_unrelated_images(qt_app):
+    from vision.visual.widgets.image_preview import ImagePreviewDialog
+
+    # 1. HUD boilerplate suffixes like '// MASTER DOSSIER' must not pollute image search queries
+    vde = VisualDecisionEngine()
+    dec = vde.decide("VICTOR VON DOOM // MASTER DOSSIER")
+    assert dec.should_show_images is True
+    assert dec.max_images == 7
+    assert dec.search_queries == ["VICTOR VON DOOM"]
+
+    # 2. Relevance filter rejects off-topic results (e.g. Dennis Wheatley / Henry Kissinger / Edit von Coler)
+    class MockResp:
+        def __init__(self, status_code: int, payload: dict):
+            self.status_code = status_code
+            self._payload = payload
+            self.headers = {"content-type": "application/json"}
+            self.url = ""
+            self.text = ""
+
+        def json(self):
+            return self._payload
+
+    def fake_http(url, params, timeout):
+        if "en.wikipedia.org" in url:
+            return MockResp(
+                200,
+                {
+                    "query": {
+                        "pages": {
+                            "1": {
+                                "title": "Dennis Wheatley",
+                                "fullurl": "https://en.wikipedia.org/wiki/Dennis_Wheatley",
+                                "extract": "Dennis Yates Wheatley was an English writer of thrillers.",
+                                "thumbnail": {"source": "https://upload.wikimedia.org/wheatley.jpg", "width": 400, "height": 500},
+                            },
+                            "2": {
+                                "title": "Henry Kissinger",
+                                "fullurl": "https://en.wikipedia.org/wiki/Henry_Kissinger",
+                                "extract": "Henry Alfred Kissinger was an American diplomat.",
+                                "thumbnail": {"source": "https://upload.wikimedia.org/kissinger.jpg", "width": 400, "height": 500},
+                            },
+                            "3": {
+                                "title": "Doctor Doom",
+                                "fullurl": "https://en.wikipedia.org/wiki/Doctor_Doom",
+                                "extract": "Doctor Doom (Dr. Victor von Doom) is a supervillain in Marvel Comics.",
+                                "thumbnail": {"source": "https://upload.wikimedia.org/doom.jpg", "width": 400, "height": 500},
+                            },
+                        }
+                    }
+                },
+            )
+        if "commons.wikimedia.org" in url:
+            return MockResp(
+                200,
+                {
+                    "query": {
+                        "pages": {
+                            "10": {
+                                "title": "File:Edit von Coler 1938.jpg",
+                                "imageinfo": [{"mime": "image/jpeg", "url": "https://upload.wikimedia.org/coler.jpg", "extmetadata": {"ImageDescription": {"value": "Edit von Coler, 1938"}}}],
+                            },
+                            "11": {
+                                "title": "File:Victor von Doom cosplay.jpg",
+                                "imageinfo": [{"mime": "image/jpeg", "url": "https://upload.wikimedia.org/doom_cosplay.jpg", "extmetadata": {"ImageDescription": {"value": "<p>Cosplay of Victor von Doom in armor.</p>"}}}],
+                            },
+                        }
+                    }
+                },
+            )
+        return MockResp(404, {})
+
+    client = ImageSearchClient(http_get=fake_http)
+    items = client.search_images(["VICTOR VON DOOM"], max_images=8)
+    titles = [it.title for it in items]
+    assert "Dennis Wheatley" not in titles
+    assert "Henry Kissinger" not in titles
+    assert "Edit von Coler 1938" not in titles
+    assert "Doctor Doom" in titles
+    assert any("Victor von Doom" in t for t in titles)
+    doom_item = next(it for it in items if it.title == "Doctor Doom")
+    assert "supervillain" in doom_item.alt_text.lower()
+
+    # 3. Preview dialog always shows image description section when clicking an image
+    qimg = QImage(320, 240, QImage.Format.Format_ARGB32)
+    qimg.fill(QColor(0, 229, 255))
+    dlg = ImagePreviewDialog(qimg, doom_item, show_attribution=True)
+    labels_text = [lbl.text() for lbl in dlg.findChildren(type(dlg._img_label))]
+    assert "IMAGE DESCRIPTION" in labels_text
+    assert any("supervillain" in txt.lower() for txt in labels_text)
+    dlg.close()
+

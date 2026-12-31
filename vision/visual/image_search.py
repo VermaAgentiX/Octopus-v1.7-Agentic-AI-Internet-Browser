@@ -3,10 +3,12 @@
 from __future__ import annotations
 
 import concurrent.futures
+import html
+import math
 import re
 from html.parser import HTMLParser
 from typing import Any, Callable, Iterable, Optional
-from urllib.parse import parse_qsl, urlencode, urljoin, urlparse, urlunparse
+from urllib.parse import parse_qs, parse_qsl, unquote, urlencode, urljoin, urlparse, urlunparse
 
 import httpx
 from pydantic import BaseModel, Field
@@ -26,8 +28,26 @@ SUPPORTED_IMAGE_CONTENT_TYPES = frozenset(
 )
 
 _BLOCKED_URL_PATTERNS = re.compile(
-    r"(favicon|sprite|spacer|1x1|blank\.gif|pixel\.gif|/ads/|doubleclick|googlesyndication|\.svg($|\?)|\.ico($|\?))",
+    r"(favicon|sprite|spacer|1x1|blank\.gif|pixel\.gif|/ads/|doubleclick|googlesyndication|"
+    r"comic_image_missing|thank_you_from_user|barnstar|default[-_]avatar|marvel_comics_logo|"
+    r"\.svg($|\?)|\.ico($|\?))",
     flags=re.IGNORECASE,
+)
+_NOISE_IMAGE_TEXT_RE = re.compile(
+    r"\b(logo|wordmark|favicon|placeholder|avatar|badge|app\s*icon|subscribe|advertisement|cookie\s*banner)\b",
+    flags=re.IGNORECASE,
+)
+_HTML_TAG_RE = re.compile(r"<[^>]+>")
+_STOPWORDS = frozenset(
+    {
+        "the", "a", "an", "of", "in", "on", "at", "to", "for", "and", "or", "by",
+        "is", "are", "was", "were", "be", "with", "from", "as", "how", "what",
+        "who", "where", "when", "why", "does", "do", "did", "can", "about",
+        "explain", "show", "tell", "describe", "me", "diagram", "architecture",
+        "image", "images", "photo", "photos", "picture", "pictures", "visual",
+        "overview", "summary", "dossier", "master", "briefing", "profile",
+        "von", "van", "de", "del", "la", "le", "el", "der", "die", "das",
+    }
 )
 
 _USER_AGENT = "VisionVisualHUD/1.71 (Desktop Assistant; +https://github.com/vermaagentix)"
@@ -74,15 +94,22 @@ def canonical_image_key(url: str) -> str:
         if k.lower() not in {"utm_source", "utm_medium", "utm_campaign", "w", "h", "width", "height", "fit"}
     ]
     path = parsed.path
-    # Collapse Wikimedia thumbnail path (/thumb/a/ab/Name.jpg/800px-Name.jpg -> Name.jpg)
-    if "wikimedia.org" in parsed.netloc.lower() and "/thumb/" in path:
-        parts = [p for p in path.split("/") if p]
-        if len(parts) >= 2:
-            path = "/" + parts[-2]
+    netloc = parsed.netloc.lower()
+    # Collapse Wikimedia thumbnail & upload paths across upload.wikimedia.org / thumb.wikimedia.org
+    if "wikimedia.org" in netloc:
+        netloc = "upload.wikimedia.org"
+        if "/thumb/" in path:
+            parts = [p for p in path.split("/") if p]
+            if len(parts) >= 2:
+                path = "/" + parts[-2]
+        elif "/wikipedia/" in path:
+            parts = [p for p in path.split("/") if p]
+            if parts:
+                path = "/" + parts[-1]
     return urlunparse(
         (
             parsed.scheme.lower(),
-            parsed.netloc.lower(),
+            netloc,
             path.rstrip("/"),
             "",
             urlencode(kept_params),
@@ -113,15 +140,86 @@ def deduplicate_images(items: Iterable[ImageMetadata]) -> list[ImageMetadata]:
     return out
 
 
+def _clean_description_text(raw: str, max_len: int = 360) -> str:
+    txt = _HTML_TAG_RE.sub(" ", raw or "")
+    txt = " ".join(html.unescape(txt).split()).strip()
+    if len(txt) > max_len:
+        txt = txt[: max_len - 3].rstrip() + "..."
+    return txt
+
+
+def _extract_query_tokens(queries: list[str]) -> tuple[list[str], list[str]]:
+    """Return (primary_tokens, clean_phrases) for topical relevance filtering."""
+    tokens: list[str] = []
+    phrases: list[str] = []
+    for q in queries:
+        norm = " ".join(re.findall(r"[a-z0-9]+", (q or "").lower()))
+        if norm and norm not in phrases:
+            phrases.append(norm)
+        for tok in norm.split():
+            if len(tok) >= 2 and tok not in _STOPWORDS and tok not in tokens:
+                tokens.append(tok)
+    return tokens, phrases
+
+
+def _score_relevance(
+    item: ImageMetadata,
+    tokens: list[str],
+    phrases: list[str],
+    *,
+    extra_context: str = "",
+) -> float:
+    """Compute topical relevance score for an ImageMetadata item against the user's query."""
+    if not tokens:
+        return 1.0
+    hay_title = " ".join(re.findall(r"[a-z0-9]+", f"{item.title} {item.alt_text}".lower()))
+    hay_url = " ".join(re.findall(r"[a-z0-9]+", f"{item.source_url} {item.url}".lower()))
+    hay_ctx = " ".join(re.findall(r"[a-z0-9]+", extra_context.lower()))
+    hay_all = f"{hay_title} {hay_url} {hay_ctx}".strip()
+    if not hay_all:
+        return 0.0
+
+    if _NOISE_IMAGE_TEXT_RE.search(f"{item.title} {item.url}"):
+        return 0.0
+
+    score = 0.0
+    for phrase in phrases:
+        if len(phrase) >= 4:
+            if phrase in hay_title:
+                score += 6.0
+            elif phrase in hay_all:
+                score += 4.5
+
+    matched = [t for t in tokens if re.search(rf"\b{re.escape(t)}\b", hay_all)]
+    if not matched:
+        return 0.0
+
+    ratio = len(matched) / len(tokens)
+    # Require strong match for multi-word queries so single common-word matches (e.g. "Victor" or "Master") are rejected
+    if len(tokens) >= 2 and score == 0.0:
+        min_needed = 2 if len(tokens) <= 3 else max(2, math.ceil(len(tokens) * 0.5))
+        if len(matched) < min_needed:
+            return 0.0
+
+    title_hits = sum(1 for t in tokens if re.search(rf"\b{re.escape(t)}\b", hay_title))
+    score += ratio * 3.0 + (title_hits / len(tokens)) * 2.0
+    return score
+
+
 class _HtmlImageParser(HTMLParser):
-    """Lightweight HTML parser extracting og:image, twitter:image, <img>, and robots directives."""
+    """Lightweight HTML parser extracting og:image, twitter:image, <img>, <figcaption>, and robots directives."""
 
     def __init__(self, base_url: str) -> None:
         super().__init__()
         self.base_url = base_url
         self.robots_blocked = False
         self.page_title = ""
+        self.page_description = ""
         self._in_title = False
+        self._in_figure = False
+        self._in_figcaption = False
+        self._fig_imgs: list[int] = []
+        self._figcaption_buf: list[str] = []
         self.candidates: list[ImageMetadata] = []
 
     def handle_starttag(self, tag: str, attrs: list[tuple[str, Optional[str]]]) -> None:
@@ -132,6 +230,17 @@ class _HtmlImageParser(HTMLParser):
             self._in_title = True
             return
 
+        if t == "figure":
+            self._in_figure = True
+            self._fig_imgs = []
+            self._figcaption_buf = []
+            return
+
+        if t == "figcaption" and self._in_figure:
+            self._in_figcaption = True
+            self._figcaption_buf = []
+            return
+
         if t == "meta":
             name = attr_map.get("name", "").lower()
             prop = attr_map.get("property", "").lower()
@@ -139,9 +248,11 @@ class _HtmlImageParser(HTMLParser):
             if name == "robots" and any(tok in content.lower() for tok in ("noindex", "noimageindex")):
                 self.robots_blocked = True
                 return
+            if (name == "description" or prop == "og:description") and content.strip() and not self.page_description:
+                self.page_description = _clean_description_text(content, max_len=280)
             if prop in {"og:image", "twitter:image"} or name in {"twitter:image", "og:image"}:
                 resolved = urljoin(self.base_url, content.strip())
-                self._add_candidate(resolved, alt=self.page_title)
+                self._add_candidate(resolved, alt=self.page_description or self.page_title)
             return
 
         if t == "img":
@@ -153,20 +264,34 @@ class _HtmlImageParser(HTMLParser):
             if (w is not None and w < 64) or (h is not None and h < 64):
                 return
             resolved = urljoin(self.base_url, src.strip())
-            self._add_candidate(
-                resolved,
-                alt=attr_map.get("alt") or attr_map.get("title") or "",
-                width=w,
-                height=h,
-            )
+            alt = attr_map.get("alt") or attr_map.get("title") or ""
+            idx = self._add_candidate(resolved, alt=alt, width=w, height=h)
+            if self._in_figure and idx is not None:
+                self._fig_imgs.append(idx)
 
     def handle_endtag(self, tag: str) -> None:
-        if tag.lower() == "title":
+        t = tag.lower()
+        if t == "title":
             self._in_title = False
+        elif t == "figcaption":
+            self._in_figcaption = False
+            cap = _clean_description_text("".join(self._figcaption_buf), max_len=360)
+            if cap and self._fig_imgs:
+                for idx in self._fig_imgs:
+                    cur = self.candidates[idx]
+                    if not cur.alt_text or len(cap) > len(cur.alt_text):
+                        self.candidates[idx] = cur.model_copy(update={"alt_text": cap})
+        elif t == "figure":
+            self._in_figure = False
+            self._in_figcaption = False
+            self._fig_imgs = []
+            self._figcaption_buf = []
 
     def handle_data(self, data: str) -> None:
         if self._in_title:
             self.page_title += data
+        elif self._in_figcaption:
+            self._figcaption_buf.append(data)
 
     def _add_candidate(
         self,
@@ -175,23 +300,26 @@ class _HtmlImageParser(HTMLParser):
         alt: str = "",
         width: Optional[int] = None,
         height: Optional[int] = None,
-    ) -> None:
+    ) -> Optional[int]:
         try:
             clean = validate_image_url(url)
         except ValueError:
-            return
+            return None
         host = urlparse(self.base_url).netloc or urlparse(clean).netloc
+        clean_alt = _clean_description_text(alt, max_len=360)
+        clean_title = _clean_description_text(alt, max_len=90) or _clean_description_text(self.page_title, max_len=90) or host
         self.candidates.append(
             ImageMetadata(
                 url=clean,
-                title=alt.strip() or self.page_title.strip() or host,
+                title=clean_title,
                 source_url=self.base_url,
                 source_name=host,
-                alt_text=alt.strip(),
+                alt_text=clean_alt or self.page_description,
                 width=width,
                 height=height,
             )
         )
+        return len(self.candidates) - 1
 
 
 def _safe_int(raw: Optional[str]) -> Optional[int]:
@@ -285,39 +413,48 @@ class ImageSearchClient:
         self,
         queries: list[str],
         *,
-        max_images: int = 3,
+        max_images: int = 7,
         existing_results: list[dict[str, Any]] | None = None,
         page_urls: list[str] | None = None,
     ) -> list[ImageMetadata]:
-        """Retrieve up to `max_images` deduplicated, attributed ImageMetadata entries."""
-        cap = max(0, min(8, int(max_images)))
+        """Retrieve up to `max_images` deduplicated, relevant, attributed ImageMetadata entries."""
+        cap = max(0, min(10, int(max_images)))
         if cap == 0:
             return []
 
-        collected: list[ImageMetadata] = []
+        tokens, phrases = _extract_query_tokens(queries)
+        scored: list[tuple[float, ImageMetadata]] = []
+
+        def _accept_items(items: list[ImageMetadata], *, base_boost: float = 0.0) -> None:
+            for item in items:
+                s = _score_relevance(item, tokens, phrases)
+                if s <= 0.0:
+                    continue
+                # Boost items that carry a meaningful description
+                desc_bonus = 0.4 if (item.alt_text and item.alt_text.lower() != item.title.lower()) else 0.0
+                scored.append((s + base_boost + desc_bonus, item))
 
         # Priority 1: Images already available in search results
         if existing_results:
-            collected.extend(extract_images_from_search_results(existing_results))
+            _accept_items(extract_images_from_search_results(existing_results), base_boost=2.0)
 
-        # Priority 2: Images from relevant web pages (fetched in parallel)
-        if len(collected) < cap and page_urls:
-            urls_to_fetch = list(page_urls[:3])
+        # Priority 2: Images from explicitly provided web pages (fetched in parallel)
+        if page_urls:
+            urls_to_fetch = list(page_urls[:4])
             if len(urls_to_fetch) == 1:
-                collected.extend(self._fetch_page_images(urls_to_fetch[0]))
-                collected = deduplicate_images(collected)
+                _accept_items(self._fetch_page_images(urls_to_fetch[0], max_per_page=cap), base_boost=1.2)
             else:
                 with concurrent.futures.ThreadPoolExecutor(max_workers=len(urls_to_fetch)) as pool:
-                    for imgs in pool.map(self._fetch_page_images, urls_to_fetch):
-                        collected.extend(imgs)
-                collected = deduplicate_images(collected)
+                    for imgs in pool.map(lambda u: self._fetch_page_images(u, max_per_page=cap), urls_to_fetch):
+                        _accept_items(imgs, base_boost=1.2)
 
         # Priority 3: Reputable open image APIs in parallel (Wikipedia + Wikimedia + Openverse)
         for query in queries:
             q = " ".join((query or "").split())
             if not q:
                 continue
-            if len(deduplicate_images(collected)) >= cap:
+            cur_unique = deduplicate_images([it for _, it in sorted(scored, key=lambda x: x[0], reverse=True)])
+            if len(cur_unique) >= cap:
                 break
             with concurrent.futures.ThreadPoolExecutor(max_workers=3) as pool:
                 f_wiki = pool.submit(self._search_wikipedia, q, cap)
@@ -325,26 +462,106 @@ class ImageSearchClient:
                 f_open = pool.submit(self._search_openverse, q, cap)
                 for fut in (f_wiki, f_commons, f_open):
                     try:
-                        collected.extend(fut.result())
+                        _accept_items(fut.result())
                     except Exception:
                         pass
-            collected = deduplicate_images(collected)
 
-        return deduplicate_images(collected)[:cap]
+        # Priority 4: If APIs yielded fewer than `cap` relevant images (e.g. copyrighted/fictional topics),
+        # discover top relevant web pages via Wikipedia opensearch + DuckDuckGo HTML and extract on-topic images.
+        cur_unique = deduplicate_images([it for _, it in sorted(scored, key=lambda x: x[0], reverse=True)])
+        if len(cur_unique) < cap and queries and self._http_get is _default_http_get:
+            primary_q = " ".join((queries[0] or "").split())
+            if primary_q:
+                discovered_urls = self._discover_relevant_page_urls(primary_q, max_urls=5)
+                if discovered_urls:
+                    with concurrent.futures.ThreadPoolExecutor(max_workers=min(4, len(discovered_urls))) as pool:
+                        for imgs in pool.map(lambda u: self._fetch_page_images(u, max_per_page=5), discovered_urls):
+                            _accept_items(imgs, base_boost=0.6)
 
-    def _fetch_page_images(self, page_url: str) -> list[ImageMetadata]:
+        ranked = [it for _, it in sorted(scored, key=lambda x: x[0], reverse=True)]
+        return deduplicate_images(ranked)[:cap]
+
+    def _discover_relevant_page_urls(self, query: str, max_urls: int = 5) -> list[str]:
+        """Discover top authoritative page URLs for `query` using Wikipedia opensearch & DDG HTML."""
+        urls: list[str] = []
+
+        def _fetch_wiki_opensearch() -> list[str]:
+            try:
+                resp = self._http_get(
+                    "https://en.wikipedia.org/w/api.php",
+                    {"action": "opensearch", "search": query, "limit": 4, "namespace": 0, "format": "json"},
+                    self._timeout_sec,
+                )
+                if resp.status_code == 200:
+                    data = resp.json()
+                    if isinstance(data, list) and len(data) >= 4:
+                        return [str(u) for u in data[3] if str(u).startswith("http")]
+            except Exception:
+                pass
+            return []
+
+        def _fetch_ddg_urls() -> list[str]:
+            try:
+                resp = httpx.get(
+                    "https://html.duckduckgo.com/html/",
+                    params={"q": query},
+                    timeout=self._timeout_sec,
+                    headers={
+                        "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
+                    },
+                    follow_redirects=True,
+                )
+                if resp.status_code != 200:
+                    return []
+                hrefs = re.findall(r'class="[^"]*result__a[^"]*"[^>]*href="([^"]+)"', resp.text)
+                out: list[str] = []
+                for raw_href in hrefs:
+                    href = html.unescape(raw_href)
+                    if href.startswith("//"):
+                        href = "https:" + href
+                    parsed = urlparse(href)
+                    if "duckduckgo.com" in parsed.netloc and parsed.path.startswith("/l/"):
+                        uddg = parse_qs(parsed.query).get("uddg")
+                        if uddg:
+                            href = unquote(uddg[0])
+                    if href.startswith(("http://", "https://")) and "fandom.com" not in href:
+                        out.append(href)
+                return out[:max_urls]
+            except Exception:
+                return []
+
+        with concurrent.futures.ThreadPoolExecutor(max_workers=2) as pool:
+            fw = pool.submit(_fetch_wiki_opensearch)
+            fd = pool.submit(_fetch_ddg_urls)
+            for u in fw.result() + fd.result():
+                if u not in urls:
+                    urls.append(u)
+        return urls[:max_urls]
+
+    def _fetch_page_images(self, page_url: str, max_per_page: int = 5) -> list[ImageMetadata]:
         try:
-            resp = self._http_get(page_url, {}, self._timeout_sec)
+            if self._http_get is _default_http_get:
+                resp = httpx.get(
+                    page_url,
+                    timeout=self._timeout_sec,
+                    follow_redirects=True,
+                    headers={
+                        "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
+                        "Accept": "text/html,application/xhtml+xml,*/*;q=0.8",
+                    },
+                )
+            else:
+                resp = self._http_get(page_url, {}, self._timeout_sec)
             if resp.status_code != 200:
                 return []
             ctype = resp.headers.get("content-type", "").lower()
             if "html" not in ctype:
                 return []
-            return extract_images_from_html(resp.text, str(resp.url or page_url))[:3]
+            return extract_images_from_html(resp.text, str(resp.url or page_url))[:max_per_page]
         except Exception:
             return []
 
-    def _search_wikipedia(self, query: str, limit: int = 3) -> list[ImageMetadata]:
+    def _search_wikipedia(self, query: str, limit: int = 7) -> list[ImageMetadata]:
         try:
             resp = self._http_get(
                 "https://en.wikipedia.org/w/api.php",
@@ -352,11 +569,15 @@ class ImageSearchClient:
                     "action": "query",
                     "generator": "search",
                     "gsrsearch": query,
-                    "gsrlimit": max(3, limit * 2),
-                    "prop": "pageimages|info",
+                    "gsrlimit": max(6, limit * 2),
+                    "prop": "pageimages|info|extracts",
                     "inprop": "url",
                     "piprop": "thumbnail",
                     "pithumbsize": 800,
+                    "exintro": 1,
+                    "explaintext": 1,
+                    "exsentences": 3,
+                    "exlimit": "max",
                     "format": "json",
                 },
                 self._timeout_sec,
@@ -372,13 +593,14 @@ class ImageSearchClient:
                     continue
                 page_url = page.get("fullurl") or f"https://en.wikipedia.org/?curid={page.get('pageid', '')}"
                 title = str(page.get("title") or query)
+                extract = _clean_description_text(str(page.get("extract") or ""), max_len=360)
                 out.append(
                     ImageMetadata(
                         url=img_url,
                         title=title,
                         source_url=page_url,
                         source_name="Wikipedia",
-                        alt_text=title,
+                        alt_text=extract or title,
                         width=thumb.get("width"),
                         height=thumb.get("height"),
                     )
@@ -387,7 +609,7 @@ class ImageSearchClient:
         except Exception:
             return []
 
-    def _search_wikimedia_commons(self, query: str, limit: int = 3) -> list[ImageMetadata]:
+    def _search_wikimedia_commons(self, query: str, limit: int = 7) -> list[ImageMetadata]:
         try:
             resp = self._http_get(
                 "https://commons.wikimedia.org/w/api.php",
@@ -396,7 +618,7 @@ class ImageSearchClient:
                     "generator": "search",
                     "gsrsearch": query,
                     "gsrnamespace": 6,
-                    "gsrlimit": max(4, limit * 2),
+                    "gsrlimit": max(8, limit * 2),
                     "prop": "imageinfo",
                     "iiprop": "url|mime|size|extmetadata",
                     "iiurlwidth": 900,
@@ -421,6 +643,9 @@ class ImageSearchClient:
                     continue
                 raw_title = str(page.get("title") or "").replace("File:", "")
                 clean_title = re.sub(r"\.[a-zA-Z0-9]+$", "", raw_title).replace("_", " ")
+                ext = info.get("extmetadata") or {}
+                raw_desc = (ext.get("ImageDescription") or {}).get("value") or ""
+                clean_desc = _clean_description_text(str(raw_desc), max_len=360)
                 desc_url = str(info.get("descriptionurl") or img_url)
                 out.append(
                     ImageMetadata(
@@ -428,7 +653,7 @@ class ImageSearchClient:
                         title=clean_title or query,
                         source_url=desc_url,
                         source_name="Wikimedia Commons",
-                        alt_text=clean_title or query,
+                        alt_text=clean_desc or clean_title or query,
                         content_type=mime,
                         width=info.get("thumbwidth") or info.get("width"),
                         height=info.get("thumbheight") or info.get("height"),
@@ -438,11 +663,11 @@ class ImageSearchClient:
         except Exception:
             return []
 
-    def _search_openverse(self, query: str, limit: int = 3) -> list[ImageMetadata]:
+    def _search_openverse(self, query: str, limit: int = 7) -> list[ImageMetadata]:
         try:
             resp = self._http_get(
                 "https://api.openverse.org/v1/images/",
-                {"q": query, "page_size": max(3, limit * 2)},
+                {"q": query, "page_size": max(6, limit * 2)},
                 self._timeout_sec,
             )
             if resp.status_code != 200:
@@ -456,13 +681,20 @@ class ImageSearchClient:
                 src_url = row.get("foreign_landing_url") or row.get("url") or img_url
                 source = row.get("source") or "Openverse"
                 title = str(row.get("title") or query)
+                tags = [str(t.get("name") or "") for t in (row.get("tags") or [])[:5] if isinstance(t, dict) and t.get("name")]
+                creator = str(row.get("creator") or "").strip()
+                desc_parts = [title]
+                if creator:
+                    desc_parts.append(f"By {creator}")
+                if tags:
+                    desc_parts.append(f"Tags: {', '.join(tags)}")
                 out.append(
                     ImageMetadata(
                         url=img_url,
                         title=title,
                         source_url=src_url,
                         source_name=f"Openverse ({source})",
-                        alt_text=title,
+                        alt_text=_clean_description_text(". ".join(desc_parts), max_len=360),
                         width=row.get("width"),
                         height=row.get("height"),
                     )

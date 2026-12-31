@@ -631,7 +631,7 @@ class VisualSettings(BaseModel):
     """Persistent configuration for VISION intelligent visual HUD rendering."""
 
     enabled: bool = True
-    max_images: int = Field(default=3, ge=1, le=8)
+    max_images: int = Field(default=7, ge=1, le=10)
     auto_load: bool = True
     gallery_layout: Literal["horizontal", "grid"] = "horizontal"
     cache_size_mb: int = Field(default=64, ge=8, le=512)
