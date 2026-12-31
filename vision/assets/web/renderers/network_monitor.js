@@ -24,13 +24,14 @@
               <thead><tr><th>Method</th><th>Endpoint</th><th>Status</th><th>Latency</th><th class="hud-reveal-extra">State</th></tr></thead>
               <tbody>
                 ${shown.map((r) => {
-                  const stCode = r.status_code || "—";
-                  const bad = r.state === "failed" || (typeof r.status_code === "number" && r.status_code >= 400);
+                  const stCode = r.status_code ?? r.status ?? "—";
+                  const latMs = r.latency_ms ?? r.duration_ms;
+                  const bad = r.state === "failed" || (typeof stCode === "number" && stCode >= 400);
                   return `<tr>
                     <td><span class="hud-method ${escapeHtml(r.method || "GET")}">${escapeHtml(r.method || "GET")}</span></td>
                     <td style="font-family:var(--font-mono);font-size:11px;">${escapeHtml(r.endpoint || r.url)}</td>
                     <td><span class="hud-tag ${bad ? "danger" : ""}">${escapeHtml(stCode)}</span></td>
-                    <td style="font-family:var(--font-mono);">${r.latency_ms != null ? `${Math.round(r.latency_ms)} ms` : "—"}</td>
+                    <td style="font-family:var(--font-mono);">${latMs != null ? `${Math.round(latMs)} ms` : "—"}</td>
                     <td class="hud-reveal-extra">${escapeHtml(r.state || "completed")}</td>
                   </tr>`;
                 }).join("")}

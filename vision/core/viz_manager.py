@@ -296,6 +296,8 @@ class VisualizationManager(QObject):
                 active_count=len(self._windows),
                 prefer_large=(viz_type in {"dashboard", "comparison", "knowledge_graph"} and len(self._windows) == 0),
             )
+            if viz_type == "webpage" and geometry is None:
+                resolved_geo = self.layout_engine.ensure_min_browser_geometry(resolved_geo)
         now = utc_now_iso()
         if (
             self.workspace.hud_settings.always_on_top_default
@@ -331,6 +333,29 @@ class VisualizationManager(QObject):
         )
         self._records[target_id] = record
         self._windows[target_id] = win
+
+        # When auto-placed floating HUDs exceed the 9 spatial zones or overlap > 20%,
+        # re-tile all auto-placed floating HUDs across the screen with <= 20% overlap.
+        if auto_placed and resolved_mode == "floating":
+            auto_ids = [
+                vid
+                for vid, rec in self._records.items()
+                if rec.auto_placed and rec.window_mode == "floating" and vid in self._windows
+            ]
+            other_geos = [
+                rec.geometry
+                for vid, rec in self._records.items()
+                if vid != target_id and rec.window_mode == "floating"
+            ]
+            if len(auto_ids) > 9 or (
+                other_geos and self.layout_engine.max_overlap_ratio(resolved_geo, other_geos) > 0.20
+            ):
+                auto_widgets = [self._windows[vid] for vid in auto_ids]
+                tiled_geos = self.layout_engine.tile_widgets(auto_widgets, layout="grid")
+                for vid, tgeo in zip(auto_ids, tiled_geos):
+                    self._records[vid].geometry = tgeo
+                    self.store.save_visualization(self._records[vid], is_open=True)
+                resolved_geo = self._records[target_id].geometry
 
         if viz_type != "webpage":
             self.browser_instance_manager.register_hud(

@@ -19,8 +19,52 @@ WorkspaceLayoutPreset = Literal[
 class LayoutEngine:
     """Computes pixel-perfect, non-overlapping geometries fitting the user's actual screen."""
 
+    MIN_BROWSER_SCREEN_AREA_RATIO = 0.18
+
     def __init__(self, config: VisionConfig) -> None:
         self.config = config
+
+    def get_screen_size(self) -> tuple[int, int]:
+        """Return full primary screen (width, height) in logical pixels."""
+        app = QApplication.instance()
+        if app is not None and app.primaryScreen() is not None:
+            geom = app.primaryScreen().geometry()
+            if geom.width() > 0 and geom.height() > 0:
+                return (geom.width(), geom.height())
+        bounds = self.get_workspace_bounds()
+        return (bounds.width(), bounds.height() + self.config.commander_reserved_height)
+
+    def ensure_min_browser_geometry(
+        self,
+        geometry: WindowGeometry,
+        *,
+        min_area_ratio: float = MIN_BROWSER_SCREEN_AREA_RATIO,
+        bounds: QRect | None = None,
+        screen_size: tuple[int, int] | None = None,
+    ) -> WindowGeometry:
+        """Expand a browser HUD geometry so its area is at least `min_area_ratio` (18%) of the screen."""
+        area_bounds = bounds or self.get_workspace_bounds()
+        sw, sh = screen_size or self.get_screen_size()
+        target_min_area = max(1, int(math.ceil(sw * sh * min_area_ratio)))
+
+        margin = 8
+        max_w = max(240, area_bounds.width() - margin * 2)
+        max_h = max(160, area_bounds.height() - margin * 2)
+
+        w = min(max_w, max(240, geometry.width))
+        h = min(max_h, max(160, geometry.height))
+
+        if w * h < target_min_area:
+            w = min(max_w, max(w, int(math.ceil(math.sqrt(target_min_area * 1.55)))))
+            h = min(max_h, max(h, int(math.ceil(target_min_area / max(1, w)))))
+            if w * h < target_min_area:
+                w = min(max_w, max(w, int(math.ceil(target_min_area / max(1, h)))))
+
+        x = area_bounds.x() + margin if geometry.x is None else geometry.x
+        y = area_bounds.y() + margin if geometry.y is None else geometry.y
+        x = max(area_bounds.x() + margin, min(x, area_bounds.x() + area_bounds.width() - w - margin))
+        y = max(area_bounds.y() + margin, min(y, area_bounds.y() + area_bounds.height() - h - margin))
+        return WindowGeometry(x=int(x), y=int(y), width=int(w), height=int(h), zone=geometry.zone)
 
     def get_workspace_bounds(self) -> QRect:
         """Return usable screen area excluding OS taskbar and bottom Commander bar."""
@@ -79,6 +123,11 @@ class LayoutEngine:
             return WindowGeometry(x=x, y=y, width=w, height=h)
 
         # Smart grid tiling based on active window slot
+        if active_count >= 4:
+            grid_rects = self.compute_rects(active_count + 1, layout="grid", bounds=bounds)
+            if grid_rects:
+                return grid_rects[-1]
+
         cols = 2
         rows = 2
         cell_w = max(340, (bounds.width() - margin * (cols + 1)) // cols)
@@ -108,6 +157,17 @@ class LayoutEngine:
 
         return WindowGeometry(x=int(x), y=int(y), width=int(w), height=int(h))
 
+    @classmethod
+    def max_overlap_ratio(cls, candidate: WindowGeometry, existing: list[WindowGeometry]) -> float:
+        """Return maximum intersection-over-area ratio (0.0..1.0) against existing windows."""
+        cand_area = max(1, candidate.width * candidate.height)
+        best = 0.0
+        for ex in existing:
+            ex_area = max(1, ex.width * ex.height)
+            inter = cls._overlap_area(candidate, ex)
+            if inter > 0:
+                best = max(best, inter / min(cand_area, ex_area))
+        return best
     @staticmethod
     def _overlap_area(a: WindowGeometry, b: WindowGeometry) -> int:
         ax1, ay1 = a.x or 0, a.y or 0
@@ -219,7 +279,8 @@ class LayoutEngine:
         existing = existing_geos or []
 
         if zone != "auto":
-            return self._zone_geometry(zone, viz_type, emphasis, bounds)
+            geo = self._zone_geometry(zone, viz_type, emphasis, bounds)
+            return self.ensure_min_browser_geometry(geo, bounds=bounds) if viz_type == "webpage" else geo
 
         preferred_by_type: dict[str, list[SpatialZone]] = {
             "circular_scanner": ["center", "top_right", "top_left", "right", "left", "bottom_right", "bottom_left"],
@@ -271,6 +332,8 @@ class LayoutEngine:
         best_overlap = 10**12
         for cand_zone in ordered:
             cand = self._zone_geometry(cand_zone, viz_type, emphasis, bounds)
+            if viz_type == "webpage":
+                cand = self.ensure_min_browser_geometry(cand, bounds=bounds)
             overlap = sum(self._overlap_area(cand, ex) for ex in existing)
             if overlap == 0:
                 return cand
@@ -278,15 +341,18 @@ class LayoutEngine:
                 best_overlap = overlap
                 best_geo = cand
 
-        return best_geo or self._zone_geometry("center", viz_type, emphasis, bounds)
+        fallback = best_geo or self._zone_geometry("center", viz_type, emphasis, bounds)
+        return self.ensure_min_browser_geometry(fallback, bounds=bounds) if viz_type == "webpage" else fallback
 
     def compute_spatial_rects(
         self,
         specs: list[tuple[VizType, SpatialZone, str]],
         bounds: QRect | None = None,
     ) -> list[WindowGeometry]:
-        """Compute organic, non-grid spatial positions for multiple coordinated projections."""
+        """Compute organic spatial positions up to 9 zones; auto-tile all on screen beyond that."""
         area = bounds or self.get_workspace_bounds()
+        if len(specs) > 9:
+            return self.compute_rects(len(specs), layout="grid", bounds=area)
         placed: list[WindowGeometry] = []
         for viz_type, zone, emphasis in specs:
             geo = self.resolve_spatial_geometry(
@@ -295,8 +361,95 @@ class LayoutEngine:
                 emphasis=emphasis,
                 existing_geos=placed,
             )
+            if self.max_overlap_ratio(geo, placed) > 0.20:
+                return self.compute_rects(len(specs), layout="grid", bounds=area)
             placed.append(geo)
         return placed
+
+    @staticmethod
+    def _choose_grid_dimensions(count: int, aw: int, ah: int) -> tuple[int, int]:
+        """Pick balanced (cols, rows) for `count` HUDs maximizing readable cell size inside (aw, ah)."""
+        if count <= 1:
+            return (1, 1)
+        if count == 2:
+            return (2, 1)
+        if count <= 4:
+            return (2, 2)
+        if count <= 6:
+            return (3, 2)
+
+        target_aspect = 1.55
+        best_dims = (math.ceil(math.sqrt(count)), math.ceil(count / math.ceil(math.sqrt(count))))
+        best_score = float("-inf")
+        for c in range(1, count + 1):
+            r = math.ceil(count / c)
+            if c * (r - 1) >= count:
+                continue
+            cw = aw / c
+            ch = ah / r
+            aspect = cw / max(1.0, ch)
+            aspect_penalty = abs(math.log(max(0.1, aspect / target_aspect)))
+            empty_slots = c * r - count
+            # Prefer larger minimum dimension, balanced HUD aspect ratio, and minimal wasted slots
+            score = min(cw / 280.0, ch / 190.0) - 0.18 * aspect_penalty - 0.03 * empty_slots
+            if score > best_score:
+                best_score = score
+                best_dims = (c, r)
+        return best_dims
+
+    @classmethod
+    def _compute_grid_rects(
+        cls,
+        count: int,
+        ax: int,
+        ay: int,
+        aw: int,
+        ah: int,
+        *,
+        gap: int = 8,
+        max_overlap: float = 0.20,
+        min_readable_w: int = 280,
+        min_readable_h: int = 190,
+    ) -> list[WindowGeometry]:
+        """Tile all `count` HUDs inside screen bounds with <= max_overlap (0% whenever readable fits)."""
+        cols, rows = cls._choose_grid_dimensions(count, aw, ah)
+        keep_frac = max(0.5, 1.0 - max_overlap)
+
+        # Vertical sizing (shared across rows)
+        no_ov_h = (ah - gap * (rows - 1)) // rows if rows > 1 else ah
+        if rows == 1 or no_ov_h >= min_readable_h:
+            cell_h = max(120, no_ov_h)
+            step_y = float(cell_h + gap)
+        else:
+            max_h_ov = int(math.floor(ah / (keep_frac * rows + (1.0 - keep_frac))))
+            cell_h = min(ah, max(max(120, no_ov_h), min(min_readable_h, max_h_ov)))
+            step_y = (ah - cell_h) / max(1, rows - 1)
+
+        # Horizontal sizing (stretch final partial row only when zero-overlap fits cleanly)
+        no_ov_w_full = (aw - gap * (cols - 1)) // cols if cols > 1 else aw
+        use_partial_stretch = count <= 6 and rows > 1 and no_ov_w_full >= min_readable_w
+
+        rects: list[WindowGeometry] = []
+        for i in range(count):
+            r = i // cols
+            c = i % cols
+            row_cols = min(cols, count - r * cols) if use_partial_stretch else cols
+
+            no_ov_w = (aw - gap * (row_cols - 1)) // row_cols if row_cols > 1 else aw
+            if row_cols == 1 or no_ov_w >= min_readable_w:
+                cell_w = max(160, no_ov_w)
+                step_x = float(cell_w + gap)
+            else:
+                max_w_ov = int(math.floor(aw / (keep_frac * row_cols + (1.0 - keep_frac))))
+                cell_w = min(aw, max(max(160, no_ov_w), min(min_readable_w, max_w_ov)))
+                step_x = (aw - cell_w) / max(1, row_cols - 1)
+
+            rx = ax + int(round(c * step_x))
+            ry = ay + int(round(r * step_y))
+            rx = max(ax, min(rx, ax + aw - cell_w))
+            ry = max(ay, min(ry, ay + ah - cell_h))
+            rects.append(WindowGeometry(x=rx, y=ry, width=int(cell_w), height=int(cell_h)))
+        return rects
 
     def compute_rects(
         self,
@@ -305,7 +458,7 @@ class LayoutEngine:
         bounds: QRect | None = None,
         gap: int = 8,
     ) -> list[WindowGeometry]:
-        """Compute exact non-overlapping WindowGeometry rectangles for N windows."""
+        """Compute screen-fitting WindowGeometry rectangles for N windows (<=20% overlap on high counts)."""
         if count <= 0:
             return []
 
@@ -321,22 +474,31 @@ class LayoutEngine:
         rects: list[WindowGeometry] = []
 
         if layout == "columns":
-            col_w = (aw - gap * (count - 1)) // count
+            col_w = max(140, (aw - gap * (count - 1)) // count)
+            step_x = (aw - col_w) / max(1, count - 1) if col_w * count + gap * (count - 1) > aw else col_w + gap
             for i in range(count):
-                rects.append(WindowGeometry(x=ax + i * (col_w + gap), y=ay, width=col_w, height=ah))
+                rx = min(ax + int(round(i * step_x)), ax + aw - col_w)
+                rects.append(WindowGeometry(x=rx, y=ay, width=col_w, height=ah))
             return rects
 
         if layout == "rows":
-            row_h = (ah - gap * (count - 1)) // count
+            row_h = max(110, (ah - gap * (count - 1)) // count)
+            step_y = (ah - row_h) / max(1, count - 1) if row_h * count + gap * (count - 1) > ah else row_h + gap
             for i in range(count):
-                rects.append(WindowGeometry(x=ax, y=ay + i * (row_h + gap), width=aw, height=row_h))
+                ry = min(ay + int(round(i * step_y)), ay + ah - row_h)
+                rects.append(WindowGeometry(x=ax, y=ry, width=aw, height=row_h))
             return rects
 
         if layout in ("focus_left", "focus_right"):
             primary_w = int(aw * 0.56)
             side_w = aw - primary_w - gap
             side_count = count - 1
-            side_h = (ah - gap * (side_count - 1)) // side_count
+            side_h = max(110, (ah - gap * (side_count - 1)) // side_count)
+            step_y = (
+                (ah - side_h) / max(1, side_count - 1)
+                if side_h * side_count + gap * (side_count - 1) > ah
+                else side_h + gap
+            )
 
             if layout == "focus_left":
                 rects.append(WindowGeometry(x=ax, y=ay, width=primary_w, height=ah))
@@ -346,7 +508,8 @@ class LayoutEngine:
                 sx = ax
 
             for i in range(side_count):
-                rects.append(WindowGeometry(x=sx, y=ay + i * (side_h + gap), width=side_w, height=side_h))
+                ry = min(ay + int(round(i * step_y)), ay + ah - side_h)
+                rects.append(WindowGeometry(x=sx, y=ry, width=side_w, height=side_h))
             return rects
 
         if layout == "cascade":
@@ -359,30 +522,7 @@ class LayoutEngine:
                 rects.append(WindowGeometry(x=cx, y=cy, width=w, height=h))
             return rects
 
-        # Default balanced "grid": handles 2, 3, 4, 5, 6+ windows cleanly on laptop screens.
-        # For >6 windows (or short screens), wrap cleanly into a 3x2 grid with cascade offset
-        # so every pane remains readable (>=240x180).
-        max_per_wave = 6
-        cols = 2 if count <= 4 else 3
-        wave_count = min(count, max_per_wave)
-        rows = math.ceil(wave_count / cols)
-        row_h = max(180, (ah - gap * (rows - 1)) // rows)
-
-        for i in range(count):
-            wave = i // max_per_wave
-            slot = i % max_per_wave
-            r = slot // cols
-            c = slot % cols
-            # Last row of first wave centers/stretches across remaining slots
-            slots_in_row = (
-                min(cols, wave_count - r * cols) if wave == 0 else cols
-            )
-            col_w = max(240, (aw - gap * (slots_in_row - 1)) // slots_in_row)
-            offset = wave * 24
-            rx = min(ax + c * (col_w + gap) + offset, ax + aw - col_w)
-            ry = min(ay + r * (row_h + gap) + offset, ay + ah - row_h)
-            rects.append(WindowGeometry(x=rx, y=ry, width=col_w, height=row_h))
-        return rects
+        return self._compute_grid_rects(count, ax, ay, aw, ah, gap=gap)
 
     def tile_widgets(
         self,
@@ -394,14 +534,14 @@ class LayoutEngine:
         rects = self.compute_rects(len(widgets), layout=layout, bounds=bounds)
         adjusted: list[WindowGeometry] = []
         for widget, geo in zip(widgets, rects):
-            widget.setMinimumSize(240, 180)
             is_framed = not bool(widget.windowFlags() & Qt.WindowType.FramelessWindowHint)
             top_frame = 32 if is_framed else 0
             side_frame = 4 if is_framed else 0
             wx = (geo.x or 0) + side_frame
             wy = (geo.y or 0) + top_frame
-            ww = max(240, geo.width - side_frame * 2)
-            wh = max(180, geo.height - top_frame - side_frame)
+            ww = max(140, geo.width - side_frame * 2)
+            wh = max(110, geo.height - top_frame - side_frame)
+            widget.setMinimumSize(min(240, ww), min(160, wh))
             widget.setGeometry(wx, wy, ww, wh)
             adjusted.append(WindowGeometry(x=wx, y=wy, width=ww, height=wh))
         return adjusted

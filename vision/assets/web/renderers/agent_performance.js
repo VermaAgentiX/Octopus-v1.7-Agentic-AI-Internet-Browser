@@ -10,7 +10,7 @@
         <div class="kpi-row">
           <div class="kpi-card"><div class="kpi-label">TASK DURATION</div><div class="kpi-value">${payload.task_duration_ms != null ? `${Math.round(payload.task_duration_ms)} ms` : "LIVE"}</div></div>
           <div class="kpi-card"><div class="kpi-label">MODEL</div><div class="kpi-value" style="font-size:14px;">${escapeHtml(payload.model || payload.provider || "Auto")}</div></div>
-          <div class="kpi-card"><div class="kpi-label">TOKENS</div><div class="kpi-value">${escapeHtml(tok.total_tokens ?? (Number(tok.prompt_tokens || 0) + Number(tok.completion_tokens || 0)))}</div></div>
+          <div class="kpi-card"><div class="kpi-label">TOKENS</div><div class="kpi-value">${escapeHtml(tok.total_tokens ?? (Number(tok.prompt_tokens ?? tok.input_tokens ?? 0) + Number(tok.completion_tokens ?? tok.output_tokens ?? 0)))}</div></div>
           ${payload.throughput_tps != null ? `<div class="kpi-card hud-reveal-extra"><div class="kpi-label">THROUGHPUT</div><div class="kpi-value">${Number(payload.throughput_tps).toFixed(1)} tok/s</div></div>` : ""}
         </div>
         <div id="ap-chart" class="hud-panel hud-reveal-extra" style="height:220px;"></div>
