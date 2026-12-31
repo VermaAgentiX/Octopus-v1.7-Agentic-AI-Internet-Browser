@@ -1,5 +1,9 @@
 # VISION v1.72 — Visual Interface System for Information Orchestration Nexus
 
+### Visual Search Depth, Source-Aware Image Extraction & Settings Sync
+- **Increased Visual Cap (`vision/core/models.py`, `vision/visual/visual_decision.py`, `vision/ui/console_pages/settings_page.py`)**: Raised `VisualSettings.max_images` and `VisualContext.max_images` defaults from `3` to `7` (range `1–10`), updated `HudSettingsPage` slider bounds to `1–10`, and removed the `min(2, max_images)` cap on `person` and `diagram` categories.
+- **Cleaner Visual Query Extraction (`vision/visual/visual_decision.py`, `vision/core/viz_manager.py`, `vision/visual/image_search.py`, `vision/visual/widgets/image_preview.py`)**: Added `_HUD_SUFFIX_NOISE_RE` and `//` subheader stripping in `_clean_query_phrase()`, and propagated `entities` (`facts` + `tags`) and `page_urls` (`sources`) from `VisualizationManager` into `VisualEngine.process_request(...)` for page-aware image retrieval and preview rendering (`tests/test_visual_integration.py`, full suite: **90 passed**).
+
 ### Platform Rebrand (`VISION`) & Repository Rename
 - Renamed the project, Python package (`vision/`), MCP server/proxy (`vision_mcp_stdio.py`, `get_vision_status`, `ask_vision_agent`, `vision://presentation-capabilities`), environment variables (`VISION_*`), JS bridge/namespace (`VisionViz`, `visionBridge`, `VisionKnowledgeGraphEngine`), UI titles/branding, and GitHub repository (`VermaAgentiX/VISION-Visual-Interface-System-For-AI-Agents`) to **VISION** (**Visual Interface System for Information Orchestration Nexus**).
 

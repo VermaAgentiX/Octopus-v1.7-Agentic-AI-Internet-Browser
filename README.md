@@ -50,7 +50,7 @@ True translucent overlays (`rgba(3, 20, 30, 0.38)`) allowing underlying workspac
 
 ### Control Console, Bottom Search Bar & Classic Multi-Search Preserved
 - **Native Antigravity CLI (`agy`) in Bottom Search Bar (`CommanderWindow`)**: Select `Antigravity` directly from the floating bottom search bar, authenticate via browser OAuth (`Connect Antigravity` / `Disconnect` using `agy login` / `agy logout`), choose dynamically discovered models (`agy models`), stream live NDJSON responses and structured MCP tool-execution events in an expandable drawer, maintain conversation continuity (`--conversation`), and cancel long-running turns without blocking the UI.
-- **Main Control Console (`NexusConsoleWindow`)**: Unified **Neural Command Center** shell with collapsible grouped sidebar (`Overview`, `Visualizations`, `Multi-Search`, `Research & History`, `AgentOps`, `MCP Connections`, `System Monitor`, `HUD & Settings`), `Ctrl+K` Command Palette, on-demand resizable Activity Drawer, multi-select HUD Manager, Multi-Search Workspace Builder, 5-tab Research Library, 91-tool MCP Connection Center, live System Monitor, and 3-tab HUD/Voice/Visual Settings (including Antigravity CLI settings).
+- **Main Control Console (`NexusConsoleWindow`)**: Unified **Neural Command Center** shell with collapsible grouped sidebar (`Overview`, `Visualizations`, `Multi-Search`, `Research & History`, `AgentOps`, `MCP Connections`, `System Monitor`, `HUD & Settings`), `Ctrl+K` Command Palette, on-demand resizable Activity Drawer, multi-select HUD Manager, Multi-Search Workspace Builder, 5-tab Research Library, 92-tool MCP Connection Center, live System Monitor, and 3-tab HUD/Voice/Visual Settings (including Antigravity CLI settings & 1–10 image cap).
 - **Source-Aware HUDs & First-Class Browser HUD**: Every relevant information HUD displays clickable source references (`sources` / item-level `source_url`) that open the exact URL directly inside VISION's Multi-Search Browser HUD (`BrowserWindow`), while external FastMCP agents can also control, search, tile, and inspect Browser HUDs autonomously (`show_webpage`, `show_webpages`, `control_browser_hud`, `launch_multi_search`, `get_browser_state`, `open_source_in_browser`).
 - **Classic VISION Workflows**: Parallel multi-engine search (`DuckDuckGo`, `Wikipedia`, `YouTube`, `Bing`, `Google`, `Google Images`, `ChatGPT Web`) rendered inside frameless translucent J.A.R.V.I.S. Browser HUDs, floating Commander HUD (`--hud`), legacy Intro UI (`--legacy`), voice search, rich-text drag-and-drop Notes Maker, screenshot capture, and PDF export.
 
@@ -75,7 +75,7 @@ flowchart LR
 
 ---
 
-## FastMCP Tool Reference (91 Tools)
+## FastMCP Tool Reference (92 Tools)
 
 | Category | Tools | Purpose |
 |---|---|---|
@@ -143,7 +143,7 @@ Add VISION to your MCP client configuration (e.g., Antigravity `mcp_config.json`
 .\.venv\Scripts\python.exe -m pytest -v tests/
 ```
 
-Covers Pydantic schema validation for all 33 visualization types & secret redaction, SQLite persistence & Developer Mode migration, spatial `LayoutEngine` & hover collision avoidance, thread-safe FastMCP HTTP round-trips (91 tools), `LocalWebAssetServer` asset delivery, voice/visual engines, `circular_scanner` telemetry UI, the Neural Command Center console redesign, source-aware HUDs / J.A.R.V.I.S. Browser HUDs (`tests/test_console_redesign.py`, `tests/test_source_aware_browser_hud.py`), and Antigravity CLI integration (`tests/test_antigravity_cli_integration.py`).
+Covers Pydantic schema validation for all 33 visualization types & secret redaction, SQLite persistence & Developer Mode migration, spatial `LayoutEngine` & hover collision avoidance, thread-safe FastMCP HTTP round-trips (92 tools), `LocalWebAssetServer` asset delivery, voice/visual engines (`max_images=7`, 1–10), `circular_scanner` telemetry UI, the Neural Command Center console redesign, source-aware HUDs / J.A.R.V.I.S. Browser HUDs (`tests/test_console_redesign.py`, `tests/test_source_aware_browser_hud.py`), contextual knowledge & knowledge graph overhaul, and Antigravity CLI integration (`tests/test_antigravity_cli_integration.py`) — **90 tests passing**.
 
 ---
 
@@ -162,7 +162,7 @@ vision/
 │   └── storage.py             # SQLite StateStore + legacy CSV/JSON adapters
 ├── mcp_server/
 │   ├── server.py              # Background FastMCP HTTP server runner
-│   └── tools.py               # 91 MCP tools, capabilities resource & prompt
+│   └── tools.py               # 92 MCP tools, capabilities resource & prompt
 ├── providers/
 │   └── antigravity/           # Native `agy` CLI detection, OAuth auth, models & NDJSON streaming
 ├── viz/

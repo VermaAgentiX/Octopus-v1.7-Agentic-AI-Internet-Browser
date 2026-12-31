@@ -40,9 +40,8 @@
   - Includes `280ms` hover-exit delay, `_is_interaction_locked()` (blocks collapse while dragging, resizing, in menus, or focused inputs), `_is_hover_animating` re-entrancy guard, and `low_gpu_mode` bypass.
 - **FastMCP Integration (91 Tools Total)**:
   - Added 20 typed `show_*` tools + `show_webpages` + `open_source_in_browser`, `control_browser_hud`, `launch_multi_search`, `get_browser_state` + `expand_visualization`, `collapse_visualization`, `pin_visualization`, `switch_visualization_type`, `update_visualization_section`, `filter_visualization`, and `get_presentation_capabilities` (`mcp_server/tools.py`, `app.py` bridge handlers `viz.expand`, `viz.filter`, `viz.update_section`, `viz.switch_type`, `viz.capabilities`, `viz.show_webpages`, `browser.*`), plus 11 contextual knowledge & knowledge graph tools.
-- **Tests**:
-  - Shared `QWebEngineProfile` configured with 32 MB `MemoryHttpCache`; selective per-type vendor JS loading in `viz_shell.html`; timer/animation cleanup on close.
-  - Added `tests/test_v172_overhaul.py`, `tests/test_contextual_knowledge.py`, `tests/test_knowledge_graph_overhaul.py`, `tests/test_console_redesign.py`, and `tests/test_source_aware_browser_hud.py` (**73 tests** across `tests/`).
+- **Tests (`tests/test_v172_overhaul.py`, `tests/test_contextual_knowledge.py`, `tests/test_knowledge_graph_overhaul.py`, `tests/test_console_redesign.py`, `tests/test_source_aware_browser_hud.py`, `tests/test_antigravity_cli_integration.py`, `tests/test_visual_integration.py`)**: **90 tests** passing across `tests/` (with 32 MB `MemoryHttpCache` on shared `QWebEngineProfile`, selective vendor JS loading in `viz_shell.html`, and timer/animation cleanup on close).
+- **Visual Search & Page-Aware Image Extraction (`models.py`, `viz_manager.py`, `visual_decision.py`, `image_search.py`, `image_preview.py`, `settings_page.py`)**: Raised `VisualSettings.max_images` default to `7` (range `1–10`), stripped HUD subheader/suffix noise in `_clean_query_phrase()`, and propagated `entities` (`facts` + `tags`) and `page_urls` (`sources`) from `VisualizationManager` into `VisualEngine.process_request(...)`.
 - **Circular Scanner HUD Polish (`viz_window.py`, `hud.css`, `circular_scanner.js`)**:
   - Disabled WebEngine scrollbars (`ShowScrollBars=False`) and hid CSS scrollbars in `body.circular-mode`.
   - Centered `_pill_wrap` in `_top_bar`, upgraded SVG `viewBox` to `520×520` (`cx=260, cy=260`), added radial metric progress arcs, dynamically sized orbital pods, 2-line `core_subtitle` wrapping, and hover/click `.scanner-detail-bar` telemetry inspection.
@@ -58,7 +57,7 @@
 - **Validation & Persistence**: `pydantic` (`>=2.7.0`) v2 + `sqlite3` (`vision_state.db`) + legacy CSV/JSON adapters
 - **Voice Intelligence**: `edge-tts` (`>=7.0.0`, bilingual English + Hindi neural voices), `SpeechRecognition`
 - **Visual Libraries (Bundled Offline)**: `plotly.min.js`, `mermaid.min.js`, `cytoscape.min.js`, `highlight.min.js`, `marked.min.js`, `purify.min.js`, `qwebchannel.js`
-- **Tests**: `pytest` (`>=8.0.0`) — **73 tests** in `tests/` (including `test_v172_overhaul.py`, `test_console_redesign.py`, and `test_source_aware_browser_hud.py`)
+- **Tests**: `pytest` (`>=8.0.0`) — **90 tests** in `tests/` (covering all 33 `VizType`s, 92 MCP tools, Antigravity CLI, contextual knowledge, knowledge graph, console redesign, source-aware browser HUDs, visual search, and voice integration)
 
 ---
 
@@ -125,12 +124,13 @@ VisualizationManager / AgentOrchestrator / VoiceController / VisualEngine
 ### `vision/bridge/` & `vision/mcp_server/` — Cross-Thread & FastMCP
 - `bridge/qt_bridge.py`: `GuiCommandBridge` (`dispatch_sync`, `dispatch_async`, signal tracking for MCP call telemetry).
 - `mcp_server/server.py`: `McpServerRunner` hosting `FastMCP` via `uvicorn` on a daemon thread.
-- `mcp_server/tools.py`: Registers **75 MCP tools**, **1 resource** (`vision://presentation-capabilities`), and **1 prompt** (`autonomous_presentation_guide`):
+- `mcp_server/tools.py`: Registers **92 MCP tools**, **1 resource** (`vision://presentation-capabilities`), and **1 prompt** (`autonomous_presentation_guide`):
   - **Orchestrator & Capabilities (2)**: `present_visualization`, `get_presentation_capabilities`
-  - **Core Projections (13)**: `show_information`, `show_circular_scanner`, `show_dashboard`, `show_chart`, `show_comparison`, `show_diagram`, `show_knowledge_graph`, `show_timeline`, `show_code`, `show_image_gallery`, `show_webpage`, `show_research`, `show_custom_hud`
+  - **Core & Browser Projections (18)**: `show_information`, `show_circular_scanner`, `show_dashboard`, `show_chart`, `show_comparison`, `show_diagram`, `show_knowledge_graph`, `show_timeline`, `show_code`, `show_image_gallery`, `show_webpage`, `show_webpages`, `open_source_in_browser`, `control_browser_hud`, `launch_multi_search`, `get_browser_state`, `show_research`, `show_custom_hud`
   - **Agent Intelligence Projections (7)**: `show_agent_intent`, `show_execution_plan`, `show_agent_activity`, `show_context_explorer`, `show_agent_neural_graph`, `show_terminal`, `show_agent_performance`
   - **Developer & Data Projections (13)**: `show_api_explorer`, `show_database_explorer`, `show_file_explorer`, `show_code_diff`, `show_debugger`, `show_architecture_map`, `show_network_monitor`, `show_data_table`, `show_geospatial_map`, `show_workflow_simulator`, `show_document_viewer`, `show_media_inspector`, `show_decision_matrix`
   - **Lifecycle, Density & Filter (12)**: `update_visualization`, `update_visualization_section`, `expand_visualization`, `collapse_visualization`, `pin_visualization`, `switch_visualization_type`, `filter_visualization`, `close_visualization`, `close_all_visualizations`, `list_visualizations`, `get_visualization_status`, `arrange_workspace`
+  - **Contextual Knowledge & Knowledge Graph (11)**: `plan_contextual_knowledge`, `get_knowledge_briefing`, `expand_knowledge_dimension`, `explore_related_concept`, `get_knowledge_coverage`, `expand_knowledge_cluster`, `collapse_knowledge_cluster`, `focus_knowledge_node`, `search_knowledge_nodes`, `filter_knowledge_graph`, `get_knowledge_graph_state`
   - **Telemetry & Alerts (6)**: `get_application_status`, `get_vision_status`, `get_active_windows`, `get_agent_connection_status`, `get_system_information`, `notify_user`
   - **Voice Intelligence (6)**: `report_task_start`, `report_task_progress`, `announce_task_summary`, `speak_update`, `stop_voice`, `get_voice_status`
   - **Visual Engine (2)**: `evaluate_visual_context`, `get_visual_status`
@@ -193,7 +193,7 @@ Use the project virtualenv Python (example path: `C:\Projects\VISION v1.71\.venv
 # Run the application (Circular Startup HUD -> Bottom Floating Searchbar + Top-Left Telemetry)
 & "C:\Projects\VISION v1.71\.venv\Scripts\python.exe" main.py
 
-- **Run full pytest suite (55 tests; uses `QT_QPA_PLATFORM=offscreen` via `tests/conftest.py`)**
+- **Run full pytest suite (90 tests; uses `QT_QPA_PLATFORM=offscreen` via `tests/conftest.py`)**
 ```powershell
 & "C:\Projects\VISION v1.71\.venv\Scripts\python.exe" -m pytest -v tests/
 ```
