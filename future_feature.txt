@@ -1,3 +1,0 @@
-same sources link belongs to same hud should open in same browser instance. 
-when i click different source link from differen hud then it should 
-open in new browser instance,
