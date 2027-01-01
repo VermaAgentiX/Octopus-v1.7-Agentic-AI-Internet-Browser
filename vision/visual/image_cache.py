@@ -46,6 +46,7 @@ class ImageCache:
 
         self._mem: OrderedDict[str, CachedImageEntry] = OrderedDict()
         self._hashes_to_key: dict[str, str] = {}
+        self._key_aliases: dict[str, str] = {}
         self._current_mem_bytes = 0
 
     def set_max_size_mb(self, max_size_mb: int) -> None:
@@ -57,9 +58,10 @@ class ImageCache:
         """Return cached QImage entry from memory or disk if present."""
         key = canonical_image_key(url)
         with self._lock:
-            entry = self._mem.get(key)
+            aliased_key = self._key_aliases.get(key, key)
+            entry = self._mem.get(aliased_key) or self._mem.get(key)
             if entry is not None:
-                self._mem.move_to_end(key)
+                self._mem.move_to_end(entry.canonical_key)
                 return entry
 
             disk_path = self._disk_path(key)
@@ -96,6 +98,7 @@ class ImageCache:
         with self._lock:
             existing_key = self._hashes_to_key.get(digest)
             if existing_key and existing_key != key and existing_key in self._mem:
+                self._key_aliases[key] = existing_key
                 return self._mem[existing_key], True
 
             entry = CachedImageEntry(
@@ -129,6 +132,9 @@ class ImageCache:
             self._current_mem_bytes = max(0, self._current_mem_bytes - old_entry.byte_size)
             if self._hashes_to_key.get(old_entry.content_hash) == old_key:
                 self._hashes_to_key.pop(old_entry.content_hash, None)
+            stale_aliases = [ak for ak, target in self._key_aliases.items() if target == old_key]
+            for ak in stale_aliases:
+                self._key_aliases.pop(ak, None)
 
     def _disk_path(self, canonical_key: str) -> Path:
         name = hashlib.sha256(canonical_key.encode("utf-8")).hexdigest() + ".img"
@@ -153,6 +159,7 @@ class ImageCache:
         with self._lock:
             self._mem.clear()
             self._hashes_to_key.clear()
+            self._key_aliases.clear()
             self._current_mem_bytes = 0
             if self._cache_dir.exists():
                 for p in self._cache_dir.iterdir():

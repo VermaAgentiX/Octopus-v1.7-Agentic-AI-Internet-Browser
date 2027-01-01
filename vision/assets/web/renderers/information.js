@@ -45,7 +45,8 @@
       const dims = payload.knowledge_dimensions || [];
       const nextQuestions = payload.next_questions || [];
       const planId = payload.plan_id || "";
-      let activeLevel = 1;
+      const infoState = (root._infoState = root._infoState || { activeLevel: 1, collapsedSecs: {} });
+      let activeLevel = infoState.activeLevel;
 
       const sections = rawSections
         .map((sec, idx) => {
@@ -130,6 +131,7 @@
           dimBox.querySelectorAll(".hud-lvl-btn").forEach((btn) => {
             btn.onclick = () => {
               activeLevel = Number(btn.getAttribute("data-lvl") || 1);
+              infoState.activeLevel = activeLevel;
               wireInteractive(activeLevel);
             };
           });
@@ -180,11 +182,16 @@
         const chev = hdr.querySelector(".holo-sec-chev");
         if (!body) return;
         const open = forceOpen !== undefined ? forceOpen : body.style.display === "none";
+        infoState.collapsedSecs[id] = !open;
         body.style.display = open ? "block" : "none";
         if (chev) chev.style.transform = open ? "rotate(0deg)" : "rotate(-90deg)";
       };
 
       root.querySelectorAll(".holo-sec-toggle").forEach((hdr) => {
+        const id = hdr.getAttribute("data-sec");
+        if (infoState.collapsedSecs[id]) {
+          toggleSection(hdr, false);
+        }
         hdr.onclick = () => toggleSection(hdr);
       });
 

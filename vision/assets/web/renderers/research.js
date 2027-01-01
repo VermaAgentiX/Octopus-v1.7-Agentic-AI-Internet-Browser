@@ -33,7 +33,8 @@
         return acc;
       }, {});
 
-      let activeStatus = "all";
+      const resState = (root._researchState = root._researchState || { activeStatus: "all" });
+      let activeStatus = resState.activeStatus;
 
       function draw() {
         const visibleFindings = activeStatus === "all"
@@ -94,6 +95,7 @@
         root.querySelectorAll("[data-rf]").forEach((btn) => {
           btn.onclick = () => {
             activeStatus = btn.getAttribute("data-rf");
+            resState.activeStatus = activeStatus;
             draw();
           };
         });

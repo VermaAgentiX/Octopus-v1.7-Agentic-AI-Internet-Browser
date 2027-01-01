@@ -12,13 +12,17 @@ from vision.config import WEB_ASSETS_DIR
 
 
 class _QuietHandler(SimpleHTTPRequestHandler):
-    """Static file handler with suppressed console logs and no-cache headers."""
+    """Static file handler with suppressed console logs and smart cache headers."""
 
     def log_message(self, format: str, *args) -> None:  # noqa: A002
         return
 
     def end_headers(self) -> None:
-        self.send_header("Cache-Control", "no-store")
+        req_path = (self.path or "").split("?", 1)[0].lower()
+        if "/vendor/" in req_path or req_path.endswith((".woff2", ".woff", ".ttf", ".ico", ".png")):
+            self.send_header("Cache-Control", "public, max-age=86400, immutable")
+        else:
+            self.send_header("Cache-Control", "public, max-age=30")
         self.send_header("X-Content-Type-Options", "nosniff")
         super().end_headers()
 

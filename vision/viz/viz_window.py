@@ -37,10 +37,12 @@ _SHARED_VIZ_PROFILE: QWebEngineProfile | None = None
 
 
 def _get_shared_viz_profile() -> QWebEngineProfile:
-    """Reuse one hardened off-the-record QWebEngineProfile across all HUD projections."""
+    """Reuse one hardened off-the-record QWebEngineProfile with in-memory static asset caching."""
     global _SHARED_VIZ_PROFILE
     if _SHARED_VIZ_PROFILE is None:
         _SHARED_VIZ_PROFILE = QWebEngineProfile(QApplication.instance())
+        _SHARED_VIZ_PROFILE.setHttpCacheType(QWebEngineProfile.HttpCacheType.MemoryHttpCache)
+        _SHARED_VIZ_PROFILE.setHttpCacheMaximumSize(32 * 1024 * 1024)
         settings = _SHARED_VIZ_PROFILE.settings()
         settings.setAttribute(QWebEngineSettings.WebAttribute.JavascriptEnabled, True)
         settings.setAttribute(QWebEngineSettings.WebAttribute.LocalContentCanAccessRemoteUrls, False)
@@ -813,6 +815,8 @@ class VisualizationWindow(QMainWindow):
         version: int,
         mode: PatchMode,
         payload: dict[str, Any],
+        *,
+        changed_keys: list[str] | None = None,
     ) -> None:
         """Push an incremental or full update to the live holographic projection."""
         self._title = title
@@ -842,6 +846,7 @@ class VisualizationWindow(QMainWindow):
             "mode": mode,
             "title": title,
             "payload": payload,
+            "changed_keys": list(changed_keys or []),
         }
         if self._is_ready:
             self._push_to_js(envelope)
@@ -1344,14 +1349,34 @@ class VisualizationWindow(QMainWindow):
         super().mouseReleaseEvent(event)
 
     def closeEvent(self, event) -> None:
+        self._hover_hide_timer.stop()
+        self._auto_close_timer.stop()
+        self._fade_anim.stop()
+        if self._geo_anim is not None:
+            self._geo_anim.stop()
+        if hasattr(self, "_glass") and hasattr(self._glass, "_anim_timer"):
+            self._glass._anim_timer.stop()
+        self._pending_dispatches.clear()
         if self._visual_engine is not None and self._visual_gallery is not None:
             self._visual_engine.unregister_gallery(self.viz_id, self._visual_gallery)
         self.closed_with_id.emit(self.viz_id)
         self._web_view.removeEventFilter(self)
         self._top_bar.removeEventFilter(self)
         self._drag_grip.removeEventFilter(self)
+        try:
+            self._web_view.stop()
+        except Exception:
+            pass
+        if hasattr(self._page, "_popup_pages"):
+            for p in self._page._popup_pages:
+                try:
+                    p.deleteLater()
+                except Exception:
+                    pass
+            self._page._popup_pages.clear()
         self._web_view.setPage(None)
         self._page.setWebChannel(None)
+        self._web_view.deleteLater()
         self._page.deleteLater()
         self.deleteLater()
         super().closeEvent(event)

@@ -3,11 +3,14 @@
 from __future__ import annotations
 
 import json
+import time
 from typing import Any, Literal
 
 from fastmcp import FastMCP
+from fastmcp.exceptions import ToolError
 
 from vision.bridge.qt_bridge import GuiCommandBridge
+from vision.mcp_server.session_registry import AgentSessionRegistry
 from vision.core.agent_intelligence import (
     AgentEventEnvelope,
     FindingVerificationState,
@@ -62,6 +65,8 @@ AUTONOMOUS_AGENT_INSTRUCTIONS = (
     "   - Support progressive 3-level disclosure (`level_1_overview` -> `level_2_detailed` -> `level_3_advanced`) via `expand_knowledge_dimension` and `explore_related_concept`.\n"
     "3. Adaptive Density & Spatial Zones: All HUDs start in COMPACT resting state and mechanically unfold on hover into EXPANDED "
     "(or MAXIMIZED). Distribute HUDs across the 9 zones ('center', 'top_center', 'top_left', 'top_right', 'left', 'right', 'bottom_left', 'bottom', 'bottom_right', or 'auto').\n"
+    "   - When starting a brand-new user search or query directly via `present_visualization` (without `report_task_start` or `plan_contextual_knowledge`), "
+    "pass `replace_existing=True` on the first presentation so previous HUDs are closed before showing the new HUDs.\n"
     "4. Reuse semantic `viz_id`s with `update_visualization`, `update_visualization_section`, `expand_visualization`, or `switch_visualization_type`.\n"
     "   - To display live website content in one or more J.A.R.V.I.S. Browser HUDs, use `show_webpage` (single site) or `show_webpages` (multiple tiled browser HUDs).\n"
     "5. VOICE SYNCHRONIZATION (J.A.R.V.I.S.): Call `report_task_start`, `report_task_progress`, and `announce_task_summary` for multi-step tasks.\n"
@@ -82,6 +87,7 @@ AUTONOMOUS_AGENT_INSTRUCTIONS = (
 def create_mcp_server(
     bridge: GuiCommandBridge,
     command_timeout: float = 15.0,
+    session_registry: AgentSessionRegistry | None = None,
 ) -> FastMCP:
     """Create and configure the FastMCP server bound to the GUI command bridge."""
 
@@ -91,7 +97,12 @@ def create_mcp_server(
     )
 
     async def _dispatch(action: str, payload: dict[str, Any]) -> dict[str, Any]:
-        return await bridge.dispatch_async(action, payload, timeout=command_timeout)
+        try:
+            return await bridge.dispatch_async(action, payload, timeout=command_timeout)
+        except ToolError:
+            raise
+        except Exception as exc:
+            raise ToolError(f"Action '{action}' failed: {exc}") from exc
 
     @mcp.resource("vision://presentation-capabilities")
     def get_presentation_capabilities() -> str:
@@ -1461,8 +1472,137 @@ def create_mcp_server(
 
     @mcp.tool()
     async def get_agent_connection_status() -> dict[str, Any]:
-        """Return FastMCP server status, active uplink URL, call counters, and last tool timestamp."""
-        return await _dispatch("app.agent_status", {})
+        """Return FastMCP server status, active uplink URL, call counters, session telemetry, and tool metrics."""
+        status = await _dispatch("app.agent_status", {})
+        if session_registry is not None:
+            status["sessions"] = session_registry.list_sessions()
+        return status
+
+    @mcp.tool()
+    async def batch_visualization_ops(
+        operations: list[dict[str, Any]],
+        stop_on_error: bool = False,
+    ) -> dict[str, Any]:
+        """Execute multiple visualization operations (create, update, update_section, expand, collapse, pin, filter, switch_type, close) in a single MCP round-trip."""
+        t0 = time.perf_counter()
+        results: list[dict[str, Any]] = []
+        succeeded = 0
+        failed = 0
+
+        for idx, raw_op in enumerate(operations or []):
+            op_name = str(raw_op.get("op") or raw_op.get("action") or "").strip().lower()
+            try:
+                if op_name == "create":
+                    viz_type = raw_op.get("viz_type")
+                    title = str(raw_op.get("title") or "Untitled HUD")
+                    raw_payload = dict(raw_op.get("payload") or raw_op.get("content") or {})
+                    if viz_type:
+                        validate_viz_payload(viz_type, raw_payload)
+                    geo_raw = raw_op.get("geometry")
+                    geo = WindowGeometry.model_validate(geo_raw) if geo_raw else None
+                    res = await _dispatch(
+                        "viz.create",
+                        {
+                            "viz_id": raw_op.get("viz_id"),
+                            "viz_type": viz_type,
+                            "title": title,
+                            "payload": raw_payload,
+                            "geometry": geo.model_dump() if geo else None,
+                            "window_mode": raw_op.get("window_mode"),
+                        },
+                    )
+                elif op_name == "update":
+                    geo_raw = raw_op.get("geometry")
+                    geo = WindowGeometry.model_validate(geo_raw) if geo_raw else None
+                    res = await _dispatch(
+                        "viz.update",
+                        {
+                            "viz_id": raw_op["viz_id"],
+                            "mode": raw_op.get("mode", "merge"),
+                            "title": raw_op.get("title"),
+                            "payload": raw_op.get("payload") or {},
+                            "geometry": geo.model_dump() if geo else None,
+                            "focus": bool(raw_op.get("focus", False)),
+                        },
+                    )
+                elif op_name == "update_section":
+                    res = await _dispatch(
+                        "viz.update_section",
+                        {
+                            "viz_id": raw_op["viz_id"],
+                            "section_key": str(raw_op["section_key"]),
+                            "content": raw_op.get("content"),
+                            "mode": raw_op.get("mode", "merge"),
+                        },
+                    )
+                elif op_name in {"expand", "compact", "maximized"}:
+                    target_state = raw_op.get("state") or ("expanded" if op_name == "expand" else op_name)
+                    res = await _dispatch(
+                        "viz.expand",
+                        {"viz_id": raw_op["viz_id"], "state": target_state},
+                    )
+                elif op_name == "collapse":
+                    res = await _dispatch(
+                        "viz.state",
+                        {"viz_id": raw_op["viz_id"], "collapsed": bool(raw_op.get("collapsed", True))},
+                    )
+                elif op_name == "pin":
+                    res = await _dispatch(
+                        "viz.state",
+                        {"viz_id": raw_op["viz_id"], "pinned": bool(raw_op.get("pinned", True))},
+                    )
+                elif op_name == "filter":
+                    res = await _dispatch(
+                        "viz.filter",
+                        {
+                            "viz_id": raw_op["viz_id"],
+                            "query": str(raw_op.get("query") or ""),
+                            "filters": raw_op.get("filters") or {},
+                        },
+                    )
+                elif op_name == "switch_type":
+                    res = await _dispatch(
+                        "viz.switch_type",
+                        {
+                            "viz_id": raw_op["viz_id"],
+                            "new_viz_type": raw_op["new_viz_type"],
+                            "payload": raw_op.get("payload"),
+                            "title": raw_op.get("title"),
+                        },
+                    )
+                elif op_name == "close":
+                    res = await _dispatch(
+                        "viz.close",
+                        {
+                            "viz_id": raw_op.get("viz_id"),
+                            "close_all": bool(raw_op.get("close_all", False)),
+                        },
+                    )
+                else:
+                    raise ValueError(f"Unsupported batch operation '{op_name}'")
+
+                ok = bool(res.get("ok", True)) if isinstance(res, dict) else True
+                if ok:
+                    succeeded += 1
+                else:
+                    failed += 1
+                results.append({"index": idx, "op": op_name, "ok": ok, "result": res})
+                if not ok and stop_on_error:
+                    break
+            except Exception as exc:
+                failed += 1
+                results.append({"index": idx, "op": op_name or "unknown", "ok": False, "error": str(exc)})
+                if stop_on_error:
+                    break
+
+        return {
+            "ok": failed == 0,
+            "executed": len(results),
+            "succeeded": succeeded,
+            "failed": failed,
+            "elapsed_ms": round((time.perf_counter() - t0) * 1000.0, 2),
+            "results": results,
+        }
 
     @mcp.tool()
     async def get_system_information() -> dict[str, Any]:

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import time
 from typing import Any, Optional
 
 from PySide6.QtWidgets import QGridLayout, QLabel, QWidget
@@ -36,6 +37,9 @@ class AgentPerformanceHud(BaseHoloHud):
         )
         self.monitor = monitor or SystemMonitor()
         self.perf = perf
+        self._last_sys_snap: Any = None
+        self._last_sys_mono: float = 0.0
+        self._last_sys_gpu: bool = False
         self.resize(520, 390)
 
         grid = QGridLayout()
@@ -92,7 +96,13 @@ class AgentPerformanceHud(BaseHoloHud):
             else:
                 self._card_tokens.update_value("Not reported", delta="Provider did not emit usage")
 
-        snap = self.monitor.sample(include_gpu=include_gpu)
+        now = time.monotonic()
+        need_gpu_upgrade = bool(include_gpu and not self._last_sys_gpu)
+        if self._last_sys_snap is None or need_gpu_upgrade or (now - self._last_sys_mono) >= 1.0:
+            self._last_sys_snap = self.monitor.sample(include_gpu=include_gpu)
+            self._last_sys_mono = now
+            self._last_sys_gpu = bool(include_gpu)
+        snap = self._last_sys_snap
         self._card_cpu_ram.update_value(
             f"{snap.cpu_percent:.0f}% / {snap.ram_percent:.0f}%",
             delta=f"{snap.ram_used_gb:.1f}/{snap.ram_total_gb:.1f} GB",

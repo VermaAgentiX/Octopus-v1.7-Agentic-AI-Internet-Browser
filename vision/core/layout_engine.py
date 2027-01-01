@@ -3,9 +3,11 @@
 from __future__ import annotations
 
 import math
+import time
 from typing import Any, Literal
 
 from PySide6.QtCore import QRect, Qt
+from PySide6.QtGui import QCursor
 from PySide6.QtWidgets import QApplication, QWidget
 
 from vision.config import VisionConfig
@@ -23,15 +25,45 @@ class LayoutEngine:
 
     def __init__(self, config: VisionConfig) -> None:
         self.config = config
+        self._bounds_cache: dict[tuple[Any, ...], tuple[float, QRect]] = {}
+        self._bounds_cache_ttl_sec: float = 0.5
 
-    def get_screen_size(self) -> tuple[int, int]:
-        """Return full primary screen (width, height) in logical pixels."""
+    def invalidate_cache(self) -> None:
+        self._bounds_cache.clear()
+
+    def _resolve_screen(self, *, screen: Any = None, prefer_cursor_screen: bool = False) -> Any:
+        if screen is not None:
+            return screen
         app = QApplication.instance()
-        if app is not None and app.primaryScreen() is not None:
-            geom = app.primaryScreen().geometry()
+        if app is None:
+            return None
+        if prefer_cursor_screen:
+            try:
+                cur_scr = app.screenAt(QCursor.pos())
+                if cur_scr is not None:
+                    return cur_scr
+            except Exception:
+                pass
+        return app.primaryScreen()
+
+    def get_all_monitor_bounds(self) -> list[QRect]:
+        """Return usable workspace QRects for every active monitor."""
+        app = QApplication.instance()
+        if app is None:
+            return [self.get_workspace_bounds()]
+        screens = list(app.screens() or [])
+        if not screens:
+            return [self.get_workspace_bounds()]
+        return [self.get_workspace_bounds(screen=s) for s in screens]
+
+    def get_screen_size(self, *, screen: Any = None, prefer_cursor_screen: bool = False) -> tuple[int, int]:
+        """Return full target screen (width, height) in logical pixels."""
+        scr = self._resolve_screen(screen=screen, prefer_cursor_screen=prefer_cursor_screen)
+        if scr is not None:
+            geom = scr.geometry()
             if geom.width() > 0 and geom.height() > 0:
                 return (geom.width(), geom.height())
-        bounds = self.get_workspace_bounds()
+        bounds = self.get_workspace_bounds(screen=scr)
         return (bounds.width(), bounds.height() + self.config.commander_reserved_height)
 
     def ensure_min_browser_geometry(
@@ -66,14 +98,28 @@ class LayoutEngine:
         y = max(area_bounds.y() + margin, min(y, area_bounds.y() + area_bounds.height() - h - margin))
         return WindowGeometry(x=int(x), y=int(y), width=int(w), height=int(h), zone=geometry.zone)
 
-    def get_workspace_bounds(self) -> QRect:
-        """Return usable screen area excluding OS taskbar and bottom Commander bar."""
-        app = QApplication.instance()
-        if app is not None and app.primaryScreen() is not None:
-            avail = app.primaryScreen().availableGeometry()
+    def get_workspace_bounds(
+        self,
+        *,
+        screen: Any = None,
+        prefer_cursor_screen: bool = False,
+    ) -> QRect:
+        """Return usable screen area excluding OS taskbar and bottom Commander bar (with short TTL cache)."""
+        scr = self._resolve_screen(screen=screen, prefer_cursor_screen=prefer_cursor_screen)
+        if scr is not None:
+            avail = scr.availableGeometry()
             reserved = self.config.commander_reserved_height
+            key = (id(scr), avail.x(), avail.y(), avail.width(), avail.height(), reserved)
+            now = time.monotonic()
+            cached = self._bounds_cache.get(key)
+            if cached is not None and (now - cached[0]) < self._bounds_cache_ttl_sec:
+                return QRect(cached[1])
             usable_h = max(360, avail.height() - reserved)
-            return QRect(avail.x(), avail.y(), avail.width(), usable_h)
+            rect = QRect(avail.x(), avail.y(), avail.width(), usable_h)
+            self._bounds_cache[key] = (now, rect)
+            if len(self._bounds_cache) > 8:
+                self._bounds_cache.pop(next(iter(self._bounds_cache)))
+            return QRect(rect)
         return QRect(0, 0, 1536, 760)
 
     def resolve_geometry(

@@ -1,7 +1,63 @@
 (function () {
   window.VisionViz.register("dashboard", {
-    render(root, payload) {
+    render(root, payload, envelope) {
       const { escapeHtml, renderMarkdown, renderIndicators } = window.VisionViz;
+      const widgetSig = (payload.widgets || []).map((w) => `${w.kind}:${w.span || 6}:${w.title || ""}`).join("|");
+      const kpiSig = (payload.kpis || []).map((k) => String(k.label || "")).join("|");
+      const existingCards = root.querySelectorAll(".kpi-card");
+
+      if (
+        envelope &&
+        envelope.mode !== "replace" &&
+        root._dashWidgetSig === widgetSig &&
+        root._dashKpiSig === kpiSig &&
+        existingCards.length === (payload.kpis || []).length &&
+        (payload.widgets || []).every((w) => w.kind === "chart" || w.kind === "markdown")
+      ) {
+        (payload.kpis || []).forEach((k, idx) => {
+          const card = existingCards[idx];
+          const valEl = card && card.querySelector(".kpi-value");
+          if (valEl) valEl.textContent = String(k.value ?? "");
+          const deltaEl = card && card.querySelector(".kpi-delta");
+          const trendGlyph = k.trend === "up" ? "▲ " : k.trend === "down" ? "▼ " : "◆ ";
+          if (deltaEl && k.delta) deltaEl.textContent = `${trendGlyph}${String(k.delta)}`;
+        });
+        (payload.widgets || []).forEach((w, idx) => {
+          if (w.kind === "chart" && window.Plotly) {
+            const el = document.getElementById(`dash-chart-${idx}`);
+            if (el) {
+              const cfg = w.config || {};
+              const chartType = cfg.chart_type || "bar";
+              const traces = (cfg.series || []).map((s) => ({
+                type: s.type || (chartType === "line" ? "scatter" : chartType),
+                mode: chartType === "line" ? "lines+markers" : undefined,
+                name: s.name,
+                x: s.x || [],
+                y: s.y || [],
+              }));
+              window.Plotly.react(
+                el,
+                traces,
+                {
+                  paper_bgcolor: "rgba(0,0,0,0)",
+                  plot_bgcolor: "rgba(5,20,30,0.68)",
+                  font: { color: "#E8FCFF", size: 11, family: "Cascadia Mono, Segoe UI, sans-serif" },
+                  margin: { t: 16, r: 16, b: 36, l: 44 },
+                  colorway: ["#00E5FF", "#00FFD1", "#FF9D35", "#00B8D4"],
+                  xaxis: { gridcolor: "rgba(0,229,255,0.14)" },
+                  yaxis: { gridcolor: "rgba(0,229,255,0.14)" },
+                },
+                { responsive: true, displaylogo: false }
+              );
+            }
+          }
+        });
+        return;
+      }
+
+      root._dashWidgetSig = widgetSig;
+      root._dashKpiSig = kpiSig;
+
       const kpis = (payload.kpis || [])
         .map((k, idx) => {
           const topColor = idx % 3 === 0 ? "var(--accent-mint)" : idx % 3 === 1 ? "var(--accent-cyan)" : "var(--accent-amber)";

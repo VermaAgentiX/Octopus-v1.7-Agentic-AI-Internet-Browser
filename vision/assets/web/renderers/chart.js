@@ -48,12 +48,56 @@
   }
 
   window.VisionViz.register("chart", {
-    render(root, payload) {
+    render(root, payload, envelope) {
       const { escapeHtml, renderSourcesBar } = window.VisionViz;
       const initialType = payload.chart_type || "bar";
       const cartesian = ["bar", "line", "area"].includes(initialType);
-      let activeType = initialType;
       const stats = computeStats(payload.series);
+
+      const drawPlot = (targetEl, mode) => {
+        const traces = buildTraces(mode, payload.series);
+        const layout = Object.assign(
+          {
+            paper_bgcolor: "rgba(0,0,0,0)",
+            plot_bgcolor: "rgba(3,20,30,0.22)",
+            font: { color: "#DFFCF8", family: "Cascadia Mono, Segoe UI, sans-serif", size: 10.5 },
+            margin: { t: 20, r: 16, b: 42, l: 48 },
+            colorway: ["#00E5FF", "#00FFD1", "#FF9D35", "#00B8D4", "#00FF91", "#FFB547"],
+            legend: { orientation: "h", y: 1.08, x: 0 },
+            xaxis: { title: payload.x_label || "", gridcolor: "rgba(0,229,255,0.16)", zerolinecolor: "rgba(0,229,255,0.28)" },
+            yaxis: { title: payload.y_label || "", gridcolor: "rgba(0,229,255,0.16)", zerolinecolor: "rgba(0,229,255,0.28)" },
+            transition: { duration: 240, easing: "cubic-in-out" },
+          },
+          payload.layout_options || {}
+        );
+        window.Plotly.react(targetEl, traces, layout, { responsive: true, displaylogo: false });
+      };
+
+      const existingCanvas = root.querySelector("#plotly-canvas");
+      if (
+        existingCanvas &&
+        window.Plotly &&
+        envelope &&
+        envelope.mode !== "replace" &&
+        root._chartInitialType === initialType &&
+        !(payload.sources || []).length
+      ) {
+        if (stats) {
+          const pills = root.querySelectorAll(".hud-pill-stat b");
+          if (pills.length >= 3) {
+            pills[0].textContent = stats.min;
+            pills[1].textContent = stats.avg;
+            pills[2].textContent = stats.max;
+          }
+        }
+        const activeMode = root._activeChartType || initialType;
+        drawPlot(existingCanvas, activeMode);
+        return;
+      }
+
+      let activeType = (root._chartInitialType === initialType && root._activeChartType) ? root._activeChartType : initialType;
+      root._chartInitialType = initialType;
+      root._activeChartType = activeType;
       const sourcesHtml = renderSourcesBar(payload.sources || []);
 
       const modeButtons = cartesian
@@ -87,31 +131,13 @@
         return;
       }
 
-      const drawPlot = (mode) => {
-        const traces = buildTraces(mode, payload.series);
-        const layout = Object.assign(
-          {
-            paper_bgcolor: "rgba(0,0,0,0)",
-            plot_bgcolor: "rgba(3,20,30,0.22)",
-            font: { color: "#DFFCF8", family: "Cascadia Mono, Segoe UI, sans-serif", size: 10.5 },
-            margin: { t: 20, r: 16, b: 42, l: 48 },
-            colorway: ["#00E5FF", "#00FFD1", "#FF9D35", "#00B8D4", "#00FF91", "#FFB547"],
-            legend: { orientation: "h", y: 1.08, x: 0 },
-            xaxis: { title: payload.x_label || "", gridcolor: "rgba(0,229,255,0.16)", zerolinecolor: "rgba(0,229,255,0.28)" },
-            yaxis: { title: payload.y_label || "", gridcolor: "rgba(0,229,255,0.16)", zerolinecolor: "rgba(0,229,255,0.28)" },
-            transition: { duration: 320, easing: "cubic-in-out" },
-          },
-          payload.layout_options || {}
-        );
-        window.Plotly.react(container, traces, layout, { responsive: true, displaylogo: false });
-      };
-
-      drawPlot(activeType);
+      drawPlot(container, activeType);
       root.querySelectorAll("[data-chart-mode]").forEach((btn) => {
         btn.onclick = () => {
           activeType = btn.getAttribute("data-chart-mode");
+          root._activeChartType = activeType;
           root.querySelectorAll("[data-chart-mode]").forEach((b) => b.classList.toggle("active", b === btn));
-          drawPlot(activeType);
+          drawPlot(container, activeType);
         };
       });
     },

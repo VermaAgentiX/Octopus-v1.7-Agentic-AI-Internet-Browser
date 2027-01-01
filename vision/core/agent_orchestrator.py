@@ -32,6 +32,7 @@ from vision.providers.antigravity import (
     AntigravityCliManager,
     AntigravityModelManager,
 )
+from vision.voice.speech_preparer import detect_speech_language
 
 LLMCallerFn = Callable[[str, str, AgentSettings], str]
 
@@ -159,12 +160,14 @@ class AgentOrchestrator(QObject):
         search_service: Optional[SearchService] = None,
         knowledge_engine: Optional[ContextualKnowledgeEngine] = None,
         antigravity_controller: Optional[AntigravityAgentController] = None,
+        viz_manager: Any = None,
         llm_caller: Optional[LLMCallerFn] = None,
         parent: QObject | None = None,
     ) -> None:
         super().__init__(parent)
         self.store = store
         self.bridge = bridge
+        self.viz_manager = viz_manager
         self.voice_controller = voice_controller
         self.visual_engine = visual_engine
         self.event_bus = event_bus or EventBus(self)
@@ -309,6 +312,16 @@ class AgentOrchestrator(QObject):
             )
         return ("mcp_only", "", "", "")
 
+    def arm_clear_before_next_hud(self, *, allow_bridge: bool = False) -> bool:
+        """Arm deferred closing of previous HUDs right before new HUDs are shown (not during thinking)."""
+        if self.viz_manager is not None and hasattr(self.viz_manager, "arm_clear_before_next_hud"):
+            self.viz_manager.arm_clear_before_next_hud()
+            return True
+        if allow_bridge and threading.current_thread() is not threading.main_thread() and self.bridge.has_handler("viz.arm_clear"):
+            self.bridge.dispatch_sync("viz.arm_clear", {})
+            return True
+        return False
+
     def ask(
         self,
         query: str,
@@ -322,6 +335,7 @@ class AgentOrchestrator(QObject):
         if not cleaned:
             return req_id
 
+        armed_upfront = self.arm_clear_before_next_hud(allow_bridge=False)
         sid = session_id or self.context_mgr.active_session_id
         self.perf.begin_query(req_id, cleaned)
         cancel_flag = threading.Event()
@@ -388,6 +402,7 @@ class AgentOrchestrator(QObject):
             sid,
             intent,
             cancel_flag,
+            armed_upfront,
             task_id=req_id,
         )
         return req_id
@@ -431,10 +446,14 @@ class AgentOrchestrator(QObject):
         session_id: str,
         intent: IntentClassification,
         cancel_flag: threading.Event,
+        armed_upfront: bool = False,
     ) -> None:
         try:
             if cancel_flag.is_set():
                 return
+
+            if not armed_upfront:
+                self.arm_clear_before_next_hud(allow_bridge=True)
 
             if (
                 intent.category == "system_monitoring"
@@ -528,10 +547,13 @@ class AgentOrchestrator(QObject):
                     return
 
             search_future: Optional[concurrent.futures.Future] = None
-            pool: Optional[concurrent.futures.ThreadPoolExecutor] = None
             if intent.needs_web_search:
-                pool = concurrent.futures.ThreadPoolExecutor(max_workers=1)
-                search_future = pool.submit(self.search_service.search, query, max_results=5)
+                _, search_future, _ = self.async_mgr.submit(
+                    self.search_service.search,
+                    query,
+                    max_results=5,
+                    task_id=f"{req_id}-search",
+                )
 
             ctx_info = self.context_mgr.build_prompt_context(
                 query,
@@ -552,9 +574,6 @@ class AgentOrchestrator(QObject):
                         self.event_bus.publish("agent.sources", {"sources": retrieved_sources}, request_id=req_id)
                 except Exception:
                     pass
-                finally:
-                    if pool is not None:
-                        pool.shutdown(wait=False)
 
             if cancel_flag.is_set():
                 return
@@ -650,6 +669,8 @@ class AgentOrchestrator(QObject):
             ]
             parts.append("Verified Web Sources:\n" + "\n".join(src_lines))
         parts.append(f"USER REQUEST: {query}")
+        if detect_speech_language(query) == "hi":
+            parts.append("Language Note: Respond in natural Hindi (or Hinglish) matching the user's language.")
         return "\n\n".join(parts)
 
     def _emit_partial_chunk(self, req_id: str, chunk: str, buf: list[str]) -> None:
@@ -1008,14 +1029,22 @@ class AgentOrchestrator(QObject):
                 )
                 hud_req = dict(plan.hud_plan or {})
                 if hud_req.get("panels"):
+                    hud_req["replace_existing"] = True
                     self.bridge.dispatch_sync("viz.present", hud_req)
                     self.perf.mark_event(req_id, "first_rendered_result_at", hud_type="information")
                     if self.settings.auto_speak_reply:
+                        q_lang = "hi" if detect_speech_language(query) == "hi" else "auto"
+                        msg = (
+                            f"मैंने {plan.subject} के लिए जानकारी तैयार कर दी है और इसे एजेंट के लिए कतार में जोड़ दिया है।"
+                            if q_lang == "hi"
+                            else f"I have projected a contextual knowledge briefing for {plan.subject} and queued it for deeper agent exploration."
+                        )
                         self.bridge.dispatch_sync(
                             "voice.speak",
                             {
-                                "message": f"I have projected a contextual knowledge briefing for {plan.subject} and queued it for deeper agent exploration.",
+                                "message": msg,
                                 "priority": "high",
+                                "language": q_lang,
                             },
                         )
                     return
@@ -1033,6 +1062,7 @@ class AgentOrchestrator(QObject):
                     "title": f"Query Queued: {query[:48]}",
                     "plan_summary": "Waiting for external MCP agent or configured LLM backend.",
                     "layout": "spatial",
+                    "replace_existing": True,
                     "interactions": {"disable_auto_visuals": True},
                     "panels": [
                         {
@@ -1072,11 +1102,18 @@ class AgentOrchestrator(QObject):
             )
             self.perf.mark_event(req_id, "first_rendered_result_at", hud_type="information")
         if self.settings.auto_speak_reply:
+            q_lang = "hi" if detect_speech_language(query) == "hi" else "auto"
+            msg = (
+                "आपका प्रश्न कनेक्टेड एमसीपी एजेंट के लिए कतार में जोड़ दिया गया है।"
+                if q_lang == "hi"
+                else "Your question has been queued for the connected MCP agent. You can also configure an API key in the Control Console."
+            )
             self.bridge.dispatch_sync(
                 "voice.speak",
                 {
-                    "message": "Your question has been queued for the connected MCP agent. You can also configure an API key in the Control Console.",
+                    "message": msg,
                     "priority": "high",
+                    "language": q_lang,
                 },
             )
 
@@ -1181,10 +1218,12 @@ class AgentOrchestrator(QObject):
 
         should_project = self.settings.auto_project_hud if project_hud is None else (self.settings.auto_project_hud and project_hud)
         if should_project:
+            req_payload["replace_existing"] = True
             present_out = self.bridge.dispatch_sync("viz.present", req_payload, timeout=20.0)
             self.perf.mark_event(req_id, "first_rendered_result_at", hud_type=routing.primary_hud)
 
         if self.settings.auto_speak_reply and spoken_summary:
+            q_lang = "hi" if detect_speech_language(f"{query} {spoken_summary}") == "hi" else "auto"
             self.bridge.dispatch_sync(
                 "voice.task_complete",
                 {
@@ -1192,6 +1231,7 @@ class AgentOrchestrator(QObject):
                     "final_response": spoken_summary,
                     "spoken_summary": spoken_summary,
                     "task_status": "completed",
+                    "language": q_lang,
                 },
             )
 

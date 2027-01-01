@@ -30,7 +30,7 @@ from vision.ui.console_components import (
 )
 from vision.ui.theme import THEMES, ThemeSpec
 from vision.ui.widgets.antigravity_settings import AntigravitySettingsWidget
-from vision.voice.tts_engine import AVAILABLE_VOICES, HINDI_VOICES
+from vision.voice.tts_engine import AVAILABLE_VOICES, HINDI_VOICES, STUDIO_VOICES, TTS_PROVIDERS
 
 
 class HudSettingsPage(QWidget):
@@ -421,7 +421,31 @@ class HudSettingsPage(QWidget):
 
         v_form = QGridLayout()
         v_form.setSpacing(8)
-        v_form.addWidget(make_label("English Voice", "muted"), 0, 0)
+        v_form.addWidget(make_label("Voice Engine", "muted"), 0, 0)
+        self.combo_tts_provider = QComboBox()
+        for pid, plabel in TTS_PROVIDERS:
+            self.combo_tts_provider.addItem(plabel, pid)
+        idx_tp = self.combo_tts_provider.findData(vs.tts_provider)
+        if idx_tp >= 0:
+            self.combo_tts_provider.setCurrentIndex(idx_tp)
+        v_form.addWidget(self.combo_tts_provider, 0, 1, 1, 2)
+
+        v_form.addWidget(make_label("Studio Voice", "muted"), 1, 0)
+        self.combo_studio_voice = QComboBox()
+        for sv_id, sv_label in STUDIO_VOICES:
+            self.combo_studio_voice.addItem(sv_label, sv_id)
+        idx_sv = self.combo_studio_voice.findData(vs.studio_voice)
+        if idx_sv >= 0:
+            self.combo_studio_voice.setCurrentIndex(idx_sv)
+        v_form.addWidget(self.combo_studio_voice, 1, 1, 1, 2)
+
+        v_form.addWidget(make_label("Studio API Key", "muted"), 2, 0)
+        self.edit_tts_api_key = QLineEdit(vs.tts_api_key)
+        self.edit_tts_api_key.setEchoMode(QLineEdit.EchoMode.Password)
+        self.edit_tts_api_key.setPlaceholderText("Optional (Sarvam / Gemini / ElevenLabs / OpenAI key)")
+        v_form.addWidget(self.edit_tts_api_key, 2, 1, 1, 2)
+
+        v_form.addWidget(make_label("English Voice", "muted"), 3, 0)
         self.voice_combo = QComboBox()
         for voice_id, voice_label in AVAILABLE_VOICES:
             self.voice_combo.addItem(voice_label, voice_id)
@@ -431,52 +455,52 @@ class HudSettingsPage(QWidget):
         else:
             self.voice_combo.addItem(vs.voice, vs.voice)
             self.voice_combo.setCurrentIndex(self.voice_combo.count() - 1)
-        v_form.addWidget(self.voice_combo, 0, 1, 1, 2)
+        v_form.addWidget(self.voice_combo, 3, 1, 1, 2)
 
-        v_form.addWidget(make_label("Hindi Voice", "muted"), 1, 0)
+        v_form.addWidget(make_label("Hindi Voice", "muted"), 4, 0)
         self.hindi_voice_combo = QComboBox()
         for voice_id, voice_label in HINDI_VOICES:
             self.hindi_voice_combo.addItem(voice_label, voice_id)
         idx_hv = self.hindi_voice_combo.findData(vs.hindi_voice)
         if idx_hv >= 0:
             self.hindi_voice_combo.setCurrentIndex(idx_hv)
-        v_form.addWidget(self.hindi_voice_combo, 1, 1, 1, 2)
+        v_form.addWidget(self.hindi_voice_combo, 4, 1, 1, 2)
 
-        v_form.addWidget(make_label("Volume", "muted"), 2, 0)
+        v_form.addWidget(make_label("Volume", "muted"), 5, 0)
         self.slider_voice_volume = QSlider(Qt.Orientation.Horizontal)
         self.slider_voice_volume.setRange(0, 100)
         self.slider_voice_volume.setValue(int(vs.volume * 100))
         self.lbl_voice_vol_val = make_label(f"{int(vs.volume * 100)}%", "online")
         self.slider_voice_volume.valueChanged.connect(lambda val: self.lbl_voice_vol_val.setText(f"{val}%"))
-        v_form.addWidget(self.slider_voice_volume, 2, 1)
-        v_form.addWidget(self.lbl_voice_vol_val, 2, 2)
+        v_form.addWidget(self.slider_voice_volume, 5, 1)
+        v_form.addWidget(self.lbl_voice_vol_val, 5, 2)
 
-        v_form.addWidget(make_label("Speech Speed", "muted"), 3, 0)
+        v_form.addWidget(make_label("Speech Speed", "muted"), 6, 0)
         self.slider_voice_rate = QSlider(Qt.Orientation.Horizontal)
         self.slider_voice_rate.setRange(-30, 30)
         try:
             rate_int = max(-30, min(30, int(str(vs.rate).replace("%", "").strip())))
         except ValueError:
-            rate_int = -5
+            rate_int = 0
         self.slider_voice_rate.setValue(rate_int)
         self.lbl_voice_rate_val = make_label(f"{rate_int:+d}%", "online")
         self.slider_voice_rate.valueChanged.connect(lambda val: self.lbl_voice_rate_val.setText(f"{val:+d}%"))
-        v_form.addWidget(self.slider_voice_rate, 3, 1)
-        v_form.addWidget(self.lbl_voice_rate_val, 3, 2)
+        v_form.addWidget(self.slider_voice_rate, 6, 1)
+        v_form.addWidget(self.lbl_voice_rate_val, 6, 2)
 
-        v_form.addWidget(make_label("Voice Pitch", "muted"), 4, 0)
+        v_form.addWidget(make_label("Voice Pitch", "muted"), 7, 0)
         self.combo_voice_pitch = QComboBox()
         for p in ("-6Hz", "-4Hz", "-2Hz", "+0Hz", "+2Hz", "+4Hz"):
             self.combo_voice_pitch.addItem(p, p)
         idx_p = self.combo_voice_pitch.findData(vs.pitch)
         if idx_p >= 0:
             self.combo_voice_pitch.setCurrentIndex(idx_p)
-        v_form.addWidget(self.combo_voice_pitch, 4, 1, 1, 2)
+        v_form.addWidget(self.combo_voice_pitch, 7, 1, 1, 2)
 
-        v_form.addWidget(make_label("Address As", "muted"), 5, 0)
+        v_form.addWidget(make_label("Address As", "muted"), 8, 0)
         self.voice_user_name = QLineEdit(vs.user_name)
         self.voice_user_name.setPlaceholderText("Optional name (e.g. Abhishek)")
-        v_form.addWidget(self.voice_user_name, 5, 1, 1, 2)
+        v_form.addWidget(self.voice_user_name, 8, 1, 1, 2)
         v_sec.body.addLayout(v_form)
 
         self.cb_voice_enabled.toggled.connect(on_voice_live_toggle)

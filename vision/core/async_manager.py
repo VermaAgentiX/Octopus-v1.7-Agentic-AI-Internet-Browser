@@ -51,12 +51,18 @@ class _ManagedRunnable(QRunnable):
             if not self.future.done():
                 self.future.set_result(res)
             if not self.cancel_flag.is_set():
-                self.signals.completed.emit(self.task_id, res)
+                try:
+                    self.signals.completed.emit(self.task_id, res)
+                except RuntimeError:
+                    pass
         except Exception as exc:
             if not self.future.done():
                 self.future.set_exception(exc)
             if not self.cancel_flag.is_set():
-                self.signals.failed.emit(self.task_id, str(exc))
+                try:
+                    self.signals.failed.emit(self.task_id, str(exc))
+                except RuntimeError:
+                    pass
 
 
 class AsyncManager(QObject):

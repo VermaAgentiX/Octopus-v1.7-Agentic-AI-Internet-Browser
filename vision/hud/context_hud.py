@@ -2,8 +2,7 @@
 
 from __future__ import annotations
 
-import webbrowser
-from typing import Any, Optional
+from typing import Any, Callable, Optional
 
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import (
@@ -23,7 +22,12 @@ from vision.hud.base_hud import BaseHoloHud
 class _ExpandableContextCard(QFrame):
     """Expandable context item card showing source, type, relevance, status, and preview."""
 
-    def __init__(self, item: dict[str, Any], parent: QWidget | None = None) -> None:
+    def __init__(
+        self,
+        item: dict[str, Any],
+        on_open_url: Optional[Callable[[str, str, str], None]] = None,
+        parent: QWidget | None = None,
+    ) -> None:
         super().__init__(parent)
         self.item = item
         self._expanded = False
@@ -109,7 +113,11 @@ class _ExpandableContextCard(QFrame):
                     "QPushButton { background: rgba(0,229,255,0.14); color: #00FFD1; border: 1px solid #00E5FF; "
                     "border-radius: 4px; padding: 2px 7px; font-family: 'Cascadia Mono', Consolas, monospace; font-size: 8.5px; }"
                 )
-                b_open.clicked.connect(lambda: webbrowser.open_new_tab(ref))
+                src_title = str(item.get("source_name") or "Context Source")
+                src_id = str(item.get("context_id") or item.get("source_id") or "")
+                b_open.clicked.connect(
+                    lambda _c=False, u=ref, t=src_title, sid=src_id: on_open_url(u, t, sid) if callable(on_open_url) else None
+                )
                 row_ref.addWidget(b_open)
             dl.addLayout(row_ref)
 
@@ -185,7 +193,11 @@ class ContextExplorerHud(BaseHoloHud):
         for item in self._items:
             if item.get("active", True):
                 active_count += 1
-            card = _ExpandableContextCard(item, self._list_host)
+            card = _ExpandableContextCard(
+                item,
+                on_open_url=lambda u, t, sid: self.emit_source_click(u, t, source_id=sid),
+                parent=self._list_host,
+            )
             self._list_lay.addWidget(card)
             self._cards.append((item, card))
 

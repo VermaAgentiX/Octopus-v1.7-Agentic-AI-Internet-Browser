@@ -612,15 +612,18 @@ class HudSettings(BaseModel):
 
 
 class VoiceSettings(BaseModel):
-    """Persistent configuration for JARVIS Edge TTS voice intelligence."""
+    """Persistent configuration for JARVIS multi-engine human-like voice intelligence."""
 
+    tts_provider: Literal["auto", "edge", "gemini", "openai", "sarvam", "elevenlabs", "kokoro"] = "auto"
+    tts_api_key: str = ""
+    studio_voice: str = ""
     enabled: bool = True
     muted: bool = False
-    voice: str = "en-US-GuyNeural"
-    hindi_voice: str = "hi-IN-MadhurNeural"
+    voice: str = "en-US-AndrewNeural"
+    hindi_voice: str = "hi-IN-SwaraNeural"
     auto_detect_language: bool = True
-    rate: str = "-5%"
-    pitch: str = "-2Hz"
+    rate: str = "+0%"
+    pitch: str = "+0Hz"
     volume: float = Field(default=0.85, ge=0.0, le=1.0)
     announce_progress: bool = True
     announce_final_summary: bool = True

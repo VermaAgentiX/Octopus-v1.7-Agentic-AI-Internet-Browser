@@ -189,6 +189,9 @@ class AntigravityModelManager(QObject):
         """Discover models on a worker thread and emit `models_updated`."""
         def _worker() -> None:
             models, from_cli, notice = self.discover_sync()
-            self.models_updated.emit(models, from_cli, notice)
+            try:
+                self.models_updated.emit(models, from_cli, notice)
+            except RuntimeError:
+                pass
 
         self.async_mgr.submit(_worker, task_id="agy-model-discovery")

@@ -490,6 +490,14 @@ class CommanderWindow(QMainWindow):
             console.raise_()
             console.activateWindow()
 
+    def _close_previous_huds(self) -> None:
+        """Close all previous visualization and floating native HUDs before a new search."""
+        if self.viz_manager is not None and getattr(self.viz_manager, "_windows", None):
+            self.viz_manager.close_visualization(close_all=True)
+        hc = self.workspace.hud_coordinator
+        if hc is not None and hasattr(hc, "close_floating_huds"):
+            hc.close_floating_huds()
+
     def ask_agent(self) -> None:
         """Send the searchbar prompt to the J.A.R.V.I.S. AgentOrchestrator."""
         if getattr(self._search_bar, "_busy", False):
@@ -503,6 +511,8 @@ class CommanderWindow(QMainWindow):
             return
         ao = self.workspace.agent_orchestrator
         if ao is not None:
+            if self.viz_manager is not None and hasattr(self.viz_manager, "arm_clear_before_next_hud"):
+                self.viz_manager.arm_clear_before_next_hud()
             ao.ask(query, source="commander")
             self.refresher()
         else:
@@ -920,6 +930,7 @@ class CommanderWindow(QMainWindow):
             self._search_edit.setPlaceholderText("Broadcast search across workspace or Enter...")
             return
 
+        self._close_previous_huds()
         encoded_query = quote_plus(query.strip())
         for obj, tpl in zip(self.workspace.primary_browsers, self.workspace.url_templates):
             link_new = tpl.replace("{query}", encoded_query)
@@ -982,6 +993,7 @@ class CommanderWindow(QMainWindow):
 
     @Slot(list)
     def _on_explore_urls(self, urls: list[str]) -> None:
+        self._close_previous_huds()
         all_browsers = self.workspace.primary_browsers + self.workspace.extra_browsers
         for browser, url in zip(all_browsers, urls):
             if not browser.is_frozen():

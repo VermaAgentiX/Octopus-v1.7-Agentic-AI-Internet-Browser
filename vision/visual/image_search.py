@@ -518,14 +518,14 @@ class ImageSearchClient:
 
         def _fetch_ddg_urls() -> list[str]:
             try:
-                resp = httpx.get(
+                client = AsyncManager.global_instance().http_client(timeout_sec=self._timeout_sec)
+                resp = client.get(
                     "https://html.duckduckgo.com/html/",
                     params={"q": query},
                     timeout=self._timeout_sec,
                     headers={
                         "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
                     },
-                    follow_redirects=True,
                 )
                 if resp.status_code != 200:
                     return []
@@ -557,10 +557,10 @@ class ImageSearchClient:
     def _fetch_page_images(self, page_url: str, max_per_page: int = 5) -> list[ImageMetadata]:
         try:
             if self._http_get is _default_http_get:
-                resp = httpx.get(
+                client = AsyncManager.global_instance().http_client(timeout_sec=self._timeout_sec)
+                resp = client.get(
                     page_url,
                     timeout=self._timeout_sec,
-                    follow_redirects=True,
                     headers={
                         "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
                         "Accept": "text/html,application/xhtml+xml,*/*;q=0.8",

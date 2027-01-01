@@ -2,6 +2,8 @@
   const renderers = {};
   let currentEnvelope = null;
   let particleTimer = null;
+  let particleResizeHandler = null;
+  let visibilityBound = false;
 
   function deepMerge(base, patch) {
     const out = structuredClone(base || {});
@@ -156,7 +158,25 @@
       canvas.height = window.innerHeight || 600;
     };
     resize();
-    window.addEventListener("resize", resize);
+    if (particleResizeHandler) {
+      window.removeEventListener("resize", particleResizeHandler);
+    }
+    particleResizeHandler = resize;
+    window.addEventListener("resize", particleResizeHandler);
+
+    if (!visibilityBound) {
+      visibilityBound = true;
+      document.addEventListener("visibilitychange", () => {
+        if (document.hidden) {
+          if (particleTimer) {
+            window.clearInterval(particleTimer);
+            particleTimer = null;
+          }
+        } else if (!document.body.classList.contains("hud-no-particles") && !document.body.classList.contains("circular-mode")) {
+          startParticles();
+        }
+      });
+    }
 
     const dots = Array.from({ length: 16 }, (_, i) => ({
       x: Math.random() * canvas.width,
@@ -360,16 +380,24 @@
       this.emitUiEvent("copy_text", { text: str });
     },
     dispatch(envelope) {
+      const root = document.getElementById("hud-root");
+      const wasEmpty = !currentEnvelope || !root || root.children.length === 0;
+      const prevSig = currentEnvelope
+        ? JSON.stringify({ viz_type: currentEnvelope.viz_type, title: currentEnvelope.title, payload: currentEnvelope.payload })
+        : "";
+
       if (!currentEnvelope || envelope.mode === "replace") {
         currentEnvelope = structuredClone(envelope);
       } else if (envelope.mode === "append") {
         currentEnvelope.title = envelope.title || currentEnvelope.title;
         currentEnvelope.version = envelope.version;
         currentEnvelope.payload = appendPayload(currentEnvelope.payload, envelope.payload);
+        currentEnvelope.changed_keys = envelope.changed_keys || [];
       } else {
         currentEnvelope.title = envelope.title || currentEnvelope.title;
         currentEnvelope.version = envelope.version;
         currentEnvelope.payload = deepMerge(currentEnvelope.payload, envelope.payload);
+        currentEnvelope.changed_keys = envelope.changed_keys || [];
       }
 
       document.body.dataset.vizType = String(currentEnvelope.viz_type || "");
@@ -380,13 +408,19 @@
       document.getElementById("hud-meta").textContent =
         `v${currentEnvelope.version}`;
 
-      const root = document.getElementById("hud-root");
+      const nextSig = JSON.stringify({ viz_type: currentEnvelope.viz_type, title: currentEnvelope.title, payload: currentEnvelope.payload });
+      if (!wasEmpty && envelope.mode !== "replace" && prevSig === nextSig) {
+        return;
+      }
+
+      const prevScrollTop = root ? root.scrollTop : 0;
+      const prevScrollLeft = root ? root.scrollLeft : 0;
       const renderer = renderers[currentEnvelope.viz_type];
       if (!renderer) {
         root.innerHTML = `<div class="hud-card"><h3>Unsupported visualization type: ${escapeHtml(currentEnvelope.viz_type)}</h3><pre>${escapeHtml(JSON.stringify(currentEnvelope.payload, null, 2))}</pre></div>`;
         return;
       }
-      if (!document.body.classList.contains("hud-no-anim")) {
+      if ((wasEmpty || envelope.mode === "replace") && !document.body.classList.contains("hud-no-anim")) {
         root.classList.remove("hud-materialize");
         void root.offsetWidth;
         root.classList.add("hud-materialize");
@@ -398,11 +432,20 @@
       ) {
         const autoHtml = renderSourcesBar(currentEnvelope.payload || {});
         if (autoHtml) {
-          const wrap = document.createElement("div");
-          wrap.id = "hud-auto-sources";
+          let wrap = root.querySelector("#hud-auto-sources");
+          if (!wrap) {
+            wrap = document.createElement("div");
+            wrap.id = "hud-auto-sources";
+            root.appendChild(wrap);
+          }
           wrap.innerHTML = autoHtml;
-          root.appendChild(wrap);
         }
+      }
+      if (!wasEmpty && envelope.mode !== "replace" && root && (prevScrollTop > 0 || prevScrollLeft > 0)) {
+        window.requestAnimationFrame(() => {
+          root.scrollTop = prevScrollTop;
+          root.scrollLeft = prevScrollLeft;
+        });
       }
     },
   };

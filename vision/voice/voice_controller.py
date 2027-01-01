@@ -46,9 +46,17 @@ class VoiceController(QObject):
             pitch=self.settings.pitch,
             volume=self.settings.volume,
             muted=self.settings.muted,
+            tts_provider=self.settings.tts_provider,
+            tts_api_key=self.settings.tts_api_key,
+            studio_voice=self.settings.studio_voice,
             synthesizer_fn=synthesizer_fn,
             parent=self,
         )
+        try:
+            agent_cfg = store.load_agent_settings()
+            self.engine.set_agent_credentials(agent_cfg.provider, agent_cfg.api_key)
+        except Exception:
+            pass
         self.queue = SpeechQueue()
         self.tracker = TaskContextTracker(user_name=self.settings.user_name)
         self.preparer = SpeechPreparer()
@@ -92,6 +100,9 @@ class VoiceController(QObject):
         self.engine.set_pitch(settings.pitch)
         self.engine.set_volume(settings.volume)
         self.engine.set_muted(settings.muted)
+        self.engine.set_tts_provider(settings.tts_provider)
+        self.engine.set_tts_api_key(settings.tts_api_key)
+        self.engine.set_studio_voice(settings.studio_voice)
         self.tracker.user_name = settings.user_name
 
         if persist:
@@ -618,15 +629,22 @@ class VoiceController(QObject):
     def on_ui_search_started(self, query: str, *, mode: str = "multi_search", pane_count: int = 0) -> str:
         """Speak initialization update when the user triggers a search or Google Explore."""
         clean_q = sanitize_for_speech(query)
+        q_lang = detect_speech_language(clean_q) if clean_q else "auto"
         tid = self.on_task_started(
-            f"Search for {clean_q}" if clean_q else "Multi-pane web search",
+            clean_q if q_lang == "hi" else (f"Search for {clean_q}" if clean_q else "Multi-pane web search"),
             plan_summary=f"Launching {mode.replace('_', ' ')} across {max(1, pane_count)} browser panes.",
             announce=True,
+            language=q_lang,
         )
         if mode == "multi_search" and pane_count > 0:
             self.on_task_completed(
-                important_results=[f"Dispatched {clean_q} across {pane_count} search panes."],
+                important_results=[
+                    f"{clean_q} के लिए {pane_count} खोज विंडो खोल दी गई हैं।"
+                    if q_lang == "hi"
+                    else f"Dispatched {clean_q} across {pane_count} search panes."
+                ],
                 user_request=clean_q,
+                language=q_lang,
             )
         return tid
 
@@ -670,7 +688,7 @@ class VoiceController(QObject):
         """Synchronize voice state transitions with progressive EventBus events."""
         self._bus_unsubs.extend(
             [
-                event_bus.subscribe("query.submitted", lambda _e: self.set_app_state("PROCESSING", "Analyzing request")),
+                event_bus.subscribe("query.submitted", self._on_bus_query_submitted),
                 event_bus.subscribe("query.intent", lambda e: self.set_app_state("AGENT_ACTIVE", f"Mode: {e.payload.get('category', 'agent')}")),
                 event_bus.subscribe("agent.tool", lambda e: self.set_app_state("TOOL_EXECUTION", f"Tool: {e.payload.get('tool', 'active')}")),
                 event_bus.subscribe("agent.sources", lambda e: self._on_bus_sources(e.payload.get("sources") or [])),
@@ -680,16 +698,32 @@ class VoiceController(QObject):
             ]
         )
 
+    def _on_bus_query_submitted(self, evt: Any) -> None:
+        q = str((getattr(evt, "payload", None) or {}).get("query") or "").strip()
+        if q:
+            lang = detect_speech_language(q)
+            self.tracker.start_task(q, task_id=getattr(evt, "request_id", None) or None, language=lang)
+        self.set_app_state("PROCESSING", "Analyzing request")
+
     def _on_bus_sources(self, sources: list[dict[str, Any]]) -> None:
         if not sources or not self.settings.enabled or not self.settings.announce_progress:
             return
         if not self.engine.is_busy():
             count = len(sources)
-            self.speak_text(
-                f"I've found {count} relevant source{'s' if count != 1 else ''}.",
-                priority=SpeechPriority.LOW,
-                category="progress",
+            active_lang = (
+                self.tracker.active_context.language
+                if self.tracker.active_context is not None
+                else "auto"
             )
+            if active_lang == "hi":
+                msg = f"मुझे {count} संबंधित स्रोत मिले हैं।"
+                self.speak_text(msg, priority=SpeechPriority.LOW, category="progress", language="hi")
+            else:
+                self.speak_text(
+                    f"I've found {count} relevant source{'s' if count != 1 else ''}.",
+                    priority=SpeechPriority.LOW,
+                    category="progress",
+                )
 
     def _dispatch_next(self) -> None:
         if not self.settings.enabled:
@@ -705,7 +739,11 @@ class VoiceController(QObject):
             return
 
         self._current_item = next_item
-        req_id = self.engine.speak(next_item.text, voice=next_item.voice_override)
+        req_id = self.engine.speak(
+            next_item.text,
+            voice=next_item.voice_override,
+            language=next_item.language or "en",
+        )
         if req_id is None:
             self._current_item = None
             self._dispatch_next()

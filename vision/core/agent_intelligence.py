@@ -10,7 +10,7 @@ from collections import deque
 from datetime import datetime, timezone
 from typing import Any, Literal, Optional
 
-from PySide6.QtCore import QObject, Qt, Signal, Slot
+from PySide6.QtCore import QCoreApplication, QMetaMethod, QObject, Qt, QThread, QTimer, Signal, Slot
 from pydantic import BaseModel, ConfigDict, Field
 
 from vision.core.event_bus import BusEvent, EventBus
@@ -210,6 +210,7 @@ class AgentIntelligenceEngine(QObject):
 
     task_state_updated = Signal(str, dict)
     terminal_entry_added = Signal(str, dict)
+    terminal_entries_batched = Signal(str, list)
     neural_graph_updated = Signal(str, dict)
     active_task_changed = Signal(str)
 
@@ -237,6 +238,18 @@ class AgentIntelligenceEngine(QObject):
         self._active_task_id: str = ""
         self._paused: bool = False
         self._bus_unsubs: list[Any] = []
+        self._dirty_tasks: dict[str, bool] = {}
+        self._pending_terminal: dict[str, list[dict[str, Any]]] = {}
+        self._term_burst_start: dict[str, float] = {}
+        self._term_burst_count: dict[str, int] = {}
+        self._last_emit_mono: dict[str, float] = {}
+        self._burst_window_start: dict[str, float] = {}
+        self._burst_count: dict[str, int] = {}
+        self._coalesce_interval_sec: float = 0.025
+        self._coalesce_window_sec: float = 0.05
+        self._coalesce_burst_limit: int = 3
+        self._flush_scheduled: bool = False
+        self._flush_timer: Optional[QTimer] = None
 
         self._gui_notify.connect(self._deliver_gui, Qt.ConnectionType.QueuedConnection)
         if self.event_bus is not None:
@@ -257,7 +270,7 @@ class AgentIntelligenceEngine(QObject):
             self._paused = bool(paused)
             tid = self._active_task_id
         if not paused and tid:
-            self._emit_snapshot(tid)
+            self._emit_snapshot(tid, immediate=True)
 
     def bind_event_bus(self, bus: EventBus) -> None:
         self.unbind_event_bus()
@@ -283,15 +296,43 @@ class AgentIntelligenceEngine(QObject):
 
     def shutdown(self) -> None:
         self.unbind_event_bus()
+        if self._flush_timer is not None:
+            try:
+                self._flush_timer.stop()
+            except Exception:
+                pass
         with self._lock:
             self._tasks.clear()
             self._task_order.clear()
             self._terminal_logs.clear()
             self._seen_event_ids.clear()
             self._seen_event_set.clear()
+            self._dirty_tasks.clear()
+            self._pending_terminal.clear()
+            self._term_burst_start.clear()
+            self._term_burst_count.clear()
+            self._last_emit_mono.clear()
+            self._burst_window_start.clear()
+            self._burst_count.clear()
+            self._flush_scheduled = False
+
+    def _on_gui_thread(self) -> bool:
+        app = QCoreApplication.instance()
+        return app is None or QThread.currentThread() == app.thread()
+
+    def _ensure_and_start_flush_timer(self) -> None:
+        if self._flush_timer is None:
+            self._flush_timer = QTimer(self)
+            self._flush_timer.setSingleShot(True)
+            self._flush_timer.timeout.connect(self.flush_pending)
+        if not self._flush_timer.isActive():
+            self._flush_timer.start(int(self._coalesce_interval_sec * 1000))
 
     @Slot(str, object)
     def _deliver_gui(self, kind: str, data: object) -> None:
+        if kind == "schedule_flush":
+            self._ensure_and_start_flush_timer()
+            return
         with self._lock:
             paused = self._paused
         if kind == "active_task" and isinstance(data, str):
@@ -305,9 +346,67 @@ class AgentIntelligenceEngine(QObject):
         elif kind == "terminal" and isinstance(data, tuple) and len(data) == 2:
             tid, entry = data
             self.terminal_entry_added.emit(tid, entry)
+        elif kind == "terminal_batch" and isinstance(data, tuple) and len(data) == 2:
+            tid, batch = data
+            self.terminal_entries_batched.emit(tid, batch)
         elif kind == "graph" and isinstance(data, tuple) and len(data) == 2:
             tid, graph = data
             self.neural_graph_updated.emit(tid, graph)
+
+    @Slot()
+    def flush_pending(self) -> None:
+        """Coalesced flush of buffered terminal batches, task snapshots, and neural-graph updates."""
+        with self._lock:
+            dirty = dict(self._dirty_tasks)
+            term_batches = {k: list(v) for k, v in self._pending_terminal.items() if v}
+            self._dirty_tasks.clear()
+            self._pending_terminal.clear()
+            self._flush_scheduled = False
+            paused = self._paused
+            now = time.monotonic()
+            if paused:
+                for tid, inc in dirty.items():
+                    self._dirty_tasks[tid] = self._dirty_tasks.get(tid, False) or inc
+                for tid, entries in term_batches.items():
+                    self._pending_terminal.setdefault(tid, []).extend(entries)
+                return
+            for tid in dirty:
+                self._last_emit_mono[tid] = now
+                self._burst_window_start[tid] = now
+                self._burst_count[tid] = 0
+            for tid in term_batches:
+                self._term_burst_start[tid] = now
+                self._term_burst_count[tid] = 0
+
+        on_gui = self._on_gui_thread()
+        has_batch_listeners = self.isSignalConnected(QMetaMethod.fromSignal(self.terminal_entries_batched))
+        for tid, entries in term_batches.items():
+            if has_batch_listeners:
+                if on_gui:
+                    self.terminal_entries_batched.emit(tid, entries)
+                else:
+                    self._gui_notify.emit("terminal_batch", (tid, entries))
+            else:
+                for e in entries:
+                    if on_gui:
+                        self.terminal_entry_added.emit(tid, e)
+                    else:
+                        self._gui_notify.emit("terminal", (tid, e))
+
+        for tid, include_graph in dirty.items():
+            snap = self.get_task_snapshot(tid)
+            if snap is not None:
+                if on_gui:
+                    self.task_state_updated.emit(tid, snap)
+                else:
+                    self._gui_notify.emit("snapshot", (tid, snap))
+            if include_graph:
+                graph = self.build_neural_graph(tid)
+                if graph is not None:
+                    if on_gui:
+                        self.neural_graph_updated.emit(tid, graph)
+                    else:
+                        self._gui_notify.emit("graph", (tid, graph))
 
     def _get_or_create_task(
         self,
@@ -378,12 +477,77 @@ class AgentIntelligenceEngine(QObject):
             message=sanitize_text(message, max_len=360),
             detail={k: sanitize_text(v, max_len=400) for k, v in (detail or {}).items()},
         )
+        dumped = entry.model_dump()
+        now = time.monotonic()
+        should_batch = False
+        should_schedule = False
         with self._lock:
             buf = self._terminal_logs.setdefault(task_id, deque(maxlen=self._max_events_per_task))
             buf.append(entry)
-        self._gui_notify.emit("terminal", (task_id, entry.model_dump()))
+            w_start = self._term_burst_start.get(task_id, 0.0)
+            if (now - w_start) >= self._coalesce_window_sec:
+                self._term_burst_start[task_id] = now
+                self._term_burst_count[task_id] = 1
+            else:
+                cnt = self._term_burst_count.get(task_id, 0) + 1
+                self._term_burst_count[task_id] = cnt
+                if cnt > self._coalesce_burst_limit:
+                    should_batch = True
+                    q_list = self._pending_terminal.setdefault(task_id, [])
+                    q_list.append(dumped)
+                    if len(q_list) > self._max_events_per_task:
+                        del q_list[:-self._max_events_per_task]
+                    if not self._flush_scheduled:
+                        self._flush_scheduled = True
+                        should_schedule = True
 
-    def _emit_snapshot(self, task_id: str, *, include_graph: bool = True) -> None:
+        if should_batch:
+            if should_schedule:
+                if self._on_gui_thread():
+                    self._ensure_and_start_flush_timer()
+                else:
+                    self._gui_notify.emit("schedule_flush", None)
+            return
+        self._gui_notify.emit("terminal", (task_id, dumped))
+
+    def _emit_snapshot(
+        self,
+        task_id: str,
+        *,
+        include_graph: bool = True,
+        immediate: bool = False,
+    ) -> None:
+        now = time.monotonic()
+        should_schedule = False
+        with self._lock:
+            if self._paused:
+                self._dirty_tasks[task_id] = self._dirty_tasks.get(task_id, False) or include_graph
+                return
+            if not immediate:
+                win_start = self._burst_window_start.get(task_id, 0.0)
+                if (now - win_start) >= self._coalesce_window_sec:
+                    self._burst_window_start[task_id] = now
+                    self._burst_count[task_id] = 1
+                else:
+                    cnt = self._burst_count.get(task_id, 0) + 1
+                    self._burst_count[task_id] = cnt
+                    if cnt > self._coalesce_burst_limit:
+                        self._dirty_tasks[task_id] = self._dirty_tasks.get(task_id, False) or include_graph
+                        if not self._flush_scheduled:
+                            self._flush_scheduled = True
+                            should_schedule = True
+                        if should_schedule:
+                            if self._on_gui_thread():
+                                self._ensure_and_start_flush_timer()
+                            else:
+                                self._gui_notify.emit("schedule_flush", None)
+                        return
+            else:
+                self._burst_window_start[task_id] = now
+                self._burst_count[task_id] = 0
+            self._last_emit_mono[task_id] = now
+            self._dirty_tasks.pop(task_id, None)
+
         snap = self.get_task_snapshot(task_id)
         if snap is not None:
             self._gui_notify.emit("snapshot", (task_id, snap))
@@ -516,7 +680,7 @@ class AgentIntelligenceEngine(QObject):
             event_id=event_id,
             detail=intent.model_dump(),
         )
-        self._emit_snapshot(task.task_id)
+        self._emit_snapshot(task.task_id, immediate=True)
         return {"ok": True, "task_id": task.task_id, "revision": rev, "intent": intent.model_dump()}
 
     def publish_execution_plan(
@@ -572,7 +736,7 @@ class AgentIntelligenceEngine(QObject):
             else f"Execution plan updated ({len(parsed_steps)} steps)"
         )
         self._log_terminal(task.task_id, "PLAN", msg, event_id=event_id, detail={"steps": len(parsed_steps), "note": plan_note})
-        self._emit_snapshot(task.task_id)
+        self._emit_snapshot(task.task_id, immediate=True)
         return {"ok": True, "task_id": task.task_id, "step_count": len(parsed_steps)}
 
     def publish_context(
@@ -847,7 +1011,7 @@ class AgentIntelligenceEngine(QObject):
             event_id=event_id,
             detail=err_item,
         )
-        self._emit_snapshot(task.task_id)
+        self._emit_snapshot(task.task_id, immediate=(not recoverable))
         return {"ok": True, "task_id": task.task_id, "recoverable": recoverable}
 
     def publish_completion(
@@ -901,7 +1065,7 @@ class AgentIntelligenceEngine(QObject):
             f"Task {status}: {task.final_summary[:180]}",
             event_id=event_id,
         )
-        self._emit_snapshot(task.task_id)
+        self._emit_snapshot(task.task_id, immediate=True)
         return {"ok": True, "task_id": task.task_id, "status": task.status, "duration_ms": task.duration_ms}
 
     def get_task_snapshot(self, task_id: str | None = None) -> Optional[dict[str, Any]]:
@@ -1235,4 +1399,4 @@ class AgentIntelligenceEngine(QObject):
                 task.duration_ms = round((time.perf_counter() - task.started_monotonic) * 1000.0, 2)
                 task.updated_at = utc_iso()
         self._log_terminal(tid, "WARN", "Task cancelled by user.")
-        self._emit_snapshot(tid)
+        self._emit_snapshot(tid, immediate=True)

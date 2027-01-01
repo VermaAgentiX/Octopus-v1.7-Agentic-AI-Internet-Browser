@@ -7,6 +7,7 @@ import csv
 import json
 import sqlite3
 import threading
+import weakref
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Iterator
@@ -43,24 +44,58 @@ class StateStore:
     def __init__(self, db_path: Path = DB_PATH) -> None:
         self.db_path = Path(db_path)
         self._lock = threading.RLock()
+        self._conn: sqlite3.Connection | None = None
+        self._pragmas_applied = False
+        self._finalizer = weakref.finalize(self, self._close_raw_conn, self._conn)
         self._init_db()
+
+    @staticmethod
+    def _close_raw_conn(conn: sqlite3.Connection | None) -> None:
+        if conn is not None:
+            try:
+                conn.close()
+            except Exception:
+                pass
+
+    def _ensure_conn(self) -> sqlite3.Connection:
+        if self._conn is not None:
+            try:
+                self._conn.execute("SELECT 1")
+                return self._conn
+            except sqlite3.Error:
+                self._close_raw_conn(self._conn)
+                self._conn = None
+                self._pragmas_applied = False
+
+        self.db_path.parent.mkdir(parents=True, exist_ok=True)
+        conn = sqlite3.connect(self.db_path, timeout=5.0, check_same_thread=False)
+        conn.row_factory = sqlite3.Row
+        if not self._pragmas_applied:
+            conn.execute("PRAGMA journal_mode=WAL")
+            conn.execute("PRAGMA synchronous=NORMAL")
+            conn.execute("PRAGMA temp_store=MEMORY")
+            self._pragmas_applied = True
+        self._conn = conn
+        self._finalizer.detach()
+        self._finalizer = weakref.finalize(self, self._close_raw_conn, conn)
+        return conn
 
     @contextmanager
     def _connect(self) -> Iterator[sqlite3.Connection]:
         with self._lock:
-            conn = sqlite3.connect(self.db_path, timeout=5.0, check_same_thread=False)
-            conn.row_factory = sqlite3.Row
-            try:
-                with closing(conn):
-                    with conn:
-                        yield conn
-            finally:
-                pass
+            conn = self._ensure_conn()
+            with conn:
+                yield conn
+
+    def close(self) -> None:
+        with self._lock:
+            self._finalizer.detach()
+            self._close_raw_conn(self._conn)
+            self._conn = None
+            self._pragmas_applied = False
 
     def _init_db(self) -> None:
         with self._connect() as conn:
-            conn.execute("PRAGMA journal_mode=WAL")
-            conn.execute("PRAGMA synchronous=NORMAL")
             conn.executescript(
                 """
                 CREATE TABLE IF NOT EXISTS visualizations (
@@ -442,17 +477,48 @@ class StateStore:
     def save_hud_settings(self, settings: HudSettings) -> None:
         self.set_setting("hud_settings_v2", settings.model_dump())
 
+    VOICE_SETTINGS_MIGRATION_VERSION = 2
+
     def load_voice_settings(self) -> VoiceSettings:
-        raw = self.get_setting("voice_settings_v1", {})
-        if isinstance(raw, dict):
+        raw = self.get_setting("voice_settings_v1", None)
+        mig_ver = self.get_setting("voice_settings_migration_version", 0)
+        try:
+            mig_int = int(mig_ver or 0)
+        except (TypeError, ValueError):
+            mig_int = 0
+
+        if raw is None or not isinstance(raw, dict) or not raw:
+            defaults = VoiceSettings()
+            self.set_setting("voice_settings_v1", defaults.model_dump())
+            self.set_setting("voice_settings_migration_version", self.VOICE_SETTINGS_MIGRATION_VERSION)
+            return defaults
+
+        if mig_int < self.VOICE_SETTINGS_MIGRATION_VERSION:
+            data = dict(raw)
+            if data.get("voice") in (None, "", "en-US-GuyNeural"):
+                data["voice"] = "en-US-AndrewNeural"
+            if data.get("pitch") in (None, "", "-2Hz"):
+                data["pitch"] = "+0Hz"
+            if data.get("rate") in (None, "", "-5%", "+26%"):
+                data["rate"] = "+0%"
+            if data.get("hindi_voice") in (None, ""):
+                data["hindi_voice"] = "hi-IN-SwaraNeural"
             try:
-                return VoiceSettings.model_validate(raw)
+                migrated = VoiceSettings.model_validate(data)
             except Exception:
-                pass
-        return VoiceSettings()
+                migrated = VoiceSettings()
+            self.set_setting("voice_settings_v1", migrated.model_dump())
+            self.set_setting("voice_settings_migration_version", self.VOICE_SETTINGS_MIGRATION_VERSION)
+            return migrated
+
+        try:
+            return VoiceSettings.model_validate(raw)
+        except Exception:
+            return VoiceSettings()
 
     def save_voice_settings(self, settings: VoiceSettings) -> None:
         self.set_setting("voice_settings_v1", settings.model_dump())
+        self.set_setting("voice_settings_migration_version", self.VOICE_SETTINGS_MIGRATION_VERSION)
 
     def load_visual_settings(self) -> VisualSettings:
         raw = self.get_setting("visual_settings_v1", {})

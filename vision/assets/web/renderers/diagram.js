@@ -1,32 +1,47 @@
 (function () {
   window.VisionViz.register("diagram", {
-    render(root, payload) {
+    render(root, payload, envelope) {
       const { escapeHtml, renderSourcesBar } = window.VisionViz;
-      let zoom = 1.0;
-      let panX = 0;
-      let panY = 0;
+      const view = (root._mmdView = root._mmdView || { zoom: 1.0, panX: 0, panY: 0, showGrid: true });
+      const nextCode = payload.mermaid_code || "graph TD; A[Empty]-->B[Diagram];";
+
+      const existingTarget = root.querySelector("#mmd-target");
+      if (
+        existingTarget &&
+        envelope &&
+        envelope.mode !== "replace" &&
+        root._lastMermaidCode === nextCode &&
+        existingTarget.querySelector("svg")
+      ) {
+        return;
+      }
+
+      let zoom = view.zoom;
+      let panX = view.panX;
+      let panY = view.panY;
       let dragging = false;
       let startX = 0;
       let startY = 0;
       let startPanX = 0;
       let startPanY = 0;
 
-      let showGrid = true;
+      let showGrid = view.showGrid;
+      const gridBg = "radial-gradient(circle at center, rgba(0,229,255,0.04) 0%, transparent 72%), repeating-linear-gradient(0deg, rgba(0,229,255,0.04) 0 1px, transparent 1px 28px), repeating-linear-gradient(90deg, rgba(0,229,255,0.04) 0 1px, transparent 1px 28px)";
       root.innerHTML = `
         <div style="display:flex;flex-direction:column;height:calc(100vh - 20px);min-height:220px;position:relative;user-select:none;">
           <div class="hud-toolbar" style="margin-bottom:4px;padding:4px 8px;">
             <div class="hud-toolbar-group">
               <span class="hud-tag">${escapeHtml((payload.diagram_type || "diagram").toUpperCase())}</span>
-              <button class="hud-btn active" id="mmd-grid-toggle" style="padding:2px 7px;font-size:9.5px;" title="Toggle Blueprint Grid">GRID</button>
+              <button class="hud-btn ${showGrid ? "active" : ""}" id="mmd-grid-toggle" style="padding:2px 7px;font-size:9.5px;" title="Toggle Blueprint Grid">GRID</button>
             </div>
             <div class="hud-toolbar-group">
-              <span id="mmd-zoom-pct" class="hud-pill-stat">100%</span>
+              <span id="mmd-zoom-pct" class="hud-pill-stat">${Math.round(zoom * 100)}%</span>
               <button class="hud-btn" id="mmd-zoom-in" style="padding:2px 7px;" title="Zoom In">+</button>
               <button class="hud-btn" id="mmd-zoom-out" style="padding:2px 7px;" title="Zoom Out">-</button>
               <button class="hud-btn" id="mmd-zoom-reset" style="padding:2px 7px;" title="Reset View">Fit</button>
             </div>
           </div>
-          <div id="mmd-viewport" style="flex:1;overflow:hidden;background:radial-gradient(circle at center, rgba(0,229,255,0.04) 0%, transparent 72%), repeating-linear-gradient(0deg, rgba(0,229,255,0.04) 0 1px, transparent 1px 28px), repeating-linear-gradient(90deg, rgba(0,229,255,0.04) 0 1px, transparent 1px 28px);border:1px solid rgba(0,255,209,0.18);border-radius:5px;padding:8px;display:flex;align-items:center;justify-content:center;cursor:grab;touch-action:none;position:relative;">
+          <div id="mmd-viewport" style="flex:1;overflow:hidden;background:${showGrid ? gridBg : "transparent"};border:1px solid rgba(0,255,209,0.18);border-radius:5px;padding:8px;display:flex;align-items:center;justify-content:center;cursor:grab;touch-action:none;position:relative;">
             <div id="mmd-target" style="transform-origin:center center;width:100%;display:flex;justify-content:center;will-change:transform;"></div>
           </div>
           ${payload.caption ? `<div style="margin-top:4px;color:var(--text-muted);font-family:var(--font-mono);font-size:10.5px;">// ${escapeHtml(payload.caption)} · Drag to pan · Scroll to zoom</div>` : `<div style="margin-top:4px;color:var(--text-muted);font-family:var(--font-mono);font-size:10px;">Drag to pan · Scroll to zoom · Double-click to reset</div>`}
@@ -39,16 +54,18 @@
       if (gridBtn && viewport) {
         gridBtn.onclick = () => {
           showGrid = !showGrid;
+          view.showGrid = showGrid;
           gridBtn.classList.toggle("active", showGrid);
-          viewport.style.background = showGrid
-            ? "radial-gradient(circle at center, rgba(0,229,255,0.04) 0%, transparent 72%), repeating-linear-gradient(0deg, rgba(0,229,255,0.04) 0 1px, transparent 1px 28px), repeating-linear-gradient(90deg, rgba(0,229,255,0.04) 0 1px, transparent 1px 28px)"
-            : "transparent";
+          viewport.style.background = showGrid ? gridBg : "transparent";
         };
       }
       const target = document.getElementById("mmd-target");
       const zoomPct = document.getElementById("mmd-zoom-pct");
 
       const applyTransform = () => {
+        view.zoom = zoom;
+        view.panX = panX;
+        view.panY = panY;
         target.style.transform = `translate(${panX.toFixed(1)}px, ${panY.toFixed(1)}px) scale(${zoom.toFixed(3)})`;
         if (zoomPct) {
           zoomPct.textContent = `${Math.round(zoom * 100)}%`;
@@ -152,8 +169,9 @@
 
       const id = "mmd_" + Date.now();
       window.mermaid
-        .render(id, payload.mermaid_code || "graph TD; A[Empty]-->B[Diagram];")
+        .render(id, nextCode)
         .then(({ svg }) => {
+          root._lastMermaidCode = nextCode;
           target.innerHTML = svg;
           const svgEl = target.querySelector("svg");
           if (svgEl) {

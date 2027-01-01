@@ -5,7 +5,7 @@ from __future__ import annotations
 import json
 from typing import Any, Optional
 
-from PySide6.QtCore import Signal
+from PySide6.QtCore import QTimer, Signal
 from PySide6.QtWidgets import (
     QApplication,
     QCheckBox,
@@ -47,6 +47,9 @@ class LiveAgentTerminalHud(BaseHoloHud):
         self._entries: list[dict[str, Any]] = []
         self._paused = False
         self._search_q = ""
+        self._scroll_timer = QTimer(self)
+        self._scroll_timer.setSingleShot(True)
+        self._scroll_timer.setInterval(20)
 
         bar = QHBoxLayout()
         bar.setSpacing(6)
@@ -96,6 +99,7 @@ class LiveAgentTerminalHud(BaseHoloHud):
             "QListWidget::item:selected { background: rgba(0, 229, 255, 0.16); color: #00FFD1; }"
         )
         self._list.itemClicked.connect(self._on_item_clicked)
+        self._scroll_timer.timeout.connect(self._list.scrollToBottom)
         self._body_layout.addWidget(self._list, 1)
 
         self._lbl_detail = QLabel("Click a log entry to inspect its structured event payload.", self._body_host)
@@ -117,6 +121,15 @@ class LiveAgentTerminalHud(BaseHoloHud):
             lines = [f"{e.get('timestamp')}  {e.get('level'):<7} {e.get('message')}" for e in self._entries]
             cb.setText("\n".join(lines))
 
+    def copy_response(self) -> None:
+        self.set_copy_text(
+            "\n".join(
+                f"{e.get('timestamp')} {e.get('level')} {e.get('message')}"
+                for e in self._entries
+            )
+        )
+        super().copy_response()
+
     def clear_terminal(self) -> None:
         self._entries.clear()
         self._list.clear()
@@ -130,6 +143,15 @@ class LiveAgentTerminalHud(BaseHoloHud):
         self._entries = list(entries or [])[-250:]
         self._rebuild_list()
 
+    def _prune_list_widget(self) -> None:
+        while self._list.count() > 250:
+            item = self._list.takeItem(0)
+            del item
+
+    def _schedule_scroll(self) -> None:
+        if self._cb_autoscroll.isChecked() and not self._scroll_timer.isActive():
+            self._scroll_timer.start()
+
     def append_entry(self, entry: dict[str, Any]) -> None:
         self._entries.append(dict(entry))
         if len(self._entries) > 250:
@@ -138,9 +160,34 @@ class LiveAgentTerminalHud(BaseHoloHud):
             return
         if self._matches(entry):
             self._add_item_widget(entry)
-            if self._cb_autoscroll.isChecked():
-                self._list.scrollToBottom()
-        self.set_copy_text("\n".join(f"{e.get('timestamp')} {e.get('level')} {e.get('message')}" for e in self._entries))
+            self._prune_list_widget()
+            self._schedule_scroll()
+
+    def append_entries(self, entries: list[dict[str, Any]]) -> None:
+        """Append a coalesced batch of terminal entries with a single layout/scroll pass."""
+        if not entries:
+            return
+        for raw in entries:
+            self._entries.append(dict(raw))
+        if len(self._entries) > 250:
+            self._entries = self._entries[-250:]
+        if self._paused:
+            return
+        matching = [dict(raw) for raw in entries if self._matches(raw)]
+        if not matching:
+            return
+        self._list.setUpdatesEnabled(False)
+        try:
+            for e in matching:
+                self._add_item_widget(e)
+            self._prune_list_widget()
+        finally:
+            self._list.setUpdatesEnabled(True)
+        self._schedule_scroll()
+
+    def closeEvent(self, event) -> None:
+        self._scroll_timer.stop()
+        super().closeEvent(event)
 
     def _matches(self, entry: dict[str, Any]) -> bool:
         lvl_flt = str(self._combo_level.currentData() or "ALL")
