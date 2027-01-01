@@ -4,6 +4,22 @@
 
 ---
 
+## What Changed in v1.73 / Architecture Redesign & Visual Intelligence Optimization (Handoff Summary)
+
+- **Persistent Pooled FastMCP Proxy, Multi-Agent Session Registry & Auth Guard (`vision_mcp_stdio.py`, `vision/mcp_server/connection.py`, `session_registry.py`, `server.py`, `tools.py`)**:
+  - Added `McpConnectionManager` pooling persistent FastMCP HTTP `Client` sessions (`lease()` exclusive checkout for concurrent safety, automatic single-retry disconnect recovery, per-tool duration metrics, and clean lifespan teardown) plus `PooledProxyProvider` / `PooledProxyTool` used by `vision_mcp_stdio.py` (reducing median per-call latency from `20.16 ms` to `5.82 ms`).
+  - Pre-built the ASGI app inside `McpServerRunner.__init__` on the caller thread to prevent Python 3.11 import-lock deadlocks, wrapped it with `_VisionMcpAsgiGuard` (optional `VISION_MCP_TOKEN` Bearer auth `401`, `8 MB` body size limit `413`), and added `AgentSessionRegistry` emitting `agent.connected` / `agent.disconnected` events onto `EventBus`.
+  - Added `batch_visualization_ops` MCP tool (**93 tools total**) for atomic single-round-trip `create`/`update`/`update_section`/`expand`/`collapse`/`pin`/`filter`/`switch_type`/`close`, and enriched `get_agent_connection_status` with live `sessions` and `tool_metrics`.
+- **Event-Driven Coalescing, In-Place Native HUD Updates & Persistent WAL Storage (`qt_bridge.py`, `event_bus.py`, `handlers.py`, `agent_intelligence.py`, `execution_hud.py`, `terminal_hud.py`, `agent_performance_hud.py`, `hud_coordinator.py`, `storage.py`, `async_manager.py`, `image_search.py`, `agent_orchestrator.py`)**:
+  - Extracted 45+ bridge handlers from `vision/app.py` into `vision/bridge/handlers.py` (keeping `_register_bridge_handlers` compatible); added `threading.RLock`, GUI-thread fast-path execution, and per-action latency metrics to `GuiCommandBridge`; added `correlation_id` and monotonic `seq` numbers to `EventBus`.
+  - Implemented burst-aware coalescing (`15–25ms` flush timer + `terminal_entries_batched` + `flush_pending()`) in `AgentIntelligenceEngine`, in-place `step_id` widget updates in `ExecutionPlanHud`, O(1) batched list updates & lazy clipboard formatting in `LiveAgentTerminalHud`, and 1-second hardware polling throttle in `AgentPerformanceHud`.
+  - Switched `StateStore` (`storage.py`) to a persistent thread-safe WAL `sqlite3.Connection`, routed `ImageSearchClient` (`image_search.py`) and `AgentOrchestrator` web searches through `AsyncManager` shared connection/thread pools, and added shutdown `RuntimeError` guards for Qt worker signals.
+- **High-Performance Incremental Rendering, WebEngine Caching & Multi-Monitor Layout (`payload_diff.py`, `viz_manager.py`, `web_server.py`, `viz_window.py`, `browser_window.py`, `layout_engine.py`, `context_hud.py`, `image_cache.py`, `system_stats_hud.py`, `nexus_console.py`, JS renderers)**:
+  - Added `compute_payload_diff` (`vision/core/payload_diff.py`) so `VisualizationManager.update_visualization` skips redundant versions/IPC on no-op patches and forwards `changed_keys`; added payload equality checks, scroll restoration, visibility-aware particle pause, and in-place DOM/Plotly/Mermaid updates across `core.js`, `chart.js`, `dashboard.js`, `diagram.js`, `information.js`, `agent_activity.js`, `terminal.js`, and `research.js` (reducing 30x incremental HUD update average latency from `4.40 ms` to `0.46 ms`).
+  - Enabled tiered HTTP `Cache-Control` headers in `LocalWebAssetServer` (`immutable` 24h for `/vendor/`, `30s` for shells/renderers), added `32–48 MB` `MemoryHttpCache` shared `QWebEngineProfile`s for both `VisualizationWindow` and `BrowserWindow`, fixed WebEngine/timer cleanup in `closeEvent`, added TTL caching & re-entrancy protection to `BrowserWindow.extract_page_snapshot`, paused `NexusConsoleWindow` and `JarvisSystemStatsHud` polling timers while hidden, added multi-monitor bounds + 0.5s cache in `LayoutEngine`, routed `ContextExplorerHud` source links to HUD-scoped `BrowserWindow` tabs, and tracked duplicate image URL aliases in `ImageCache`.
+
+---
+
 ## What Changed in v1.72 / Neural Command Center & Browser HUD Upgrade (Handoff Summary)
 
 - **Hover-Only Tabbed Searchbar Summary Panel, Always-on-Top Bar & Hover-Topmost Browser HUD (`commander_window.py`, `bottom_searchbar.py`, `base_hud.py`, `hud_coordinator.py`, `browser_window.py`, `viz_window.py`, `workspace_manager.py`)**:
@@ -67,7 +83,7 @@
 - **Validation & Persistence**: `pydantic` (`>=2.7.0`) v2 + `sqlite3` (`vision_state.db`) + legacy CSV/JSON adapters
 - **Voice Intelligence**: `edge-tts` (`>=7.0.0`, bilingual English + Hindi neural voices), `SpeechRecognition`
 - **Visual Libraries (Bundled Offline)**: `plotly.min.js`, `mermaid.min.js`, `cytoscape.min.js`, `highlight.min.js`, `marked.min.js`, `purify.min.js`, `qwebchannel.js`
-- **Tests**: `pytest` (`>=8.0.0`) — **95 tests** in `tests/` (covering all 33 `VizType`s, 92 MCP tools, Antigravity CLI, hover-only tabbed summary panel, empty-space/overlay placement, contextual knowledge, knowledge graph, console redesign, source-aware browser HUDs, visual search, and voice integration)
+- **Tests**: `pytest` (`>=8.0.0`) — **103 tests** in `tests/` (covering all 33 `VizType`s, 93 MCP tools, pooled proxy/connection recovery, Bearer auth/size guards, batch ops, event coalescing, incremental rendering, Antigravity CLI, contextual knowledge, knowledge graph, console redesign, source-aware browser HUDs, visual search, and voice integration)
 
 ---
 
@@ -132,14 +148,16 @@ VisualizationManager / AgentOrchestrator / VoiceController / VisualEngine
 - `agent_controller.py`: Non-blocking streaming execution, cancellation, `--conversation` session continuity, and VISION MCP viz tool tracking.
 
 ### `vision/bridge/` & `vision/mcp_server/` — Cross-Thread & FastMCP
-- `bridge/qt_bridge.py`: `GuiCommandBridge` (`dispatch_sync`, `dispatch_async`, signal tracking for MCP call telemetry).
-- `mcp_server/server.py`: `McpServerRunner` hosting `FastMCP` via `uvicorn` on a daemon thread.
-- `mcp_server/tools.py`: Registers **92 MCP tools**, **1 resource** (`vision://presentation-capabilities`), and **1 prompt** (`autonomous_presentation_guide`):
+- `bridge/qt_bridge.py`: `GuiCommandBridge` (`dispatch_sync`, `dispatch_async`, GUI-thread fast-path, `metrics_snapshot()` per-action timing).
+- `bridge/handlers.py`: Modularized registration (`register_bridge_handlers`) of 45+ main-thread MCP/worker actions extracted from `vision/app.py`.
+- `mcp_server/connection.py` & `mcp_server/session_registry.py`: `McpConnectionManager` (persistent FastMCP HTTP session pool, disconnect recovery, per-tool duration telemetry), `PooledProxyProvider`, and `AgentSessionRegistry` (`agent.connected`/`agent.disconnected` events).
+- `mcp_server/server.py`: `McpServerRunner` hosting `FastMCP` via `uvicorn` on a daemon thread (pre-built ASGI app with optional `VISION_MCP_TOKEN` Bearer auth `401` and `8 MB` body limit `413`).
+- `mcp_server/tools.py`: Registers **93 MCP tools**, **1 resource** (`vision://presentation-capabilities`), and **1 prompt** (`autonomous_presentation_guide`):
   - **Orchestrator & Capabilities (2)**: `present_visualization`, `get_presentation_capabilities`
   - **Core & Browser Projections (18)**: `show_information`, `show_circular_scanner`, `show_dashboard`, `show_chart`, `show_comparison`, `show_diagram`, `show_knowledge_graph`, `show_timeline`, `show_code`, `show_image_gallery`, `show_webpage`, `show_webpages`, `open_source_in_browser`, `control_browser_hud`, `launch_multi_search`, `get_browser_state`, `show_research`, `show_custom_hud`
   - **Agent Intelligence Projections (7)**: `show_agent_intent`, `show_execution_plan`, `show_agent_activity`, `show_context_explorer`, `show_agent_neural_graph`, `show_terminal`, `show_agent_performance`
   - **Developer & Data Projections (13)**: `show_api_explorer`, `show_database_explorer`, `show_file_explorer`, `show_code_diff`, `show_debugger`, `show_architecture_map`, `show_network_monitor`, `show_data_table`, `show_geospatial_map`, `show_workflow_simulator`, `show_document_viewer`, `show_media_inspector`, `show_decision_matrix`
-  - **Lifecycle, Density & Filter (12)**: `update_visualization`, `update_visualization_section`, `expand_visualization`, `collapse_visualization`, `pin_visualization`, `switch_visualization_type`, `filter_visualization`, `close_visualization`, `close_all_visualizations`, `list_visualizations`, `get_visualization_status`, `arrange_workspace`
+  - **Lifecycle, Density, Batch & Filter (13)**: `batch_visualization_ops`, `update_visualization`, `update_visualization_section`, `expand_visualization`, `collapse_visualization`, `pin_visualization`, `switch_visualization_type`, `filter_visualization`, `close_visualization`, `close_all_visualizations`, `list_visualizations`, `get_visualization_status`, `arrange_workspace`
   - **Contextual Knowledge & Knowledge Graph (11)**: `plan_contextual_knowledge`, `get_knowledge_briefing`, `expand_knowledge_dimension`, `explore_related_concept`, `get_knowledge_coverage`, `expand_knowledge_cluster`, `collapse_knowledge_cluster`, `focus_knowledge_node`, `search_knowledge_nodes`, `filter_knowledge_graph`, `get_knowledge_graph_state`
   - **Telemetry & Alerts (6)**: `get_application_status`, `get_vision_status`, `get_active_windows`, `get_agent_connection_status`, `get_system_information`, `notify_user`
   - **Voice Intelligence (6)**: `report_task_start`, `report_task_progress`, `announce_task_summary`, `speak_update`, `stop_voice`, `get_voice_status`
@@ -159,7 +177,7 @@ VisualizationManager / AgentOrchestrator / VoiceController / VisualEngine
     - `code`: Matrix terminal frame with `#00FF91` left status stripe.
     - `circular_scanner`: Pure frameless SVG rings (no rectangular backing).
     - Also paints a soft, wide (`±58px`) 60 FPS sine-eased holographic scan-beam sweep (`trigger_scan`).
-- `viz/web_server.py`: `LocalWebAssetServer` serving `vision/assets/web` on `:8766` with `Cache-Control: no-store`.
+- `viz/web_server.py`: `LocalWebAssetServer` serving `vision/assets/web` on `:8766` with immutable caching for `/vendor/` libraries and short-TTL caching for HUD renderers.
 - `viz/channel_adapter.py`: `VizChannelAdapter` for JS ↔ Qt `QWebChannel` ready/UI events.
 - `assets/web/viz_shell.html`, `styles/hud.css`, `renderers/core.js`, and 12 renderers:
   - `hud.css`: `160px` wide slowly-gliding `.hud-scanline` (`14s`), `holoMaterialize` GPU transform reveal, `.hud-ripple` click rings, `body.hud-hovered` `0.85` darkening, `body[data-viz-type="..."]` per-type styling, `.gallery-card:hover img` `1.07x` zoom.
@@ -203,12 +221,13 @@ Use the project virtualenv Python (example path: `C:\Projects\VISION v1.71\.venv
 # Run the application (Circular Startup HUD -> Bottom Floating Searchbar + Top-Left Telemetry)
 & "C:\Projects\VISION v1.71\.venv\Scripts\python.exe" main.py
 
-- **Run full pytest suite (95 tests; uses `QT_QPA_PLATFORM=offscreen` via `tests/conftest.py`)**
+- **Run full pytest suite (103 tests; uses `QT_QPA_PLATFORM=offscreen` via `tests/conftest.py`)**
 ```powershell
 & "C:\Projects\VISION v1.71\.venv\Scripts\python.exe" -m pytest -v tests/
 ```
 
 ### Test Suite Coverage (`tests/`)
+- `tests/test_architecture_optimization.py` — Persistent `McpConnectionManager` pooling/concurrency/recovery, stdio proxy 93-tool parity, `batch_visualization_ops`, `VISION_MCP_TOKEN` Bearer auth & `413` payload guard, `payload_diff` no-op suppression, `GuiCommandBridge` fast-path & metrics, `AgentIntelligenceEngine` burst coalescing & `ExecutionPlanHud` in-place reuse, `ContextExplorerHud` browser routing, `ImageCache` alias dedup, multi-monitor `LayoutEngine`, and persistent WAL `StateStore`
 - `tests/test_antigravity_cli_integration.py` — Antigravity CLI detection, `agy login`/`logout`/`--status`, dynamic `agy models`, NDJSON tool vs. text separation, `BottomSearchBarWidget` + `CommanderWindow` streaming/MCP/continuation, `AntigravitySettingsWidget`, permission error visibility, and cancellation
 - `tests/test_v172_overhaul.py` — Developer Mode default & migration, all 33 `VizType` schemas & secret redaction, 20 new JS renderers, priority routing, hover expansion + delay + interaction lock + collision avoidance + `low_gpu_mode`, FastMCP round-trip for all 20 new tools & HUD controls, and benchmarks
 - `tests/test_agent_intelligence_and_preferences.py` — `AgentIntelligenceEngine`, `InformationPreferenceEngine`, `HudCoordinator`, Console AgentOps, and intelligence MCP round-trip

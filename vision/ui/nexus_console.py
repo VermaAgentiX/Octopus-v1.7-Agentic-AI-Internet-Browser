@@ -520,6 +520,8 @@ class NexusConsoleWindow(QMainWindow):
         if ie is not None:
             ie.task_state_updated.connect(self._on_ao_task_updated)
             ie.terminal_entry_added.connect(self._on_ao_terminal_entry)
+            if hasattr(ie, "terminal_entries_batched"):
+                ie.terminal_entries_batched.connect(self._on_ao_terminal_batch)
             ie.neural_graph_updated.connect(self._on_ao_graph_updated)
 
         ao = getattr(self.workspace, "agent_orchestrator", None)
@@ -662,8 +664,14 @@ class NexusConsoleWindow(QMainWindow):
         self._refresh_all_metrics()
 
     @Slot(str, dict)
+    @Slot(str, dict)
     def _on_ao_terminal_entry(self, _task_id: str, entry: dict) -> None:
         self._page_agentops.on_terminal_entry(entry)
+
+    @Slot(str, list)
+    def _on_ao_terminal_batch(self, _task_id: str, entries: list) -> None:
+        for e in entries:
+            self._page_agentops.on_terminal_entry(e)
 
     @Slot(str, dict)
     def _on_ao_graph_updated(self, _task_id: str, graph: dict) -> None:

@@ -51,7 +51,7 @@ True translucent overlays (`rgba(3, 20, 30, 0.38)`) allowing underlying workspac
 ### Control Console, Bottom Search Bar & Classic Multi-Search Preserved
 - **Native Antigravity CLI (`agy`) & Tabbed Hover Summary Panel in Bottom Search Bar (`CommanderWindow`)**: Always-on-top floating bottom searchbar supporting provider/model selection (`agy models`), browser OAuth (`agy login` / `agy logout`), conversation continuity (`--conversation`), cancellation, and a hover-only tabbed summary panel (`Summary`, `Intent`, `Agent Performance`, `Terminal`, `Context`, `Neural Graph`, `Tools`) with responsive content sizing and smooth animated downward collapse on `Hide` or hover exit.
 - **Hover-Topmost Browser HUD**: Hovering anywhere over a `BrowserWindow` instance elevates it cleanly above other windows while keeping the bottom searchbar on top.
-- **Main Control Console (`NexusConsoleWindow`)**: Unified **Neural Command Center** shell with collapsible grouped sidebar (`Overview`, `Visualizations`, `Multi-Search`, `Research & History`, `AgentOps`, `MCP Connections`, `System Monitor`, `HUD & Settings`), `Ctrl+K` Command Palette, on-demand resizable Activity Drawer, multi-select HUD Manager, Multi-Search Workspace Builder, 5-tab Research Library, 92-tool MCP Connection Center, live System Monitor, and 3-tab HUD/Voice/Visual Settings (including Antigravity CLI settings & 1–10 image cap).
+- **Main Control Console (`NexusConsoleWindow`)**: Unified **Neural Command Center** shell with collapsible grouped sidebar (`Overview`, `Visualizations`, `Multi-Search`, `Research & History`, `AgentOps`, `MCP Connections`, `System Monitor`, `HUD & Settings`), `Ctrl+K` Command Palette, on-demand resizable Activity Drawer, multi-select HUD Manager, Multi-Search Workspace Builder, 5-tab Research Library, 93-tool MCP Connection Center, live System Monitor, and 3-tab HUD/Voice/Visual Settings (including Antigravity CLI settings & 1–10 image cap).
 - **Source-Aware HUDs & First-Class Browser HUD**: Every relevant information HUD displays clickable source references (`sources` / item-level `source_url`) that open the exact URL directly inside VISION's Multi-Search Browser HUD (`BrowserWindow`), while external FastMCP agents can also control, search, tile, and inspect Browser HUDs autonomously (`show_webpage`, `show_webpages`, `control_browser_hud`, `launch_multi_search`, `get_browser_state`, `open_source_in_browser`).
 - **Classic VISION Workflows**: Parallel multi-engine search (`DuckDuckGo`, `Wikipedia`, `YouTube`, `Bing`, `Google`, `Google Images`, `ChatGPT Web`) rendered inside frameless translucent J.A.R.V.I.S. Browser HUDs, floating Commander HUD (`--hud`), legacy Intro UI (`--legacy`), voice search, rich-text drag-and-drop Notes Maker, screenshot capture, and PDF export.
 
@@ -71,12 +71,13 @@ flowchart LR
 ```
 
 ### Thread Safety & Performance
-- **Strict GUI Thread Isolation**: FastMCP runs in a dedicated background daemon thread (`McpServerRunner`). Every tool call crosses to the Qt main thread via `GuiCommandBridge` (`Qt.ConnectionType.QueuedConnection` + `concurrent.futures.Future`).
-- **Shared Browser Profile**: All `VisualizationWindow` projections share a single hardened off-the-record `QWebEngineProfile` to minimize memory and GPU overhead.
+- **Strict GUI Thread Isolation**: FastMCP runs in a dedicated background daemon thread (`McpServerRunner`) with pre-built ASGI app, optional `VISION_MCP_TOKEN` Bearer auth (`401`), `8 MB` body cap (`413`), and multi-agent session tracking (`AgentSessionRegistry`). Every tool call crosses to the Qt main thread via `GuiCommandBridge` (`Qt.ConnectionType.QueuedConnection` + `concurrent.futures.Future` with same-thread fast-path & per-action metrics).
+- **Persistent Pooled Stdio Proxy**: `vision_mcp_stdio.py` reuses pooled `McpConnectionManager` HTTP sessions with concurrency leasing and automatic disconnect recovery.
+- **Shared WebEngine Profiles, Asset Caching & Incremental Rendering**: `VisualizationWindow` and `BrowserWindow` each share an in-memory-cached `QWebEngineProfile` (`MemoryHttpCache`), static `/vendor/` assets are served immutably, `payload_diff.py` skips redundant updates, and JS renderers (`core.js`, `chart.js`, `dashboard.js`, `diagram.js`, `information.js`) preserve scroll/zoom/filter state across incremental updates.
 
 ---
 
-## FastMCP Tool Reference (92 Tools)
+## FastMCP Tool Reference (93 Tools)
 
 | Category | Tools | Purpose |
 |---|---|---|
@@ -84,7 +85,7 @@ flowchart LR
 | **Core HUD & Browser Projections (18)** | `show_information`, `show_circular_scanner`, `show_comparison`, `show_dashboard`, `show_chart`, `show_knowledge_graph`, `show_diagram`, `show_timeline`, `show_research`, `show_code`, `show_image_gallery`, `show_webpage`, `show_webpages`, `open_source_in_browser`, `control_browser_hud`, `launch_multi_search`, `get_browser_state`, `show_custom_hud` | Create/replace core holographic HUDs and autonomously navigate, search, tile, and inspect floating Multi-Search Browser HUDs |
 | **Agent Intelligence HUDs (7)** | `show_agent_intent`, `show_execution_plan`, `show_agent_activity`, `show_context_explorer`, `show_agent_neural_graph`, `show_terminal`, `show_agent_performance` | Project agent intent, plans, context, live tool activity, graphs, logs, and performance |
 | **Developer & Data HUDs (13)** | `show_api_explorer`, `show_database_explorer`, `show_file_explorer`, `show_code_diff`, `show_debugger`, `show_architecture_map`, `show_network_monitor`, `show_data_table`, `show_geospatial_map`, `show_workflow_simulator`, `show_document_viewer`, `show_media_inspector`, `show_decision_matrix` | Engineering inspectors, diffs, debuggers, tables, maps, workflows, documents, media, and weighted decision matrices |
-| **Lifecycle, Density & Filter (11)** | `update_visualization`, `update_visualization_section`, `expand_visualization`, `collapse_visualization`, `pin_visualization`, `switch_visualization_type`, `filter_visualization`, `close_visualization`, `close_all_visualizations`, `list_visualizations`, `get_visualization_status`, `arrange_workspace` | Adaptive density (`compact`/`expanded`/`maximized`), in-place type switching, section updates, filtering, and spatial arrangement |
+| **Lifecycle, Density, Batch & Filter (13)** | `batch_visualization_ops`, `update_visualization`, `update_visualization_section`, `expand_visualization`, `collapse_visualization`, `pin_visualization`, `switch_visualization_type`, `filter_visualization`, `close_visualization`, `close_all_visualizations`, `list_visualizations`, `get_visualization_status`, `arrange_workspace` | Single-round-trip batching, adaptive density (`compact`/`expanded`/`maximized`), in-place type switching, section updates, filtering, and spatial arrangement |
 | **AgentOps Telemetry (12)** | `publish_agent_intent`, `publish_execution_plan`, `publish_context_selected`, `publish_context_updated`, `publish_tool_activity`, `publish_agent_finding`, `publish_agent_progress`, `publish_agent_error`, `publish_agent_completion`, `get_agent_activity_state`, `get_agent_context_state`, `get_agent_execution_plan` | Real-time structured agent execution reporting & inspection |
 | **Telemetry, Voice, Visual & Queue (17)** | `get_application_status`, `get_vision_status`, `get_active_windows`, `get_agent_connection_status`, `get_system_information`, `notify_user`, `report_task_start`, `report_task_progress`, `announce_task_summary`, `speak_update`, `stop_voice`, `get_voice_status`, `evaluate_visual_context`, `get_visual_status`, `get_pending_user_requests`, `ask_vision_agent` | Platform telemetry, alerts, bilingual J.A.R.V.I.S. voice sync, contextual visuals, and searchbar queue |
 
@@ -144,7 +145,7 @@ Add VISION to your MCP client configuration (e.g., Antigravity `mcp_config.json`
 .\.venv\Scripts\python.exe -m pytest -v tests/
 ```
 
-Covers Pydantic schema validation for all 33 visualization types & secret redaction, SQLite persistence & Developer Mode migration, spatial `LayoutEngine` empty-space/overlay placement & hover collision avoidance, hover-only tabbed bottom summary panel & always-on-top/hover-topmost window behavior, thread-safe FastMCP HTTP round-trips (92 tools), `LocalWebAssetServer` asset delivery, voice/visual engines (`max_images=7`, 1–10, prefix stripping & relevance filtering), `circular_scanner` telemetry UI, the Neural Command Center console redesign, source-aware HUDs / J.A.R.V.I.S. Browser HUDs (`tests/test_console_redesign.py`, `tests/test_source_aware_browser_hud.py`), contextual knowledge & knowledge graph overhaul, and Antigravity CLI integration (`tests/test_antigravity_cli_integration.py`) — **95 tests** in `tests/`.
+Covers Pydantic schema validation for all 33 visualization types & secret redaction, SQLite persistence & Developer Mode migration, spatial `LayoutEngine` empty-space/overlay placement & hover collision avoidance, hover-only tabbed bottom summary panel & always-on-top/hover-topmost window behavior, thread-safe FastMCP HTTP round-trips (93 tools), pooled `McpConnectionManager` & auth/size guards, incremental HUD rendering & event coalescing, `LocalWebAssetServer` asset caching & delivery, voice/visual engines (`max_images=7`, 1–10, prefix stripping & relevance filtering), `circular_scanner` telemetry UI, the Neural Command Center console redesign, source-aware HUDs / J.A.R.V.I.S. Browser HUDs (`tests/test_console_redesign.py`, `tests/test_source_aware_browser_hud.py`), contextual knowledge & knowledge graph overhaul, and Antigravity CLI integration (`tests/test_antigravity_cli_integration.py`, `tests/test_architecture_optimization.py`) — **103 tests** in `tests/`.
 
 ---
 
@@ -152,27 +153,32 @@ Covers Pydantic schema validation for all 33 visualization types & secret redact
 
 ```text
 vision/
-├── app.py                     # Application bootstrap & bridge registration
+├── app.py                     # Application bootstrap & runtime wiring
 ├── config.py                  # Server ports, paths & security settings
-├── bridge/qt_bridge.py        # Thread-safe Qt QueuedConnection command bridge
+├── bridge/
+│   ├── qt_bridge.py           # Thread-safe Qt command bridge + per-action metrics
+│   └── handlers.py            # Modular MCP/worker action handlers
 ├── core/
 │   ├── models.py              # Pydantic v2 contracts & validation
-│   ├── layout_engine.py       # 9-zone spatial placement & tiling engine
+│   ├── layout_engine.py       # 9-zone multi-monitor spatial placement & caching
+│   ├── payload_diff.py        # Structural payload diffing & digest helpers
 │   ├── viz_manager.py         # Persistent HUD lifecycle & present_visualization
 │   ├── workspace_manager.py   # Window registry & runtime state
-│   └── storage.py             # SQLite StateStore + legacy CSV/JSON adapters
+│   └── storage.py             # Persistent WAL SQLite StateStore + CSV/JSON adapters
 ├── mcp_server/
-│   ├── server.py              # Background FastMCP HTTP server runner
-│   └── tools.py               # 92 MCP tools, capabilities resource & prompt
+│   ├── connection.py          # Persistent FastMCP Client pool & PooledProxyProvider
+│   ├── session_registry.py    # Concurrent agent session & EventBus tracker
+│   ├── server.py              # Background FastMCP HTTP server runner + ASGI guard
+│   └── tools.py               # 93 MCP tools, batch ops, capabilities & prompt
 ├── providers/
 │   └── antigravity/           # Native `agy` CLI detection, OAuth auth, models & NDJSON streaming
 ├── viz/
 │   ├── viz_window.py          # Frameless translucent Qt WebEngine HUD window
 │   ├── channel_adapter.py     # QWebChannel JS <-> Qt signal adapter
-│   └── web_server.py          # Local static asset HTTP server (:8766)
+│   └── web_server.py          # Cached local static asset HTTP server (:8766)
 ├── ui/                        # Control console, Commander HUD, widgets, Browser, Toast, Theme
 └── assets/web/                # Holographic shell, CSS, vendor libs & 33 JS renderer files (core + 32 viz types)
-vision_mcp_stdio.py           # Stdio-to-HTTP FastMCP proxy
+vision_mcp_stdio.py            # Persistent pooled stdio-to-HTTP FastMCP proxy
 main.py / main_test.py         # Entry points
 tests/                         # Pytest unit & integration suite
 ```

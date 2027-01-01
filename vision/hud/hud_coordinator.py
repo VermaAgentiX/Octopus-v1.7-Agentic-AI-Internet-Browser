@@ -95,6 +95,8 @@ class HudCoordinator(QObject):
         if self.agent_intelligence is not None:
             self.agent_intelligence.task_state_updated.connect(self._on_intel_task_updated)
             self.agent_intelligence.terminal_entry_added.connect(self._on_intel_terminal_entry)
+            if hasattr(self.agent_intelligence, "terminal_entries_batched"):
+                self.agent_intelligence.terminal_entries_batched.connect(self._on_intel_terminal_batch)
             self.agent_intelligence.neural_graph_updated.connect(self._on_intel_graph_updated)
 
     def apply_preferences(self, prefs: InformationPreferences) -> None:
@@ -639,6 +641,18 @@ class HudCoordinator(QObject):
         if isinstance(thud, LiveAgentTerminalHud):
             thud.request_id = task_id
             thud.append_entry(entry)
+
+    def _on_intel_terminal_batch(self, task_id: str, entries: list[dict[str, Any]]) -> None:
+        if not self._enabled or not entries:
+            return
+        thud = self._huds.get("terminal")
+        if thud is None and self.info_preferences.auto_open_huds and self.info_preferences.show_terminal_logs:
+            thud = self.get_hud("terminal", create=True)
+            if thud is not None:
+                self._present_hud("terminal", thud)
+        if isinstance(thud, LiveAgentTerminalHud):
+            thud.request_id = task_id
+            thud.append_entries(entries)
 
     def _on_intel_graph_updated(self, task_id: str, graph: dict[str, Any]) -> None:
         if not self._enabled:

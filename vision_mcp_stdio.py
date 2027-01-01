@@ -72,12 +72,19 @@ async def _proxy_lifespan(_server: FastMCP):
         await mgr.close_all()
 
 
-def create_stdio_proxy() -> FastMCP:
+def create_stdio_proxy(
+    url: str | None = None,
+    *,
+    name: str = "VISION Visual Intelligence (Stdio Proxy)",
+) -> FastMCP:
     """Create the FastMCP stdio proxy exposing all VISION HTTP tools, resources, and prompts."""
+    global VISION_HTTP_URL
+    if url:
+        VISION_HTTP_URL = url
     mgr = get_connection_manager()
     provider = PooledProxyProvider(mgr, cache_ttl=30.0, identity="proxy")
     server = FastMCP(
-        name="VISION Visual Intelligence (Stdio Proxy)",
+        name=name,
         instructions=_INSTRUCTIONS,
         lifespan=_proxy_lifespan,
     )

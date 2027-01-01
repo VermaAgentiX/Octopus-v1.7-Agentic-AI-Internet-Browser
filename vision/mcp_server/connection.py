@@ -147,7 +147,6 @@ class McpConnectionManager:
             name=f"{self.client_name}:{session_tag}",
             timeout=self.request_timeout_sec,
             init_timeout=self.init_timeout_sec,
-            keep_alive=True,
         )
 
     async def _open_session(self) -> _PooledSession:
@@ -268,7 +267,8 @@ class McpConnectionManager:
                     meta=meta,
                 )
                 dur_ms = (time.perf_counter() - t0) * 1000.0
-                self.record_tool_duration(tool_name, dur_ms, ok=not res.isError)
+                is_err = bool(res.is_error if hasattr(res, "is_error") else getattr(res, "isError", False))
+                self.record_tool_duration(tool_name, dur_ms, ok=not is_err)
                 return res
             except _TRANSPORT_EXCEPTIONS as exc:
                 healthy = False
@@ -296,17 +296,19 @@ class McpConnectionManager:
     ) -> Any:
         """Call a tool and return structured_content / data / content cleanly; raises ToolError on isError."""
         res = await self.call_tool_mcp(tool_name, arguments, timeout=timeout)
-        if getattr(res, "isError", False):
+        is_err = bool(res.is_error if hasattr(res, "is_error") else getattr(res, "isError", False))
+        if is_err:
             texts = [
                 getattr(item, "text", str(item))
                 for item in getattr(res, "content", []) or []
             ]
             err_detail = "\n".join(t for t in texts if t) or f"Tool '{tool_name}' returned an MCP error."
             raise ToolError(err_detail)
+        sc = getattr(res, "structured_content", None)
+        if sc is not None:
+            return sc
         if hasattr(res, "structuredContent") and res.structuredContent is not None:
             return res.structuredContent
-        if hasattr(res, "structured_content") and res.structured_content is not None:
-            return res.structured_content
         content = getattr(res, "content", []) or []
         if len(content) == 1 and hasattr(content[0], "text"):
             return content[0].text
@@ -318,6 +320,17 @@ class McpConnectionManager:
     async def list_tools(self) -> list[mcp_types.Tool]:
         async with self.lease() as client:
             return list(await client.list_tools())
+
+    async def invalidate_idle(self) -> int:
+        """Close all idle pooled sessions while keeping the manager open for fresh connections."""
+        if self._loop is None or self._lock is None:
+            return 0
+        async with self._lock:
+            sessions = list(self._idle)
+            self._idle.clear()
+        for entry in sessions:
+            await self._close_session(entry)
+        return len(sessions)
 
     async def close_all(self) -> None:
         """Gracefully close all idle and active pooled FastMCP Client sessions."""
@@ -362,7 +375,7 @@ class PooledProxyTool(ProxyTool):
         *,
         identity: str = "proxy",
     ) -> "PooledProxyTool":
-        from fastmcp.server.dependencies import get_fastmcp_metadata
+        from fastmcp.server.providers.proxy import get_fastmcp_metadata
 
         meta_info = get_fastmcp_metadata(mcp_tool.meta) if mcp_tool.meta else {}
         return cls(
@@ -407,11 +420,9 @@ class PooledProxyTool(ProxyTool):
                         )
                     _ = request_meta
                 dur_ms = (time.perf_counter() - t0) * 1000.0
-                is_err = bool(getattr(result, "isError", False) or getattr(result, "is_error", False))
+                is_err = bool(result.is_error if hasattr(result, "is_error") else getattr(result, "isError", False))
                 self._conn_mgr.record_tool_duration(backend_name, dur_ms, ok=not is_err)
-                structured = getattr(result, "structuredContent", None)
-                if structured is None:
-                    structured = getattr(result, "structured_content", None)
+                structured = result.structured_content if hasattr(result, "structured_content") else getattr(result, "structuredContent", None)
                 res_meta = _forwardable_server_meta(getattr(result, "meta", None), self._identity) or None
                 return ToolResult(
                     content=list(getattr(result, "content", []) or []),
