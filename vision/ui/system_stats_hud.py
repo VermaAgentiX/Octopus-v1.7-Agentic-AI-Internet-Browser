@@ -244,7 +244,8 @@ class JarvisSystemStatsHud(QWidget):
 
         self._poll_timer = QTimer(self)
         self._poll_timer.timeout.connect(self.refresh_stats)
-        self._poll_timer.start(max(1500, int(poll_interval_ms)))
+        self._poll_interval_ms = max(1500, int(poll_interval_ms))
+        self._poll_timer.start(self._poll_interval_ms)
         self.refresh_stats()
 
     def set_low_gpu_mode(self, enabled: bool) -> None:
@@ -256,6 +257,8 @@ class JarvisSystemStatsHud(QWidget):
 
     def showEvent(self, event) -> None:
         super().showEvent(event)
+        if not self._poll_timer.isActive():
+            self._poll_timer.start(self._poll_interval_ms)
         if not self._low_gpu_mode and os.environ.get("QT_QPA_PLATFORM") != "offscreen":
             if not self._anim_timer.isActive():
                 self._anim_timer.start(66)
@@ -263,7 +266,13 @@ class JarvisSystemStatsHud(QWidget):
 
     def hideEvent(self, event) -> None:
         self._anim_timer.stop()
+        self._poll_timer.stop()
         super().hideEvent(event)
+
+    def closeEvent(self, event) -> None:
+        self._anim_timer.stop()
+        self._poll_timer.stop()
+        super().closeEvent(event)
 
     def _position_top_right(self) -> None:
         screen = QApplication.primaryScreen()
