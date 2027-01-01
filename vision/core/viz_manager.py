@@ -119,6 +119,7 @@ class VisualizationManager(QObject):
         self._records: dict[str, VisualizationRecord] = {}
         self._windows: dict[str, Any] = {}
         self._active_source_browser: Any = None
+        self._clear_before_next_hud: bool = False
         self.browser_instance_manager = BrowserInstanceManager(
             workspace=workspace,
             layout_engine=layout_engine,
@@ -190,6 +191,22 @@ class VisualizationManager(QObject):
         self.store.save_visualization(record, is_open=True)
         self.visualizations_changed.emit()
 
+    def arm_clear_before_next_hud(self) -> None:
+        """Mark that previous HUDs should close right before the next new HUD(s) are shown."""
+        self._clear_before_next_hud = True
+
+    def _consume_clear_before_next_hud(self) -> bool:
+        """Close previous HUDs just before new HUDs are shown when armed for a new search/task."""
+        if not self._clear_before_next_hud:
+            return False
+        self._clear_before_next_hud = False
+        if self._windows:
+            self.close_visualization(close_all=True)
+        hc = getattr(self.workspace, "hud_coordinator", None)
+        if hc is not None and hasattr(hc, "close_floating_huds"):
+            hc.close_floating_huds()
+        return True
+
     def create_or_replace(
         self,
         viz_type: VizType,
@@ -207,6 +224,10 @@ class VisualizationManager(QObject):
         target_id = (viz_id or "").strip() or f"viz-{uuid.uuid4().hex[:8]}"
         effective_payload = dict(payload)
         resolved_session = self._resolve_active_session_id(effective_payload, research_session_id)
+        origin_hud_id = str(effective_payload.get("originating_hud_id") or "").strip()
+
+        if not (viz_type == "webpage" and origin_hud_id):
+            self._consume_clear_before_next_hud()
 
         if target_id in self._windows:
             return self.update_visualization(
@@ -220,7 +241,6 @@ class VisualizationManager(QObject):
             )
 
         # Enforce 1:1 HUD-to-Browser routing if a webpage request is explicitly scoped to an originating HUD
-        origin_hud_id = str(effective_payload.get("originating_hud_id") or "").strip()
         if viz_type == "webpage" and origin_hud_id:
             existing_br = self.browser_instance_manager.get_browser_for_hud(
                 origin_hud_id,
@@ -842,6 +862,7 @@ class VisualizationManager(QObject):
 
         created: list[dict[str, Any]] = []
         auto_ids: list[str] = []
+        self._consume_clear_before_next_hud()
         for idx, (item, validated, geo) in enumerate(validated_items):
             title = str(item.get("title") or url_to_title(validated["url"], idx)).strip()
             vid = str(item.get("viz_id") or "").strip() or None
@@ -1512,8 +1533,14 @@ class VisualizationManager(QObject):
             validated_specs.append((panel, clean_payload))
 
         if request.replace_existing:
+            self._clear_before_next_hud = False
             for vid in list(self._windows.keys()):
                 self.close_visualization(viz_id=vid)
+            hc = getattr(self.workspace, "hud_coordinator", None)
+            if hc is not None and hasattr(hc, "close_floating_huds"):
+                hc.close_floating_huds()
+        else:
+            self._consume_clear_before_next_hud()
 
         # Put primary-emphasis panel first when using auto/spatial hierarchy
         if request.layout in ("auto", "spatial") and len(validated_specs) > 1:

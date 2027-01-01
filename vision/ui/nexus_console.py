@@ -394,6 +394,9 @@ class NexusConsoleWindow(QMainWindow):
         self._cb_startup_hud = self._page_settings.cb_startup_hud
         self._cb_system_hud = self._page_settings.cb_system_hud
 
+        self._combo_tts_provider = self._page_settings.combo_tts_provider
+        self._combo_studio_voice = self._page_settings.combo_studio_voice
+        self._edit_tts_api_key = self._page_settings.edit_tts_api_key
         self._cb_voice_enabled = self._page_settings.cb_voice_enabled
         self._cb_voice_muted = self._page_settings.cb_voice_muted
         self._cb_voice_progress = self._page_settings.cb_voice_progress
@@ -865,13 +868,16 @@ class NexusConsoleWindow(QMainWindow):
 
     def _build_voice_settings_from_ui(self) -> VoiceSettings:
         return VoiceSettings(
+            tts_provider=str(self._combo_tts_provider.currentData() or "auto"),  # type: ignore[arg-type]
+            tts_api_key=self._edit_tts_api_key.text().strip(),
+            studio_voice=str(self._combo_studio_voice.currentData() or ""),
             enabled=self._cb_voice_enabled.isChecked(),
             muted=self._cb_voice_muted.isChecked(),
-            voice=str(self._voice_combo.currentData() or "en-US-GuyNeural"),
-            hindi_voice=str(self._hindi_voice_combo.currentData() or "hi-IN-MadhurNeural"),
+            voice=str(self._voice_combo.currentData() or "en-US-AndrewNeural"),
+            hindi_voice=str(self._hindi_voice_combo.currentData() or "hi-IN-SwaraNeural"),
             auto_detect_language=self._cb_voice_auto_lang.isChecked(),
             rate=self._format_rate_str(self._slider_voice_rate.value()),
-            pitch=str(self._combo_voice_pitch.currentData() or "-2Hz"),
+            pitch=str(self._combo_voice_pitch.currentData() or "+0Hz"),
             volume=round(self._slider_voice_volume.value() / 100.0, 2),
             announce_progress=self._cb_voice_progress.isChecked(),
             announce_final_summary=self._cb_voice_summary.isChecked(),
@@ -941,7 +947,7 @@ class NexusConsoleWindow(QMainWindow):
                 vc.set_muted(False)
             name = f"{vc.settings.user_name}, " if vc.settings.user_name else ""
             vc.speak_text(
-                f"{name}नमस्ते, ऑक्टोपस के सभी होलोग्राफिक सिस्टम और हिंदी वॉयस इंटेलिजेंस तैयार हैं।",
+                f"{name}नमस्ते, विज़न के सभी होलोग्राफिक सिस्टम और हिंदी वॉयस इंटेलिजेंस तैयार हैं।",
                 allow_duplicate=True,
                 bypass_preferences=True,
                 language="hi",
@@ -996,7 +1002,13 @@ class NexusConsoleWindow(QMainWindow):
         self._slider_voice_rate.blockSignals(False)
         self._page_settings.lbl_voice_rate_val.setText(self._format_rate_str(rate_int))
 
+        self._edit_tts_api_key.blockSignals(True)
+        self._edit_tts_api_key.setText(settings.tts_api_key)
+        self._edit_tts_api_key.blockSignals(False)
+
         for combo, val in (
+            (self._combo_tts_provider, settings.tts_provider),
+            (self._combo_studio_voice, settings.studio_voice),
             (self._combo_voice_pitch, settings.pitch),
             (self._voice_combo, settings.voice),
             (self._hindi_voice_combo, settings.hindi_voice),
@@ -1349,6 +1361,11 @@ class NexusConsoleWindow(QMainWindow):
 
     @Slot(list)
     def _on_explore_urls(self, urls: list[str]) -> None:
+        if self.viz_manager is not None and getattr(self.viz_manager, "_windows", None):
+            self.viz_manager.close_visualization(close_all=True)
+        hc = self.workspace.hud_coordinator
+        if hc is not None and hasattr(hc, "close_floating_huds"):
+            hc.close_floating_huds()
         all_browsers = self.workspace.primary_browsers + self.workspace.extra_browsers
         for browser, url in zip(all_browsers, urls):
             if not browser.is_frozen():

@@ -1,44 +1,176 @@
-"""Asynchronous Microsoft Edge TTS engine backed by QThread synthesis and QMediaPlayer."""
+"""Asynchronous multi-engine human-like TTS engine (Sarvam, Gemini, ElevenLabs, OpenAI, Kokoro, Edge Neural)."""
 
 from __future__ import annotations
 
 import asyncio
+import base64
+import importlib.util
 import os
 import tempfile
 import time
 from pathlib import Path
-from typing import Awaitable, Callable, Optional
+from typing import Any, Awaitable, Callable, Optional
 
 import edge_tts
+import httpx
 from PySide6.QtCore import QObject, QThread, QTimer, QUrl, Signal, Slot
 from PySide6.QtMultimedia import QAudioOutput, QMediaPlayer
 from PySide6.QtWidgets import QApplication
 
-DEFAULT_VOICE = "en-US-GuyNeural"
-DEFAULT_HINDI_VOICE = "hi-IN-MadhurNeural"
-DEFAULT_RATE = "-5%"
-DEFAULT_PITCH = "-2Hz"
+DEFAULT_VOICE = "en-US-AndrewNeural"
+DEFAULT_HINDI_VOICE = "hi-IN-SwaraNeural"
+DEFAULT_RATE = "+0%"
+DEFAULT_PITCH = "+0Hz"
+DEFAULT_TTS_PROVIDER = "auto"
+
+TTS_PROVIDERS: list[tuple[str, str]] = [
+    ("auto", "Auto (Best Natural Voice Available)"),
+    ("edge", "Edge Neural V2 (Free EN & HI)"),
+    ("sarvam", "Sarvam Bulbul v2 (Studio Hindi/Hinglish/EN)"),
+    ("gemini", "Gemini 3.8 Flash TTS (Studio EN & HI)"),
+    ("elevenlabs", "ElevenLabs Multilingual v2 (Studio EN & HI)"),
+    ("openai", "OpenAI gpt-4o-mini-tts (Studio EN & HI)"),
+    ("kokoro", "Kokoro-82M ONNX (Offline EN & HI)"),
+]
 
 HINDI_VOICES: list[tuple[str, str]] = [
+    ("hi-IN-SwaraNeural", "Swara (Hindi Female - Natural Expressive)"),
     ("hi-IN-MadhurNeural", "Madhur (Hindi Male - Natural)"),
-    ("hi-IN-SwaraNeural", "Swara (Hindi Female - Natural)"),
 ]
 
 AVAILABLE_VOICES: list[tuple[str, str]] = [
-    ("en-US-GuyNeural", "Guy (US Male - JARVIS Default)"),
+    ("en-US-AndrewNeural", "Andrew (US Male - Warm Natural Default)"),
+    ("en-US-BrianNeural", "Brian (US Male - Conversational)"),
+    ("en-US-AvaNeural", "Ava (US Female - Expressive Natural)"),
+    ("en-IN-NeerjaExpressiveNeural", "Neerja Expressive (IN English Female)"),
+    ("en-IN-PrabhatNeural", "Prabhat (IN English Male)"),
     ("en-GB-RyanNeural", "Ryan (UK Male - Crisp British)"),
-    ("en-US-ChristopherNeural", "Christopher (US Male - Calm)"),
-    ("en-US-AndrewMultilingualNeural", "Andrew (US Male - Warm Multilingual)"),
+    ("en-GB-SoniaNeural", "Sonia (UK Female)"),
+    ("en-US-GuyNeural", "Guy (US Male - Classic)"),
     ("en-US-AriaNeural", "Aria (US Female)"),
     ("en-US-JennyNeural", "Jenny (US Female - Assistant)"),
-    ("en-GB-SoniaNeural", "Sonia (UK Female)"),
-    ("en-AU-WilliamMultilingualNeural", "William (AU Male)"),
-    ("en-IN-PrabhatNeural", "Prabhat (IN English Male)"),
-    ("en-IN-NeerjaNeural", "Neerja (IN English Female)"),
     *HINDI_VOICES,
 ]
 
+STUDIO_VOICES: list[tuple[str, str]] = [
+    ("", "Auto (Match Language & Persona)"),
+    ("Charon", "Gemini · Charon (Informative Warm Male)"),
+    ("Kore", "Gemini · Kore (Firm Natural Female)"),
+    ("Puck", "Gemini · Puck (Upbeat Conversational)"),
+    ("Sulafat", "Gemini · Sulafat (Warm Expressive)"),
+    ("anushka", "Sarvam · Anushka (Natural Hindi/EN Female)"),
+    ("abhilash", "Sarvam · Abhilash (Natural Hindi/EN Male)"),
+    ("manisha", "Sarvam · Manisha (Warm Hindi/EN Female)"),
+    ("karun", "Sarvam · Karun (Calm Hindi/EN Male)"),
+    ("ash", "OpenAI · Ash (Warm Conversational Male)"),
+    ("coral", "OpenAI · Coral (Friendly Natural Female)"),
+    ("sage", "OpenAI · Sage (Calm Clear)"),
+    ("21m00Tcm4TlvDq8ikWAM", "ElevenLabs · Rachel (Natural Multilingual)"),
+    ("pNInz6obpgDQGcFmaJgB", "ElevenLabs · Adam (Deep Conversational)"),
+    ("af_heart", "Kokoro · Heart (Natural US Female)"),
+    ("am_michael", "Kokoro · Michael (Warm US Male)"),
+    ("hf_alpha", "Kokoro · Alpha (Hindi Female)"),
+    ("hm_omega", "Kokoro · Omega (Hindi Male)"),
+]
+
 SynthesizerFn = Callable[[str, str, str, str, Path], Awaitable[None]]
+
+
+def _rate_to_float(rate: str) -> float:
+    """Convert Edge-style rate string ('+10%', '-5%') to a multiplier (0.7 - 1.4)."""
+    try:
+        pct = int(str(rate or "+0%").replace("%", "").strip())
+        return max(0.7, min(1.4, 1.0 + (pct / 100.0)))
+    except ValueError:
+        return 1.0
+
+
+def _find_kokoro_files() -> tuple[Path, Path] | None:
+    """Locate local Kokoro ONNX weights if installed in assets or user cache."""
+    candidates = [
+        Path.home() / ".cache" / "vision_tts",
+        Path(__file__).resolve().parents[1] / "assets" / "tts",
+        Path.cwd(),
+    ]
+    model_names = ("kokoro-v1.0.onnx", "kokoro-v1.0.int8.onnx", "kokoro-v0_19.onnx")
+    for base in candidates:
+        if not base.exists():
+            continue
+        voices_path = base / "voices-v1.0.bin"
+        if not voices_path.exists():
+            continue
+        for mname in model_names:
+            mpath = base / mname
+            if mpath.exists():
+                return (mpath, voices_path)
+    return None
+
+
+def resolve_tts_provider(
+    provider: str = "auto",
+    *,
+    api_key: str = "",
+    language: str = "en",
+    agent_provider: str = "",
+    agent_api_key: str = "",
+) -> tuple[str, str]:
+    """Resolve the active natural TTS backend and API key without network probes."""
+    prov = (provider or "auto").strip().lower()
+    explicit_key = (api_key or "").strip()
+
+    if prov == "edge":
+        return ("edge", "")
+
+    if prov == "sarvam":
+        return ("sarvam", explicit_key or (os.environ.get("SARVAM_API_KEY") or "").strip())
+
+    if prov == "elevenlabs":
+        return ("elevenlabs", explicit_key or (os.environ.get("ELEVENLABS_API_KEY") or "").strip())
+
+    if prov == "gemini":
+        gem_key = (
+            explicit_key
+            or (os.environ.get("GEMINI_API_KEY") or os.environ.get("GOOGLE_API_KEY") or "").strip()
+            or ((agent_api_key or "").strip() if agent_provider == "gemini" else "")
+        )
+        return ("gemini", gem_key)
+
+    if prov == "openai":
+        oai_key = (
+            explicit_key
+            or (os.environ.get("OPENAI_API_KEY") or "").strip()
+            or ((agent_api_key or "").strip() if agent_provider == "openai" else "")
+        )
+        return ("openai", oai_key)
+
+    if prov == "kokoro":
+        return ("kokoro", "")
+
+    # Auto mode: pick the highest-naturalness configured engine for the target language
+    sarvam_env = (os.environ.get("SARVAM_API_KEY") or "").strip()
+    eleven_env = (os.environ.get("ELEVENLABS_API_KEY") or "").strip()
+    gem_env = (
+        (os.environ.get("GEMINI_API_KEY") or os.environ.get("GOOGLE_API_KEY") or "").strip()
+        or ((agent_api_key or "").strip() if agent_provider == "gemini" else "")
+    )
+    oai_env = (
+        (os.environ.get("OPENAI_API_KEY") or "").strip()
+        or ((agent_api_key or "").strip() if agent_provider == "openai" else "")
+    )
+
+    if language == "hi" and sarvam_env:
+        return ("sarvam", sarvam_env)
+    if eleven_env:
+        return ("elevenlabs", eleven_env)
+    if sarvam_env:
+        return ("sarvam", sarvam_env)
+    if gem_env:
+        return ("gemini", gem_env)
+    if oai_env:
+        return ("openai", oai_env)
+    if _find_kokoro_files() is not None and importlib.util.find_spec("kokoro_onnx") is not None:
+        return ("kokoro", "")
+    return ("edge", "")
 
 
 async def default_edge_synthesize(
@@ -48,18 +180,210 @@ async def default_edge_synthesize(
     pitch: str,
     output_path: Path,
 ) -> None:
-    """Synthesize speech to an MP3 file using Microsoft Edge TTS."""
-    communicate = edge_tts.Communicate(
-        text=text,
-        voice=voice,
-        rate=rate,
-        pitch=pitch,
+    """Synthesize speech to an MP3 file using Microsoft Edge Neural TTS."""
+    try:
+        communicate = edge_tts.Communicate(
+            text=text,
+            voice=voice,
+            rate=rate,
+            pitch=pitch,
+        )
+        await communicate.save(str(output_path))
+    except Exception:
+        fallback_voice = DEFAULT_HINDI_VOICE if str(voice).startswith("hi-") else DEFAULT_VOICE
+        if voice == fallback_voice and rate == "+0%" and pitch == "+0Hz":
+            raise
+        communicate = edge_tts.Communicate(
+            text=text,
+            voice=fallback_voice,
+            rate="+0%",
+            pitch="+0Hz",
+        )
+        await communicate.save(str(output_path))
+
+
+def synthesize_gemini_tts_sync(
+    text: str,
+    *,
+    api_key: str,
+    voice: str = "",
+    language: str = "en",
+    output_path: Path,
+) -> Path:
+    """Synthesize natural human-like speech via Google Gemini 3.8 Flash TTS."""
+    if not api_key:
+        raise RuntimeError("Gemini TTS requires GEMINI_API_KEY or Voice API key.")
+    from google import genai
+
+    chosen_voice = voice if voice in {"Charon", "Kore", "Puck", "Sulafat", "Aoede", "Fenrir", "Achird"} else "Charon"
+    style = (
+        "warm, natural, conversational Indian Hindi assistant with clear pronunciation"
+        if language == "hi"
+        else "warm, calm, natural human assistant with clear conversational pacing"
     )
-    await communicate.save(str(output_path))
+    client = genai.Client(api_key=api_key, http_options={"api_version": "v1beta"})
+    interaction = client.interactions.create(
+        model="gemini-3.8-flash-tts",
+        input=[
+            {
+                "type": "user_input",
+                "content": [
+                    {
+                        "type": "text",
+                        "text": text,
+                        "annotations": [{"type": "speech_metadata", "style": style}],
+                    }
+                ],
+            }
+        ],
+        response_format={"type": "audio"},
+        generation_config={"speech_config": [{"voice": chosen_voice}]},
+    )
+    audio_obj = getattr(interaction, "output_audio", None)
+    raw_b64 = getattr(audio_obj, "data", "") if audio_obj is not None else ""
+    if not raw_b64:
+        raise RuntimeError("Gemini TTS returned empty audio payload.")
+    wav_path = output_path.with_suffix(".wav")
+    wav_path.write_bytes(base64.b64decode(raw_b64))
+    return wav_path
+
+
+def synthesize_sarvam_tts_sync(
+    text: str,
+    *,
+    api_key: str,
+    voice: str = "",
+    language: str = "en",
+    rate: str = "+0%",
+    output_path: Path,
+) -> Path:
+    """Synthesize ultra-natural Hindi, Hinglish, and Indian English via Sarvam AI Bulbul v2."""
+    if not api_key:
+        raise RuntimeError("Sarvam TTS requires SARVAM_API_KEY or Voice API key.")
+    speaker = voice if voice in {"anushka", "abhilash", "manisha", "vidya", "arya", "karun", "hitesh"} else (
+        "anushka" if language == "hi" else "abhilash"
+    )
+    lang_code = "hi-IN" if language == "hi" else "en-IN"
+    pace = max(0.7, min(1.3, _rate_to_float(rate)))
+    resp = httpx.post(
+        "https://api.sarvam.ai/text-to-speech",
+        headers={"api-subscription-key": api_key, "Content-Type": "application/json"},
+        json={
+            "inputs": [text[:500]],
+            "target_language_code": lang_code,
+            "speaker": speaker,
+            "model": "bulbul:v2",
+            "pace": pace,
+            "enable_preprocessing": True,
+        },
+        timeout=20.0,
+    )
+    resp.raise_for_status()
+    audios = resp.json().get("audios") or []
+    if not audios:
+        raise RuntimeError("Sarvam TTS returned no audio.")
+    wav_path = output_path.with_suffix(".wav")
+    wav_path.write_bytes(base64.b64decode(audios[0]))
+    return wav_path
+
+
+def synthesize_openai_tts_sync(
+    text: str,
+    *,
+    api_key: str,
+    voice: str = "",
+    language: str = "en",
+    rate: str = "+0%",
+    output_path: Path,
+) -> Path:
+    """Synthesize natural conversational speech via OpenAI gpt-4o-mini-tts."""
+    if not api_key:
+        raise RuntimeError("OpenAI TTS requires OPENAI_API_KEY or Voice API key.")
+    chosen_voice = voice if voice in {"ash", "coral", "sage", "nova", "alloy", "onyx", "shimmer"} else "ash"
+    instructions = (
+        "Speak naturally and warmly in clear conversational Hindi."
+        if language == "hi"
+        else "Speak naturally, warmly, and clearly like a helpful human assistant."
+    )
+    resp = httpx.post(
+        "https://api.openai.com/v1/audio/speech",
+        headers={"Authorization": f"Bearer {api_key}", "Content-Type": "application/json"},
+        json={
+            "model": "gpt-4o-mini-tts",
+            "voice": chosen_voice,
+            "input": text,
+            "instructions": instructions,
+            "speed": _rate_to_float(rate),
+            "response_format": "mp3",
+        },
+        timeout=20.0,
+    )
+    resp.raise_for_status()
+    mp3_path = output_path.with_suffix(".mp3")
+    mp3_path.write_bytes(resp.content)
+    return mp3_path
+
+
+def synthesize_elevenlabs_tts_sync(
+    text: str,
+    *,
+    api_key: str,
+    voice: str = "",
+    output_path: Path,
+) -> Path:
+    """Synthesize hyper-realistic multilingual speech via ElevenLabs."""
+    if not api_key:
+        raise RuntimeError("ElevenLabs TTS requires ELEVENLABS_API_KEY or Voice API key.")
+    voice_id = voice if (voice and len(voice) >= 16 and voice.isalnum()) else "21m00Tcm4TlvDq8ikWAM"
+    resp = httpx.post(
+        f"https://api.elevenlabs.io/v1/text-to-speech/{voice_id}",
+        headers={"xi-api-key": api_key, "Content-Type": "application/json"},
+        json={
+            "text": text,
+            "model_id": "eleven_multilingual_v2",
+            "voice_settings": {"stability": 0.45, "similarity_boost": 0.80, "style": 0.25},
+        },
+        timeout=20.0,
+    )
+    resp.raise_for_status()
+    mp3_path = output_path.with_suffix(".mp3")
+    mp3_path.write_bytes(resp.content)
+    return mp3_path
+
+
+def synthesize_kokoro_tts_sync(
+    text: str,
+    *,
+    voice: str = "",
+    language: str = "en",
+    rate: str = "+0%",
+    output_path: Path,
+) -> Path:
+    """Synthesize offline human-like speech via Kokoro-82M ONNX."""
+    files = _find_kokoro_files()
+    if files is None:
+        raise RuntimeError("Kokoro ONNX model files not found locally.")
+    import soundfile as sf
+    from kokoro_onnx import Kokoro
+
+    model_path, voices_path = files
+    kokoro = Kokoro(str(model_path), str(voices_path))
+    is_hi = language == "hi"
+    default_v = "hf_alpha" if is_hi else "af_heart"
+    chosen_v = voice if voice and (voice.startswith(("af_", "am_", "bf_", "bm_", "hf_", "hm_"))) else default_v
+    samples, sample_rate = kokoro.create(
+        text,
+        voice=chosen_v,
+        speed=_rate_to_float(rate),
+        lang="hi" if is_hi else "en-us",
+    )
+    wav_path = output_path.with_suffix(".wav")
+    sf.write(str(wav_path), samples, sample_rate)
+    return wav_path
 
 
 class EdgeTTSSynthesisWorker(QThread):
-    """Background QThread worker running a private asyncio loop for Edge TTS synthesis."""
+    """Background QThread worker running multi-provider TTS with automatic Edge fallback."""
 
     synthesis_ready = Signal(int, str)
     synthesis_failed = Signal(int, str)
@@ -74,6 +398,13 @@ class EdgeTTSSynthesisWorker(QThread):
         output_path: Path,
         synthesizer_fn: SynthesizerFn | None = None,
         timeout_sec: float = 20.0,
+        *,
+        provider: str = "auto",
+        api_key: str = "",
+        studio_voice: str = "",
+        language: str = "en",
+        agent_provider: str = "",
+        agent_api_key: str = "",
     ) -> None:
         super().__init__(None)
         self.request_id = request_id
@@ -82,8 +413,15 @@ class EdgeTTSSynthesisWorker(QThread):
         self.rate = rate
         self.pitch = pitch
         self.output_path = Path(output_path)
-        self._synthesizer_fn = synthesizer_fn or default_edge_synthesize
+        self._synthesizer_fn = synthesizer_fn
         self._timeout_sec = max(1.0, float(timeout_sec))
+        self.provider = provider
+        self.api_key = api_key
+        self.studio_voice = studio_voice
+        self.language = language
+        self.agent_provider = agent_provider
+        self.agent_api_key = agent_api_key
+        self._produced_paths: list[Path] = [self.output_path]
 
     def run(self) -> None:
         if self.isInterruptionRequested():
@@ -93,23 +431,52 @@ class EdgeTTSSynthesisWorker(QThread):
         loop = asyncio.new_event_loop()
         asyncio.set_event_loop(loop)
         try:
-            coro = self._synthesizer_fn(
-                self.text,
-                self.voice,
-                self.rate,
-                self.pitch,
-                self.output_path,
-            )
-            loop.run_until_complete(asyncio.wait_for(coro, timeout=self._timeout_sec))
+            final_path = self.output_path
+            if self._synthesizer_fn is not None:
+                coro = self._synthesizer_fn(
+                    self.text,
+                    self.voice,
+                    self.rate,
+                    self.pitch,
+                    self.output_path,
+                )
+                loop.run_until_complete(asyncio.wait_for(coro, timeout=self._timeout_sec))
+            else:
+                resolved_prov, resolved_key = resolve_tts_provider(
+                    self.provider,
+                    api_key=self.api_key,
+                    language=self.language,
+                    agent_provider=self.agent_provider,
+                    agent_api_key=self.agent_api_key,
+                )
+                produced: Path | None = None
+                if resolved_prov != "edge":
+                    try:
+                        produced = self._run_studio_provider(resolved_prov, resolved_key)
+                    except Exception:
+                        produced = None
+                if produced is not None:
+                    final_path = produced
+                    if final_path not in self._produced_paths:
+                        self._produced_paths.append(final_path)
+                else:
+                    coro = default_edge_synthesize(
+                        self.text,
+                        self.voice,
+                        self.rate,
+                        self.pitch,
+                        self.output_path,
+                    )
+                    loop.run_until_complete(asyncio.wait_for(coro, timeout=self._timeout_sec))
 
             if self.isInterruptionRequested():
                 self._remove_partial()
                 return
 
-            if not self.output_path.exists() or self.output_path.stat().st_size == 0:
-                raise RuntimeError("Edge TTS produced an empty audio file.")
+            if not final_path.exists() or final_path.stat().st_size == 0:
+                raise RuntimeError("TTS produced an empty audio file.")
 
-            self.synthesis_ready.emit(self.request_id, str(self.output_path))
+            self.synthesis_ready.emit(self.request_id, str(final_path))
         except Exception as exc:
             self._remove_partial()
             if not self.isInterruptionRequested():
@@ -131,16 +498,61 @@ class EdgeTTSSynthesisWorker(QThread):
                 pass
             loop.close()
 
+    def _run_studio_provider(self, provider: str, api_key: str) -> Path:
+        if provider == "gemini":
+            return synthesize_gemini_tts_sync(
+                self.text,
+                api_key=api_key,
+                voice=self.studio_voice,
+                language=self.language,
+                output_path=self.output_path,
+            )
+        if provider == "sarvam":
+            return synthesize_sarvam_tts_sync(
+                self.text,
+                api_key=api_key,
+                voice=self.studio_voice,
+                language=self.language,
+                rate=self.rate,
+                output_path=self.output_path,
+            )
+        if provider == "openai":
+            return synthesize_openai_tts_sync(
+                self.text,
+                api_key=api_key,
+                voice=self.studio_voice,
+                language=self.language,
+                rate=self.rate,
+                output_path=self.output_path,
+            )
+        if provider == "elevenlabs":
+            return synthesize_elevenlabs_tts_sync(
+                self.text,
+                api_key=api_key,
+                voice=self.studio_voice,
+                output_path=self.output_path,
+            )
+        if provider == "kokoro":
+            return synthesize_kokoro_tts_sync(
+                self.text,
+                voice=self.studio_voice,
+                language=self.language,
+                rate=self.rate,
+                output_path=self.output_path,
+            )
+        raise RuntimeError(f"Unsupported TTS provider: {provider}")
+
     def _remove_partial(self) -> None:
-        try:
-            if self.output_path.exists():
-                self.output_path.unlink(missing_ok=True)
-        except OSError:
-            pass
+        for p in self._produced_paths:
+            try:
+                if p.exists():
+                    p.unlink(missing_ok=True)
+            except OSError:
+                pass
 
 
 class EdgeTTSEngine(QObject):
-    """Persistent Qt Multimedia + Edge TTS engine with Windows-safe temp-file cleanup."""
+    """Persistent Qt Multimedia + multi-provider natural TTS engine with Windows-safe cleanup."""
 
     speech_started = Signal(int, str)
     playback_finished = Signal(int)
@@ -158,6 +570,9 @@ class EdgeTTSEngine(QObject):
         temp_dir: Path | None = None,
         synthesizer_fn: SynthesizerFn | None = None,
         synthesis_timeout_sec: float = 20.0,
+        tts_provider: str = DEFAULT_TTS_PROVIDER,
+        tts_api_key: str = "",
+        studio_voice: str = "",
         parent: QObject | None = None,
     ) -> None:
         if QApplication.instance() is None:
@@ -169,6 +584,11 @@ class EdgeTTSEngine(QObject):
         self._pitch = pitch or DEFAULT_PITCH
         self._volume = max(0.0, min(1.0, float(volume)))
         self._muted = bool(muted)
+        self._tts_provider = (tts_provider or DEFAULT_TTS_PROVIDER).strip().lower()
+        self._tts_api_key = (tts_api_key or "").strip()
+        self._studio_voice = (studio_voice or "").strip()
+        self._agent_provider: str = ""
+        self._agent_api_key: str = ""
         self._synthesizer_fn = synthesizer_fn
         self._synthesis_timeout_sec = synthesis_timeout_sec
 
@@ -224,6 +644,25 @@ class EdgeTTSEngine(QObject):
             self._pitch = cleaned
 
     @property
+    def tts_provider(self) -> str:
+        return self._tts_provider
+
+    def set_tts_provider(self, provider: str) -> None:
+        cleaned = (provider or "auto").strip().lower()
+        if cleaned:
+            self._tts_provider = cleaned
+
+    def set_tts_api_key(self, api_key: str) -> None:
+        self._tts_api_key = (api_key or "").strip()
+
+    def set_studio_voice(self, voice: str) -> None:
+        self._studio_voice = (voice or "").strip()
+
+    def set_agent_credentials(self, provider: str, api_key: str) -> None:
+        self._agent_provider = (provider or "").strip().lower()
+        self._agent_api_key = (api_key or "").strip()
+
+    @property
     def volume(self) -> float:
         return self._volume
 
@@ -247,7 +686,13 @@ class EdgeTTSEngine(QObject):
 
     # --- Speech Lifecycle ---
 
-    def speak(self, text: str, *, voice: str | None = None) -> Optional[int]:
+    def speak(
+        self,
+        text: str,
+        *,
+        voice: str | None = None,
+        language: str = "en",
+    ) -> Optional[int]:
         """Cancel any active speech and synthesize + play `text` asynchronously."""
         cleaned = " ".join((text or "").split())
         if not cleaned or self._shutting_down:
@@ -271,6 +716,12 @@ class EdgeTTSEngine(QObject):
             output_path=output_path,
             synthesizer_fn=self._synthesizer_fn,
             timeout_sec=self._synthesis_timeout_sec,
+            provider=self._tts_provider,
+            api_key=self._tts_api_key,
+            studio_voice=self._studio_voice,
+            language=language or "en",
+            agent_provider=self._agent_provider,
+            agent_api_key=self._agent_api_key,
         )
         self._workers[req_id] = worker
         worker.synthesis_ready.connect(self._on_synthesis_ready)
@@ -302,7 +753,7 @@ class EdgeTTSEngine(QObject):
         self._stop_and_release_media()
 
     def _stop_and_release_media(self) -> None:
-        """Stop QMediaPlayer and clear its source so Windows unlocks the MP3 file."""
+        """Stop QMediaPlayer and clear its source so Windows unlocks the audio file."""
         if self._player.playbackState() != QMediaPlayer.PlaybackState.StoppedState:
             self._player.stop()
         if self._player.source().isValid():
@@ -315,6 +766,7 @@ class EdgeTTSEngine(QObject):
     @Slot(int, str)
     def _on_synthesis_ready(self, request_id: int, file_path: str) -> None:
         path = Path(file_path)
+        self._tracked_files.add(path)
         if self._shutting_down or request_id != self._active_request_id:
             self._schedule_file_delete(path)
             return
@@ -408,21 +860,22 @@ class EdgeTTSEngine(QObject):
     def _sweep_stale_temp_files(self, max_age_sec: float = 3600.0) -> None:
         cutoff = time.time() - max_age_sec
         try:
-            for item in self._temp_dir.glob("vision_tts_*.mp3"):
-                try:
-                    if item.stat().st_mtime < cutoff:
-                        item.unlink(missing_ok=True)
-                except OSError:
-                    pass
+            for pattern in ("vision_tts_*.mp3", "vision_tts_*.wav"):
+                for item in self._temp_dir.glob(pattern):
+                    try:
+                        if item.stat().st_mtime < cutoff:
+                            item.unlink(missing_ok=True)
+                    except OSError:
+                        pass
         except OSError:
             pass
 
     def tracked_temp_files(self) -> list[Path]:
-        """Return currently tracked temporary MP3 paths that still exist on disk."""
+        """Return currently tracked temporary audio paths that still exist on disk."""
         return [p for p in self._tracked_files if p.exists()]
 
     def shutdown(self) -> None:
-        """Stop playback, interrupt and reap worker threads, and clean temp MP3 files."""
+        """Stop playback, interrupt and reap worker threads, and clean temp audio files."""
         if self._shutting_down:
             return
         self._shutting_down = True

@@ -58,6 +58,10 @@ class GuiCommandBridge(QObject):
         """Register a main-thread handler for an action name."""
         self._handlers[action] = handler
 
+    def has_handler(self, action: str) -> bool:
+        """Return True if a main-thread handler is registered for ``action``."""
+        return action in self._handlers
+
     @Slot(object)
     def _on_command(self, request: CommandRequest) -> None:
         if request.future.cancelled():

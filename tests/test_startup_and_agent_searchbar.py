@@ -690,6 +690,35 @@ def test_bottom_searchbar_hover_shows_summary_and_stays_topmost(tmp_path, monkey
     _pump_qt(0.05)
     assert cmd._search_bar.output_drawer.isVisible()
     assert "BLDC torque scales with phase current" in cmd._search_bar.response_view.toPlainText()
+    assert "#00FFD1" in cmd._search_bar.search_edit.styleSheet()
+    assert "#B2D2F2" in cmd._search_bar.response_view.styleSheet()
+    assert "#00C2CB" in cmd._search_bar.response_view.document().defaultStyleSheet()
+
+    # Sci-fi colorful summary markup + VS Code Dark Modern code highlighting from Image 2 palette
+    cmd._search_bar.set_summary(
+        "## Telemetry Ready\n"
+        "- **Efficiency**: 94% **VERIFIED**\n"
+        "- Engine: `BLDC_Core`\n\n"
+        "```python\n"
+        "from vision.config import IMAGES_DIR\n"
+        "def run_check(limit: int = 5) -> None:\n"
+        "    # sample comment\n"
+        "    print(\"ok\")\n"
+        "```\n",
+        title="SCIFI SUMMARY",
+        show_drawer=True,
+    )
+    rendered_html = cmd._search_bar.response_view.toHtml()
+    assert "Telemetry Ready" in cmd._search_bar.response_view.toPlainText()
+    assert "#00c2cb" in rendered_html.lower()  # headings / constants
+    assert "#ffc75f" in rendered_html.lower()  # bold labels
+    assert "#8effc1" in rendered_html.lower()  # numeric metrics / code numbers
+    assert "#6cffb5" in rendered_html.lower()  # status / types
+    assert "#ec6fff" in rendered_html.lower()  # control/import keywords (from/import)
+    assert "#678fd9" in rendered_html.lower()  # def/None keywords
+    assert "#ffde7d" in rendered_html.lower()  # function names / inline code
+    assert "#ff9671" in rendered_html.lower()  # strings
+    assert "#008e9b" in rendered_html.lower()  # comments
 
     # Clicking Hide (or Window -> Hide Summary Panel) collapses summary panel downward
     assert cmd._search_bar._drawer_anim is not None
@@ -858,4 +887,214 @@ def test_browser_hud_hover_raises_and_commander_stays_topmost(tmp_path, monkeypa
 
     br.close()
     cmd.close()
+    _pump_qt(0.05)
+
+
+def test_new_search_from_searchbar_and_agent_closes_previous_huds(tmp_path, monkeypatch) -> None:
+    from vision.app import _register_bridge_handlers
+    from vision.core.agent_intelligence import AgentIntelligenceEngine
+    from vision.core.event_bus import EventBus
+    from vision.hud.hud_coordinator import HudCoordinator
+    from vision.viz.web_server import LocalWebAssetServer
+
+    monkeypatch.setenv("VISION_SKIP_AUTO_CLI_PROBE", "1")
+    web_server = LocalWebAssetServer(host="127.0.0.1", port=0)
+    web_url = web_server.start()
+    store = StateStore(db_path=tmp_path / "close_prev_huds.db")
+    cfg = VisionConfig()
+    ws = WorkspaceManager(config=cfg, store=store)
+    ws.web_assets_url = web_url
+    le = LayoutEngine(config=cfg)
+    vm = VisualizationManager(ws, le, store, web_url)
+    bridge = GuiCommandBridge()
+    bus = EventBus()
+    ie = AgentIntelligenceEngine(event_bus=bus)
+    ws.agent_intelligence = ie
+
+    store.save_agent_settings(
+        AgentSettings(provider="gemini", api_key="test-key", auto_project_hud=True, auto_speak_reply=False)
+    )
+    ao = AgentOrchestrator(store=store, bridge=bridge, event_bus=bus, viz_manager=vm)
+    ws.agent_orchestrator = ao
+
+    coord = HudCoordinator(
+        event_bus=bus,
+        layout_engine=le,
+        agent_orchestrator=ao,
+        agent_intelligence=ie,
+    )
+    ws.hud_coordinator = coord
+    _register_bridge_handlers(bridge, vm)
+
+    cmd = CommanderWindow(ws, vm, bridge)
+    ws.commander_window = cmd
+    cmd.show()
+    _pump_qt(0.05)
+
+    # 1. Seed previous WebEngine HUDs, a floating native HUD, and an embedded tab HUD
+    vm.create_or_replace(
+        viz_type="information",
+        title="Old HUD 1",
+        payload={"summary": "Old data 1"},
+        viz_id="old-hud-1",
+    )
+    vm.create_or_replace(
+        viz_type="information",
+        title="Old HUD 2",
+        payload={"summary": "Old data 2"},
+        viz_id="old-hud-2",
+    )
+    old_research = coord.get_hud("research", create=True)
+    assert old_research is not None
+    old_research.show()
+    old_monitoring = coord.get_hud("monitoring", create=True)
+    assert old_monitoring is not None
+    old_monitoring.show()
+    old_analytics = coord.get_hud("analytics", create=True)
+    assert old_analytics is not None
+    old_analytics.show()
+    old_intent = coord.get_hud("intent", create=True)
+    assert old_intent is not None
+    assert len(vm._windows) == 2
+
+    observed_during_thinking: list[tuple[int, bool]] = []
+    observed_before_create: list[int] = []
+    orig_create = vm.create_or_replace
+
+    def _spy_create(*args, **kwargs):
+        res = orig_create(*args, **kwargs)
+        observed_before_create.append(len(vm._windows))
+        return res
+
+    monkeypatch.setattr(vm, "create_or_replace", _spy_create)
+
+    def _fake_llm(_sys: str, user_q: str, _cfg: AgentSettings) -> str:
+        # While the agent is thinking, previous HUDs must STILL be open!
+        observed_during_thinking.append((len(vm._windows), coord.get_hud("monitoring", create=False) is old_monitoring))
+        return json.dumps(
+            {
+                "title": "New Topic",
+                "spoken_summary": "New answer.",
+                "panels": [
+                    {
+                        "viz_type": "information",
+                        "viz_id": "new-hud-1",
+                        "title": "New HUD 1",
+                        "zone": "center",
+                        "content": {"summary": f"Result for {user_q}"},
+                    },
+                    {
+                        "viz_type": "information",
+                        "viz_id": "new-hud-2",
+                        "title": "New HUD 2",
+                        "zone": "right",
+                        "content": {"summary": "Second panel in same response"},
+                    },
+                ],
+            }
+        )
+
+    ao.set_llm_caller(_fake_llm)
+    done: list[dict] = []
+    ao.query_finished.connect(lambda _id, res: done.append(res))
+
+    # Search from bottom search bar
+    cmd.form7.lineEdit.setText("What is quantum computing?")
+    cmd.ask_agent()
+    # Immediately after ask_agent() (during thinking/intent), previous HUDs must NOT be closed yet
+    assert "old-hud-1" in vm._windows
+    assert "old-hud-2" in vm._windows
+    assert coord.get_hud("monitoring", create=False) is old_monitoring
+
+    deadline = time.monotonic() + 3.0
+    while not done and time.monotonic() < deadline:
+        _pump_qt(0.02)
+
+    assert len(done) == 1
+    assert observed_during_thinking == [(2, True)]  # still open while agent was thinking!
+    assert observed_before_create == [1, 2]  # closed before 1st new HUD, then 2nd panel kept alongside 1st
+    assert "old-hud-1" not in vm._windows
+    assert "old-hud-2" not in vm._windows
+    assert "new-hud-1" in vm._windows
+    assert "new-hud-2" in vm._windows
+    assert coord.get_hud("monitoring", create=False) is None  # old floating native HUD closed
+    assert coord.get_hud("analytics", create=False) is not old_analytics  # previous analytics HUD was closed
+    assert coord.get_hud("research", create=False) is not old_research  # previous research HUD was closed
+    assert coord.get_hud("intent", create=False) is old_intent  # embedded tab preserved
+
+    # 2. New MCP/external agent task via bridge keeps old HUDs during thinking, then closes right before new HUD shows
+    observed_before_create.clear()
+    bridge._handlers["intel.envelope"](
+        {
+            "task_id": "ext-task-2",
+            "event_type": "intent",
+            "payload": {
+                "user_request": "Explain black holes",
+                "interpreted_intent": "Explain black holes",
+                "category": "factual",
+            },
+        }
+    )
+    # Still open right after intent (thinking phase)
+    assert "new-hud-1" in vm._windows
+    assert "new-hud-2" in vm._windows
+
+    # As soon as the new task creates its 1st HUD, old HUDs close right before it; 2nd HUD stays alongside 1st
+    bridge._handlers["viz.create"](
+        {
+            "viz_type": "information",
+            "viz_id": "task2-hud-1",
+            "title": "Task 2 HUD 1",
+            "payload": {"summary": "Black holes"},
+        }
+    )
+    assert "new-hud-1" not in vm._windows
+    assert "new-hud-2" not in vm._windows
+    assert "task2-hud-1" in vm._windows
+
+    bridge._handlers["viz.create"](
+        {
+            "viz_type": "information",
+            "viz_id": "task2-hud-2",
+            "title": "Task 2 HUD 2",
+            "payload": {"summary": "Event horizon"},
+        }
+    )
+    assert "task2-hud-1" in vm._windows
+    assert "task2-hud-2" in vm._windows
+
+    # Revision on the SAME task_id must NOT close HUDs created during that task
+    bridge._handlers["intel.envelope"](
+        {
+            "task_id": "ext-task-2",
+            "event_type": "intent",
+            "payload": {
+                "user_request": "Explain black holes",
+                "interpreted_intent": "Revised intent",
+                "category": "research",
+            },
+        }
+    )
+    bridge._handlers["viz.create"](
+        {
+            "viz_type": "information",
+            "viz_id": "task2-hud-3",
+            "title": "Task 2 HUD 3",
+            "payload": {"summary": "Hawking radiation"},
+        }
+    )
+    assert "task2-hud-1" in vm._windows
+    assert "task2-hud-2" in vm._windows
+    assert "task2-hud-3" in vm._windows
+
+    # 3. Direct web search from bottom search bar also closes previous HUDs
+    cmd.form7.lineEdit.setText("python docs")
+    cmd.search()
+    assert len(vm._windows) == 0
+
+    vm.close_visualization(close_all=True)
+    coord.shutdown()
+    ie.shutdown()
+    cmd.close()
+    web_server.stop()
     _pump_qt(0.05)

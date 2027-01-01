@@ -62,6 +62,8 @@ AUTONOMOUS_AGENT_INSTRUCTIONS = (
     "   - Support progressive 3-level disclosure (`level_1_overview` -> `level_2_detailed` -> `level_3_advanced`) via `expand_knowledge_dimension` and `explore_related_concept`.\n"
     "3. Adaptive Density & Spatial Zones: All HUDs start in COMPACT resting state and mechanically unfold on hover into EXPANDED "
     "(or MAXIMIZED). Distribute HUDs across the 9 zones ('center', 'top_center', 'top_left', 'top_right', 'left', 'right', 'bottom_left', 'bottom', 'bottom_right', or 'auto').\n"
+    "   - When starting a brand-new user search or query directly via `present_visualization` (without `report_task_start` or `plan_contextual_knowledge`), "
+    "pass `replace_existing=True` on the first presentation so previous HUDs are closed before showing the new HUDs.\n"
     "4. Reuse semantic `viz_id`s with `update_visualization`, `update_visualization_section`, `expand_visualization`, or `switch_visualization_type`.\n"
     "   - To display live website content in one or more J.A.R.V.I.S. Browser HUDs, use `show_webpage` (single site) or `show_webpages` (multiple tiled browser HUDs).\n"
     "5. VOICE SYNCHRONIZATION (J.A.R.V.I.S.): Call `report_task_start`, `report_task_progress`, and `announce_task_summary` for multi-step tasks.\n"

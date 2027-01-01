@@ -2,8 +2,15 @@
 
 from __future__ import annotations
 
+import html
 import os
+import re
 from typing import Any, Callable, Optional
+
+from markdown_it import MarkdownIt
+from pygments import lex as pygments_lex
+from pygments.lexers import TextLexer, get_lexer_by_name, guess_lexer
+from pygments.token import Token
 
 from PySide6.QtCore import QEasingCurve, QPropertyAnimation, QSize, Qt, Signal, Slot
 from PySide6.QtWidgets import (
@@ -30,6 +37,266 @@ from vision.providers.antigravity.model_manager import (
     resolve_model_selection,
 )
 from vision.ui.icons import make_hud_icon
+
+
+_SCIFI_MD = MarkdownIt("commonmark", {"html": False}).enable("table")
+_HTML_TAG_SPLIT_RE = re.compile(r"(<[^>]+>)")
+_PRE_CODE_RE = re.compile(
+    r"<pre><code(?:\s+class=\"language-([^\"]+)\")?>([\s\S]*?)</code></pre>",
+    flags=re.IGNORECASE,
+)
+_SCIFI_TOKEN_RE = re.compile(
+    r"(?P<ok>\b(?:VERIFIED|ONLINE|COMPLETED|READY|ACTIVE|SUCCESS|PASSED)\b)"
+    r"|(?P<warn>\b(?:WARNING|PENDING|THINKING|PARTIAL|CAUTION)\b)"
+    r"|(?P<err>\b(?:ERROR|FAILED|FAILURE|OFFLINE|CRITICAL|DENIED)\b)"
+    r"|(?P<num>\b\d+(?:[.,]\d+)?(?:\s*(?:%|ms|s|sec|Hz|kHz|MHz|GHz|KB|MB|GB|TB|V|A|W|kW|RPM|px|°C|°F|K))?\b)",
+    flags=re.IGNORECASE,
+)
+
+# Image 2 Palette + Image 3 VS Code Dark Modern token colors
+_VSC_CONTROL_KEYWORDS = frozenset(
+    {
+        "from",
+        "import",
+        "as",
+        "if",
+        "elif",
+        "else",
+        "for",
+        "while",
+        "return",
+        "yield",
+        "break",
+        "continue",
+        "pass",
+        "try",
+        "except",
+        "finally",
+        "raise",
+        "with",
+        "assert",
+        "match",
+        "case",
+        "switch",
+        "await",
+        "async",
+        "export",
+        "default",
+        "in",
+        "is",
+        "not",
+        "and",
+        "or",
+        "throw",
+        "catch",
+    }
+)
+_VSC_TYPE_BUILTINS = frozenset(
+    {
+        "bool",
+        "int",
+        "float",
+        "str",
+        "bytes",
+        "list",
+        "dict",
+        "set",
+        "tuple",
+        "object",
+        "type",
+        "None",
+        "True",
+        "False",
+        "true",
+        "false",
+        "null",
+        "undefined",
+        "void",
+        "any",
+        "number",
+        "string",
+        "boolean",
+    }
+)
+
+
+def _color_for_code_token(tok: Any, val: str, next_non_ws: str) -> str:
+    """Map Pygments token to VS Code Dark Modern role colored with Image 2 palette."""
+    if tok in Token.Comment:
+        return "#008E9B"  # Muted teal-green comments
+    if tok in Token.String or tok in Token.Literal.String:
+        return "#FF9671"  # Coral-peach strings & docstrings
+    if tok in Token.Number or tok in Token.Literal.Number:
+        return "#8EFFC1"  # Pale mint numeric literals
+    if tok in Token.Keyword.Namespace or (tok in Token.Operator.Word and val in _VSC_CONTROL_KEYWORDS):
+        return "#EC6FFF"  # Pink-magenta control/import keywords
+    if tok in Token.Keyword:
+        if val in _VSC_CONTROL_KEYWORDS:
+            return "#EC6FFF"
+        return "#678FD9"  # Cobalt blue declaration/constant keywords (def, class, True, None)
+    if tok in Token.Name.Decorator:
+        return "#FFC75F"  # Gold decorators
+    if tok in Token.Name.Function or tok in Token.Name.Function.Magic:
+        return "#FFDE7D"  # Warm soft yellow function/method definitions
+    if tok in Token.Name.Class or tok in Token.Name.Exception:
+        return "#6CFFB5"  # Mint-teal class names
+    if tok in Token.Name.Namespace:
+        return "#00C2CB"  # Cyan module/package paths
+    if tok in Token.Name.Builtin:
+        if val in _VSC_TYPE_BUILTINS:
+            return "#6CFFB5"
+        if next_non_ws == "(":
+            return "#FFDE7D"
+        return "#00C2CB"
+    if tok in Token.Name.Attribute:
+        return "#FFDE7D" if next_non_ws == "(" else "#B2D2F2"
+    if tok in Token.Name.Constant:
+        return "#00C2CB"
+    if tok in Token.Name:
+        if next_non_ws == "(":
+            return "#FFDE7D"  # Function/method calls
+        if val.isupper() and len(val) > 1:
+            return "#00C2CB"  # Constants like IMAGES_DIR
+        if val[:1].isupper() and any(ch.islower() for ch in val[1:]):
+            return "#6CFFB5"  # PascalCase classes/types
+        return "#B2D2F2"  # Ice-blue variables & parameters
+    if tok in Token.Operator or tok in Token.Punctuation:
+        return "#97FFE6"
+    return "#B2D2F2"
+
+
+def _highlight_code_block_html(code_text: str, lang: str = "") -> str:
+    """Syntax-highlight a fenced code block in VS Code Dark Modern + Image 2 palette."""
+    cleaned_lang = (lang or "").strip().lower()
+    lexer = None
+    if cleaned_lang:
+        try:
+            lexer = get_lexer_by_name(cleaned_lang, stripall=False)
+        except Exception:
+            lexer = None
+    if lexer is None:
+        try:
+            lexer = guess_lexer(code_text)
+        except Exception:
+            lexer = TextLexer()
+
+    tokens = list(pygments_lex(code_text, lexer))
+    # Precompute next non-whitespace token value for call detection (`obj.method(`)
+    next_non_ws: list[str] = [""] * len(tokens)
+    upcoming = ""
+    for idx in range(len(tokens) - 1, -1, -1):
+        next_non_ws[idx] = upcoming
+        if tokens[idx][1].strip():
+            upcoming = tokens[idx][1].strip()
+
+    spans: list[str] = []
+    for idx, (tok, val) in enumerate(tokens):
+        escaped = html.escape(val, quote=False)
+        if not val.strip():
+            spans.append(escaped)
+            continue
+        color = _color_for_code_token(tok, val, next_non_ws[idx])
+        weight = " font-weight:600;" if color in {"#EC6FFF", "#678FD9"} else ""
+        spans.append(f'<span style="color:{color};{weight}">{escaped}</span>')
+
+    lang_label = html.escape((cleaned_lang or getattr(lexer, "name", "CODE")).upper())
+    code_html = "".join(spans).rstrip("\n")
+    return (
+        '<div style="background-color:#081018; border:1px solid #00587A; border-radius:6px; margin:5px 0;">'
+        f'<div style="background-color:#0B1B28; color:#00C2CB; font-family:\'Cascadia Mono\',Consolas,monospace; '
+        f'font-size:10px; font-weight:700; padding:3px 9px; border-bottom:1px solid #00587A;">◈ {lang_label}</div>'
+        '<pre style="margin:0; padding:8px 10px; background-color:#081018; color:#B2D2F2; '
+        'font-family:\'Cascadia Mono\',Consolas,monospace; font-size:11.5px; line-height:1.45; white-space:pre-wrap;">'
+        f"{code_html}</pre></div>"
+    )
+
+
+def _highlight_scifi_html(html_fragment: str) -> str:
+    """Apply Image 2 palette semantic accents to general prose outside tags, anchors, and code blocks."""
+    parts = _HTML_TAG_SPLIT_RE.split(html_fragment)
+    out: list[str] = []
+    code_depth = 0
+    anchor_depth = 0
+
+    def _repl(match: re.Match[str]) -> str:
+        if match.group("ok"):
+            return f'<span style="color:#6CFFB5; font-weight:700;">{match.group(0)}</span>'
+        if match.group("warn"):
+            return f'<span style="color:#FFC75F; font-weight:700;">{match.group(0)}</span>'
+        if match.group("err"):
+            return f'<span style="color:#FF6B6B; font-weight:700;">{match.group(0)}</span>'
+        if match.group("num"):
+            return f'<span style="color:#8EFFC1; font-weight:600;">{match.group(0)}</span>'
+        return match.group(0)
+
+    for part in parts:
+        if not part:
+            continue
+        if part.startswith("<"):
+            lower = part.lower()
+            if lower.startswith(("<code", "<pre")):
+                code_depth += 1
+            elif lower.startswith(("</code", "</pre")):
+                code_depth = max(0, code_depth - 1)
+            elif lower.startswith("<a "):
+                anchor_depth += 1
+            elif lower.startswith("</a"):
+                anchor_depth = max(0, anchor_depth - 1)
+            out.append(part)
+        elif code_depth > 0 or anchor_depth > 0 or ("&" in part and not _SCIFI_TOKEN_RE.search(part)):
+            out.append(part)
+        else:
+            segments = re.split(r"(&#?\w+;)", part)
+            for seg in segments:
+                if not seg:
+                    continue
+                if seg.startswith("&") and seg.endswith(";"):
+                    out.append(seg)
+                else:
+                    out.append(_SCIFI_TOKEN_RE.sub(_repl, seg))
+    return "".join(out)
+
+
+def render_scifi_summary_html(markdown_text: str) -> str:
+    """Render markdown text with Image 2 sci-fi palette & Image 3 VS Code Dark Modern code highlighting."""
+    raw = (markdown_text or "").strip()
+    if not raw:
+        return ""
+    body_html = _SCIFI_MD.render(raw)
+
+    # Extract fenced code blocks first so they get full Pygments VS Code Dark Modern highlighting
+    code_placeholders: dict[str, str] = {}
+
+    def _stash_code(match: re.Match[str]) -> str:
+        lang = match.group(1) or ""
+        raw_code = html.unescape(match.group(2) or "")
+        token = f"__VISION_CODE_BLOCK_{len(code_placeholders)}__"
+        code_placeholders[token] = _highlight_code_block_html(raw_code, lang)
+        return token
+
+    body_html = _PRE_CODE_RE.sub(_stash_code, body_html)
+
+    body_html = body_html.replace(
+        "<strong>Summary:</strong>",
+        '<span style="color:#00C2CB; background-color:#082233; font-weight:700;">&nbsp;◈ SUMMARY&nbsp;</span>',
+    )
+    body_html = re.sub(
+        r"<hr\s*/?>",
+        '<p style="margin:5px 0; border-bottom:1px solid #00587A; font-size:2px;">&nbsp;</p>',
+        body_html,
+    )
+    body_html = body_html.replace(
+        "<table>",
+        '<table cellspacing="0" cellpadding="4" style="border-collapse:collapse; border:1px solid #00587A; margin:4px 0; width:100%;">',
+    )
+    body_html = body_html.replace(
+        "<blockquote>",
+        '<blockquote style="border-left:3px solid #A178DF; background-color:#081422; color:#FFF4C1; padding:4px 8px; margin:4px 0;">',
+    )
+    highlighted = _highlight_scifi_html(body_html)
+    for token, block_html in code_placeholders.items():
+        highlighted = highlighted.replace(token, block_html)
+    return f'<div style="color:#B2D2F2; line-height:1.45;">{highlighted}</div>'
 
 
 class BottomSearchBarWidget(QWidget):
@@ -188,12 +455,23 @@ class BottomSearchBarWidget(QWidget):
         self.response_view.setMinimumHeight(64)
         self.response_view.setMaximumHeight(300)
         self.response_view.document().setDocumentMargin(6)
+        self.response_view.document().setDefaultStyleSheet(
+            "body, p, li { color: #B2D2F2; } "
+            "h1, h2 { color: #00C2CB; font-weight: 700; margin-top: 6px; margin-bottom: 3px; } "
+            "h3, h4 { color: #97FFE6; font-weight: 700; margin-top: 5px; margin-bottom: 2px; } "
+            "strong, b { color: #FFC75F; font-weight: 700; } "
+            "em, i { color: #C286FF; } "
+            "a { color: #678FD9; text-decoration: underline; } "
+            "th { color: #00C2CB; background-color: #0B2234; font-weight: 700; border: 1px solid #00587A; } "
+            "td { color: #B2D2F2; background-color: #061420; border: 1px solid #00587A; } "
+            "code { color: #FFDE7D; background-color: #0B1926; font-family: 'Cascadia Mono', Consolas, monospace; }"
+        )
         self.response_view.setStyleSheet(
             """
             QTextBrowser {
                 background-color: #040D15;
-                color: #E8FCFF;
-                border: 1px solid #102C3D;
+                color: #B2D2F2;
+                border: 1px solid #00587A;
                 border-radius: 6px;
                 padding: 6px 8px;
                 font-family: "Segoe UI", "Inter", sans-serif;
@@ -605,11 +883,17 @@ class BottomSearchBarWidget(QWidget):
 
     def _render_response_content(self) -> None:
         if self._acc_text and self._summary_text and self._summary_text not in self._acc_text:
-            self.response_view.setMarkdown(f"**Summary:** {self._summary_text}\n\n---\n\n{self._acc_text}")
+            md = f"**Summary:** {self._summary_text}\n\n---\n\n{self._acc_text}"
         elif self._acc_text:
-            self.response_view.setMarkdown(self._acc_text)
+            md = self._acc_text
         elif self._summary_text:
-            self.response_view.setMarkdown(self._summary_text)
+            md = self._summary_text
+        else:
+            md = ""
+        if md:
+            self.response_view.setHtml(render_scifi_summary_html(md))
+        else:
+            self.response_view.clear()
 
     def set_summary(self, summary: str, *, title: str = "", show_drawer: bool = False) -> None:
         """Store an agent/workspace summary so hovering reveals it in the response panel."""

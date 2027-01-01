@@ -539,3 +539,171 @@ def test_hindi_detection_voice_routing_and_live_synthesis(qt_app, tmp_path: Path
 
     assert hi_out.exists()
     assert hi_out.stat().st_size > 1000
+
+
+def test_natural_multi_provider_tts_migration_and_fallback(qt_app, tmp_path: Path, monkeypatch):
+    from vision.voice.tts_engine import EdgeTTSSynthesisWorker, resolve_tts_provider
+
+    # 1. Legacy v1 VoiceSettings (GuyNeural, +26%/-5% rate, -2Hz pitch) migrate to natural defaults
+    store = StateStore(db_path=tmp_path / "voice_mig.db")
+    store.set_setting(
+        "voice_settings_v1",
+        {
+            "enabled": True,
+            "muted": False,
+            "voice": "en-US-GuyNeural",
+            "hindi_voice": "hi-IN-MadhurNeural",
+            "rate": "+26%",
+            "pitch": "-2Hz",
+            "volume": 0.72,
+            "user_name": "Abhishek",
+        },
+    )
+    store.set_setting("voice_settings_migration_version", 1)
+    migrated = store.load_voice_settings()
+    assert migrated.voice == DEFAULT_VOICE
+    assert migrated.rate == "+0%"
+    assert migrated.pitch == "+0Hz"
+    assert migrated.volume == 0.72
+    assert migrated.user_name == "Abhishek"
+    assert migrated.hindi_voice == "hi-IN-MadhurNeural"
+
+    # Subsequent explicit user changes are preserved after migration
+    custom = migrated.model_copy(update={"voice": "en-GB-RyanNeural", "rate": "+10%", "tts_provider": "gemini"})
+    store.save_voice_settings(custom)
+    assert store.load_voice_settings() == custom
+
+    # 2. Provider resolution: auto picks Sarvam for Hindi, Gemini/ElevenLabs/OpenAI when keys exist, else Edge
+    monkeypatch.delenv("SARVAM_API_KEY", raising=False)
+    monkeypatch.delenv("ELEVENLABS_API_KEY", raising=False)
+    monkeypatch.delenv("GEMINI_API_KEY", raising=False)
+    monkeypatch.delenv("GOOGLE_API_KEY", raising=False)
+    monkeypatch.delenv("OPENAI_API_KEY", raising=False)
+
+    assert resolve_tts_provider("auto", language="en") == ("edge", "")
+    assert resolve_tts_provider("auto", language="hi", agent_provider="gemini", agent_api_key="AIzaKey")[0] == "gemini"
+    monkeypatch.setenv("SARVAM_API_KEY", "sarvam-key")
+    assert resolve_tts_provider("auto", language="hi") == ("sarvam", "sarvam-key")
+
+    # 3. Studio provider failure falls back cleanly to Edge TTS without losing speech
+    from vision.voice import tts_engine
+
+    fallback_calls: list[tuple[str, str]] = []
+
+    async def _fake_edge(text: str, voice: str, rate: str, pitch: str, out_path: Path) -> None:
+        fallback_calls.append((voice, text))
+        out_path.write_bytes(_SILENT_MP3_BYTES)
+
+    def _boom_gemini(*args, **kwargs):
+        raise RuntimeError("Simulated Gemini quota error")
+
+    monkeypatch.setattr(tts_engine, "default_edge_synthesize", _fake_edge)
+    monkeypatch.setattr(tts_engine, "synthesize_gemini_tts_sync", _boom_gemini)
+
+    out_file = tmp_path / "fallback_test.mp3"
+    worker = EdgeTTSSynthesisWorker(
+        request_id=99,
+        text="नमस्ते, सब तैयार है।",
+        voice=DEFAULT_HINDI_VOICE,
+        rate="+0%",
+        pitch="+0Hz",
+        output_path=out_file,
+        provider="gemini",
+        api_key="dummy-gem-key",
+        language="hi",
+    )
+    ready: list[str] = []
+    worker.synthesis_ready.connect(lambda _rid, p: ready.append(p))
+    worker.start()
+    assert _pump_until(qt_app, lambda: len(ready) == 1, timeout_sec=3.0)
+    worker.wait(1000)
+    assert fallback_calls == [(DEFAULT_HINDI_VOICE, "नमस्ते, सब तैयार है।")]
+    assert Path(ready[0]).exists()
+
+
+def test_bottom_searchbar_hindi_query_uses_hindi_voice(qt_app, tmp_path: Path, monkeypatch):
+    from vision.core.agent_orchestrator import AgentOrchestrator
+    from vision.core.event_bus import EventBus
+    from vision.core.models import AgentSettings
+
+    monkeypatch.setenv("VISION_SKIP_AUTO_CLI_PROBE", "1")
+    captured: list[tuple[str, str]] = []
+
+    async def capture_synth(text: str, voice: str, rate: str, pitch: str, out_path: Path) -> None:
+        captured.append((voice, text))
+        await asyncio.sleep(0.01)
+        out_path.write_bytes(_SILENT_MP3_BYTES)
+
+    cfg = VisionConfig(mcp_host="127.0.0.1", mcp_port=_free_port())
+    store = StateStore(db_path=tmp_path / "hindi_bar.db")
+    ws = WorkspaceManager(cfg, store)
+    layout = LayoutEngine(cfg)
+    mgr = VisualizationManager(ws, layout, store, web_base_url="http://127.0.0.1:8766")
+    bridge = GuiCommandBridge()
+    bus = EventBus()
+
+    vc = VoiceController(
+        store=store,
+        synthesizer_fn=capture_synth,
+        final_settle_ms=30,
+        progress_throttle_sec=0.0,
+    )
+    vc.engine._temp_dir = tmp_path / "hi_bar_tts"
+    vc.bind_event_bus(bus)
+    vc.engine.speech_started.connect(
+        lambda _rid, _t: QTimer.singleShot(
+            15, lambda: vc.engine._on_media_status_changed(QMediaPlayer.MediaStatus.EndOfMedia)
+        )
+    )
+    ws.voice_controller = vc
+    _register_bridge_handlers(bridge, mgr, voice_controller=vc)
+
+    ao = AgentOrchestrator(
+        store=store,
+        bridge=bridge,
+        voice_controller=vc,
+        event_bus=bus,
+        viz_manager=mgr,
+    )
+    ao.apply_settings(
+        AgentSettings(provider="gemini", api_key="test-key", auto_project_hud=True, auto_speak_reply=True)
+    )
+    ao.set_llm_caller(
+        lambda _sys, _q, _cfg: (
+            '{"title": "DC Motor", "spoken_summary": "डीसी मोटर विद्युत ऊर्जा को यांत्रिक ऊर्जा में बदलती है।", '
+            '"panels": [{"viz_type": "information", "title": "DC Motor", "content": {"summary": "DC motor basics"}}]}'
+        )
+    )
+    ws.agent_orchestrator = ao
+
+    cmd = CommanderWindow(ws, mgr, bridge, restore_last_urls=False)
+    ws.commander_window = cmd
+
+    # 1. Hinglish query in bottom search bar -> speaks with Hindi voice
+    assert detect_speech_language("dc motor kya hota hai") == "hi"
+    done: list[dict] = []
+    ao.query_finished.connect(lambda _id, res: done.append(res))
+    cmd.form7.lineEdit.setText("dc motor kya hota hai")
+    cmd.ask_agent()
+
+    assert _pump_until(qt_app, lambda: len(done) == 1 and len(captured) >= 1, timeout_sec=4.0)
+    assert all(voice == DEFAULT_HINDI_VOICE for voice, _ in captured)
+
+    # 2. Even if LLM spoken_summary contains English words for a Hindi searchbar query, Hindi voice is still used
+    captured.clear()
+    done.clear()
+    ao.set_llm_caller(
+        lambda _sys, _q, _cfg: (
+            '{"title": "Tree DS", "spoken_summary": "A tree is a hierarchical data structure.", '
+            '"panels": [{"viz_type": "information", "title": "Tree", "content": {"summary": "Tree basics"}}]}'
+        )
+    )
+    cmd.form7.lineEdit.setText("मुझे ट्री के बारे में समझाओ")
+    cmd.ask_agent()
+    assert _pump_until(qt_app, lambda: len(done) == 1 and len(captured) >= 1, timeout_sec=4.0)
+    assert all(voice == DEFAULT_HINDI_VOICE for voice, _ in captured)
+
+    mgr.close_visualization(close_all=True)
+    cmd.close()
+    vc.shutdown()
+    qt_app.processEvents()

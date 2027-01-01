@@ -330,7 +330,18 @@ def _register_bridge_handlers(
             voice_controller.on_hud_event("app.notify", note.model_dump())
         return {"ok": True, "notified": True, "title": note.title, "level": note.level}
 
+    def _arm_clear_before_next_hud() -> None:
+        viz_manager.arm_clear_before_next_hud()
+        hc = getattr(viz_manager.workspace, "hud_coordinator", None)
+        if hc is not None:
+            hc._clear_floating_before_next_hud = True
+
+    def handle_arm_clear(_data: dict) -> dict:
+        _arm_clear_before_next_hud()
+        return {"ok": True, "armed": True}
+
     def handle_voice_task_start(data: dict) -> dict:
+        _arm_clear_before_next_hud()
         user_request = str(data.get("user_request") or "")
         plan_summary = str(data.get("plan_summary") or "")
         task_id = data.get("task_id")
@@ -500,6 +511,10 @@ def _register_bridge_handlers(
         ie = _intel_or_err()
         if ie is None:
             return {"ok": False, "error": "AgentIntelligenceEngine unavailable"}
+        if str(data.get("event_type") or "") == "intent":
+            tid = str(data.get("task_id") or "").strip()
+            if tid and ie.get_task_snapshot(tid) is None:
+                _arm_clear_before_next_hud()
         return ie.process_envelope(data)
 
     def handle_intel_activity_state(data: dict) -> dict:
@@ -543,6 +558,7 @@ def _register_bridge_handlers(
         return ke
 
     def handle_knowledge_plan(data: dict) -> dict:
+        _arm_clear_before_next_hud()
         ke = _knowledge_engine()
         prefs = viz_manager.workspace.info_preferences
         plan = ke.plan_knowledge(
@@ -560,8 +576,12 @@ def _register_bridge_handlers(
     def handle_knowledge_briefing(data: dict) -> dict:
         ke = _knowledge_engine()
         prefs = viz_manager.workspace.info_preferences
+        q_or_id = str(data.get("query_or_plan_id") or data.get("query") or "")
+        is_existing_plan = bool(q_or_id and ke.get_plan(q_or_id) is not None)
+        if not is_existing_plan and bool(data.get("project_huds", True)):
+            _arm_clear_before_next_hud()
         plan = ke.get_briefing(
-            query_or_plan_id=str(data.get("query_or_plan_id") or data.get("query") or ""),
+            query_or_plan_id=q_or_id,
             domain=data.get("domain"),
             dimensions_override=data.get("dimensions_override"),
             sources=data.get("sources"),
@@ -708,6 +728,7 @@ def _register_bridge_handlers(
         )
 
     bridge.register_handler("viz.create", handle_create)
+    bridge.register_handler("viz.arm_clear", handle_arm_clear)
     bridge.register_handler("viz.update", handle_update)
     bridge.register_handler("viz.close", handle_close)
     bridge.register_handler("viz.arrange", handle_arrange)
@@ -865,6 +886,7 @@ def run_app(ui_mode: str = "nexus", argv: list[str] | None = None) -> int:
             event_bus=event_bus,
             performance_manager=perf,
             async_manager=async_manager,
+            viz_manager=viz_manager,
         )
         agent_intelligence = AgentIntelligenceEngine(
             event_bus=event_bus,
@@ -887,6 +909,9 @@ def run_app(ui_mode: str = "nexus", argv: list[str] | None = None) -> int:
         agent_orchestrator.knowledge_engine.agent_intelligence = agent_intelligence
         workspace.contextual_knowledge = agent_orchestrator.knowledge_engine
         agent_orchestrator.agent_log.connect(bridge.log_event)
+        agent_orchestrator.settings_changed.connect(
+            lambda ag_s: voice_controller.engine.set_agent_credentials(ag_s.provider, ag_s.api_key)
+        )
 
         anim_mgr = AnimationManager(
             low_gpu_mode=workspace.hud_settings.low_gpu_mode,

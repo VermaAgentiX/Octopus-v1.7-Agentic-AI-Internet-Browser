@@ -75,6 +75,7 @@ class HudCoordinator(QObject):
 
         self._huds: dict[str, BaseHoloHud] = {}
         self._tab_host: Any = None
+        self._clear_floating_before_next_hud: bool = False
         self._last_request_id: str = ""
         self._last_query: str = ""
         self._last_bundle: Optional[PresentationBundle] = None
@@ -328,10 +329,20 @@ class HudCoordinator(QObject):
     def _on_query_submitted(self, evt: BusEvent) -> None:
         if not self._enabled:
             return
+        self._clear_floating_before_next_hud = True
         self._last_request_id = evt.request_id
         self._last_query = str(evt.payload.get("query") or "")
         self._last_session_id = str(evt.payload.get("session_id") or "default").strip() or "default"
         self._last_sources = []
+
+    def _consume_clear_floating_huds(self) -> None:
+        if not self._clear_floating_before_next_hud:
+            return
+        self._clear_floating_before_next_hud = False
+        self.close_floating_huds()
+
+    def _has_open_floating_huds(self) -> bool:
+        return any(not self.is_tabbed_category(cat) for cat in self._huds)
 
     def _on_query_intent(self, evt: BusEvent) -> None:
         if not self._enabled:
@@ -342,11 +353,18 @@ class HudCoordinator(QObject):
         primary = huds[0] if huds else "command"
 
         if primary == "monitoring":
+            self._consume_clear_floating_huds()
             hud = self.get_hud("monitoring", create=True)
             if isinstance(hud, MonitoringHud):
                 hud.request_id = evt.request_id
                 hud.set_research_session_id(getattr(self, "_last_session_id", "default"))
                 hud.animated_show()
+            return
+
+        # Keep existing floating HUDs untouched while the agent is still thinking.
+        if self._clear_floating_before_next_hud and self._has_open_floating_huds():
+            if self._tab_host is not None and hasattr(self._tab_host, "prepare_summary") and not getattr(self._tab_host, "_acc_text", ""):
+                self._tab_host.prepare_summary(self._last_query)
             return
 
         if primary == "research":
@@ -400,6 +418,7 @@ class HudCoordinator(QObject):
         self._last_sources = sources
         if not sources:
             return
+        self._consume_clear_floating_huds()
         res = self.get_hud("research", create=True)
         if isinstance(res, ResearchHud):
             res.request_id = evt.request_id
@@ -416,6 +435,12 @@ class HudCoordinator(QObject):
             self._last_bundle = bundle
             routing = evt.payload.get("routing")
             targets = routing.all_huds() if hasattr(routing, "all_huds") else ["command"]
+            will_show_floating = any(
+                cat not in {"voice", "image"} and not (cat == "command" and self._tab_host is not None)
+                for cat in targets
+            )
+            if will_show_floating:
+                self._consume_clear_floating_huds()
             for cat in targets:
                 if cat in {"voice", "image"}:
                     continue
@@ -581,6 +606,8 @@ class HudCoordinator(QObject):
 
         findings = list(task.get("findings") or [])
         if (findings or task.get("final_summary")) and ("research" in allowed or "research" in self._huds):
+            if "research" in allowed and bool(findings):
+                self._consume_clear_floating_huds()
             rhud = self.get_hud("research", create=("research" in allowed and bool(findings)))
             if isinstance(rhud, ResearchHud):
                 rhud.request_id = task_id
@@ -623,6 +650,21 @@ class HudCoordinator(QObject):
                 self._present_hud("neural_graph", ghud)
         if isinstance(ghud, AgentNeuralGraphHud):
             ghud.update_graph(graph)
+
+    def close_floating_huds(self) -> list[str]:
+        """Close all floating (non-tabbed) native HUDs while preserving embedded tab widgets."""
+        self._clear_floating_before_next_hud = False
+        closed: list[str] = []
+        for cat, hud in list(self._huds.items()):
+            if self.is_tabbed_category(cat):
+                continue
+            self._huds.pop(cat, None)
+            closed.append(cat)
+            try:
+                hud.close()
+            except RuntimeError:
+                pass
+        return closed
 
     def close_all(self) -> None:
         for hud in list(self._huds.values()):

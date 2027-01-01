@@ -442,17 +442,48 @@ class StateStore:
     def save_hud_settings(self, settings: HudSettings) -> None:
         self.set_setting("hud_settings_v2", settings.model_dump())
 
+    VOICE_SETTINGS_MIGRATION_VERSION = 2
+
     def load_voice_settings(self) -> VoiceSettings:
-        raw = self.get_setting("voice_settings_v1", {})
-        if isinstance(raw, dict):
+        raw = self.get_setting("voice_settings_v1", None)
+        mig_ver = self.get_setting("voice_settings_migration_version", 0)
+        try:
+            mig_int = int(mig_ver or 0)
+        except (TypeError, ValueError):
+            mig_int = 0
+
+        if raw is None or not isinstance(raw, dict) or not raw:
+            defaults = VoiceSettings()
+            self.set_setting("voice_settings_v1", defaults.model_dump())
+            self.set_setting("voice_settings_migration_version", self.VOICE_SETTINGS_MIGRATION_VERSION)
+            return defaults
+
+        if mig_int < self.VOICE_SETTINGS_MIGRATION_VERSION:
+            data = dict(raw)
+            if data.get("voice") in (None, "", "en-US-GuyNeural"):
+                data["voice"] = "en-US-AndrewNeural"
+            if data.get("pitch") in (None, "", "-2Hz"):
+                data["pitch"] = "+0Hz"
+            if data.get("rate") in (None, "", "-5%", "+26%"):
+                data["rate"] = "+0%"
+            if data.get("hindi_voice") in (None, ""):
+                data["hindi_voice"] = "hi-IN-SwaraNeural"
             try:
-                return VoiceSettings.model_validate(raw)
+                migrated = VoiceSettings.model_validate(data)
             except Exception:
-                pass
-        return VoiceSettings()
+                migrated = VoiceSettings()
+            self.set_setting("voice_settings_v1", migrated.model_dump())
+            self.set_setting("voice_settings_migration_version", self.VOICE_SETTINGS_MIGRATION_VERSION)
+            return migrated
+
+        try:
+            return VoiceSettings.model_validate(raw)
+        except Exception:
+            return VoiceSettings()
 
     def save_voice_settings(self, settings: VoiceSettings) -> None:
         self.set_setting("voice_settings_v1", settings.model_dump())
+        self.set_setting("voice_settings_migration_version", self.VOICE_SETTINGS_MIGRATION_VERSION)
 
     def load_visual_settings(self) -> VisualSettings:
         raw = self.get_setting("visual_settings_v1", {})

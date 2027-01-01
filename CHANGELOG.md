@@ -1,5 +1,30 @@
 # VISION v1.72 — Visual Interface System for Information Orchestration Nexus
 
+### Hover-Only Tabbed Bottom Summary Panel, Always-on-Top Bar & Browser HUD Topmost
+- **Hover-Only Summary Panel & Animated Downward Collapse (`vision/ui/widgets/bottom_searchbar.py`, `vision/ui/commander_window.py`)**:
+  - Restricted `BottomSearchBarWidget.output_drawer` visibility strictly to mouse hover over the bottom searchbar or summary panel (`set_hovered`, `260ms` leave debounce) and moved `error_banner` into a bounded `error_scroll` (`max-height: 92px`) outside `output_drawer`.
+  - Added `QPropertyAnimation` (`b"maximumHeight"`, `190ms`, `QEasingCurve.Type.OutCubic`) so clicking **Hide** (`hide_output_drawer()` / `Window -> Hide Summary Panel`) or leaving hover collapses the summary panel smoothly downward.
+  - Added `_sync_tab_size_policies()`, `_summary_content_height()`, and `_sync_open_drawer_height()` so `response_view` fits content responsively without dead vertical space across window resizes and tab switches.
+- **Tabbed Intelligence HUDs & Suppressed Floating `CommandHud` (`vision/hud/base_hud.py`, `vision/hud/hud_coordinator.py`, `vision/ui/widgets/bottom_searchbar.py`)**:
+  - Added `BaseHoloHud.set_embedded_mode(True)` and `HudCoordinator.set_tab_host()` to embed `AgentIntentHud`, `AgentPerformanceHud`, `LiveAgentTerminalHud`, `ContextExplorerHud`, and `AgentNeuralGraphHud` as tabs (`Intent`, `Agent Performance`, `Terminal`, `Context`, `Neural Graph`) inside the searchbar summary panel.
+  - Moved `tool_list` out of `Summary` into a dedicated **Tools** tab (`_tools_tab`) while `EventBus` continues driving `AgentActivityHud`.
+  - Suppressed floating `CommandHud` windows when `CommanderWindow` is attached, routing `Summary` text, streams, and errors directly into the searchbar panel.
+- **Always-on-Top Searchbar & Hover-Topmost Browser HUD (`vision/ui/commander_window.py`, `vision/ui/browser_window.py`, `vision/viz/viz_window.py`, `vision/core/workspace_manager.py`)**:
+  - Enforced `CommanderWindow` topmost z-order via `_ensure_topmost()`, `raise_active()`, `WorkspaceManager.keep_commander_on_top()`, `WindowDeactivate` handling, and Win32 `SetWindowPos(..., HWND_TOPMOST, ..., SWP_NOACTIVATE)`.
+  - Updated `BrowserWindow` (`_show_hover_controls()` / `_hide_hover_controls()` and child `eventFilter`) to elevate hovered browser instances above other windows (`_set_win32_topmost` + `raise_()`) while keeping the bottom searchbar on top.
+
+### Empty-Space-First & Overlay Spatial HUD Placement
+- **No Automatic Grid Re-Tiling (`vision/core/layout_engine.py`, `vision/core/viz_manager.py`)**:
+  - Added `LayoutEngine.find_empty_area_rect()` and `LayoutEngine.compute_overlay_geometry()` in `resolve_spatial_geometry()`, and removed automatic grid re-tiling from `VisualizationManager.create_or_replace()` so existing HUDs retain their positions and new HUDs fill empty screen areas first or stagger cleanly as overlays when the screen is filled.
+
+### Visual Query Prefix Stripping, Typo Fallback & Strict Relevance Scoring
+- **Visual Decision & Image Search Fixes (`vision/visual/visual_decision.py`, `vision/visual/image_search.py`)**:
+  - Added `_HUD_PREFIX_NOISE_RE` and `_extract_corrected_subject()` in `visual_decision.py` so titles like `"J.A.R.V.I.S. // who is john fabreau"` extract `"john fabreau"` (with corrected entity fallback like `"Jon Favreau"`).
+  - Fixed `_score_relevance()` returning `1.0` on empty tokens (now returns `0.0`), collapsed dotted acronyms in `_extract_query_tokens()`, and scored candidates per query in `ImageSearchClient.search_images()`.
+
+### Repository Cleanup
+- Removed unused legacy v1.0 Qt Designer modules (`designer.py`, `notes.py`, `about.py`, `window4.py`, `researcher.py`, `resource_rc.py`, `UML/`), pre-rebrand leftovers (`Octopus v1.71.rar`, `octopus_state.db`), and unrelated scratch scripts/assets (`af3c183`).
+
 ### Visual Search Depth, Source-Aware Image Extraction & Settings Sync
 - **Increased Visual Cap (`vision/core/models.py`, `vision/visual/visual_decision.py`, `vision/ui/console_pages/settings_page.py`)**: Raised `VisualSettings.max_images` and `VisualContext.max_images` defaults from `3` to `7` (range `1–10`), updated `HudSettingsPage` slider bounds to `1–10`, and removed the `min(2, max_images)` cap on `person` and `diagram` categories.
 - **Cleaner Visual Query Extraction (`vision/visual/visual_decision.py`, `vision/core/viz_manager.py`, `vision/visual/image_search.py`, `vision/visual/widgets/image_preview.py`)**: Added `_HUD_SUFFIX_NOISE_RE` and `//` subheader stripping in `_clean_query_phrase()`, and propagated `entities` (`facts` + `tags`) and `page_urls` (`sources`) from `VisualizationManager` into `VisualEngine.process_request(...)` for page-aware image retrieval and preview rendering (`tests/test_visual_integration.py`, full suite: **90 passed**).
