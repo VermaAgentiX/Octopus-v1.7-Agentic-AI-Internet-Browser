@@ -5,8 +5,9 @@
     render(root, payload) {
       const { escapeHtml } = window.VisionViz;
       const entries = payload.entries || [];
-      let lvlFilter = "ALL";
-      let q = "";
+      const termState = (root._termState = root._termState || { lvlFilter: "ALL", q: "" });
+      let lvlFilter = termState.lvlFilter;
+      let q = termState.q;
 
       const draw = () => {
         const shown = entries.filter((e) => {
@@ -43,12 +44,13 @@
           </div>
         `;
         root.querySelectorAll("[data-tl]").forEach((b) => {
-          b.onclick = () => { lvlFilter = b.getAttribute("data-tl"); draw(); };
+          b.onclick = () => { lvlFilter = b.getAttribute("data-tl"); termState.lvlFilter = lvlFilter; draw(); };
         });
         const inp = document.getElementById("term-q");
         if (inp) {
           inp.oninput = () => {
             q = inp.value.toLowerCase();
+            termState.q = q;
             draw();
             const again = document.getElementById("term-q");
             if (again) { again.focus(); again.setSelectionRange(again.value.length, again.value.length); }

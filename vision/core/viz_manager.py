@@ -672,6 +672,7 @@ class VisualizationManager(QObject):
                 window_mode=record.window_mode,
             )
 
+        diff = None
         new_payload = copy.deepcopy(record.payload)
         if payload:
             if mode == "replace":
@@ -681,6 +682,9 @@ class VisualizationManager(QObject):
             else:
                 new_payload = _deep_merge(new_payload, payload)
 
+        from vision.core.payload_diff import compute_payload_diff
+
+        diff = compute_payload_diff(record.payload, new_payload)
         new_title = title or record.title
         new_geo = record.geometry
         if geometry is not None:
@@ -693,6 +697,22 @@ class VisualizationManager(QObject):
                 new_geo.y if new_geo.y is not None else win.y(),
                 new_geo.width,
                 new_geo.height,
+            )
+
+        if diff["identical"] and new_title == record.title:
+            if focus:
+                win.showNormal()
+                win.raise_()
+                win.activateWindow()
+            return VisualizationResult(
+                ok=True,
+                viz_id=viz_id,
+                viz_type=record.viz_type,
+                title=record.title,
+                version=record.version,
+                window_mode=record.window_mode,
+                geometry=new_geo,
+                message=f"No changes for '{viz_id}' (v{record.version}).",
             )
 
         record.title = new_title
@@ -719,6 +739,7 @@ class VisualizationManager(QObject):
                 version=record.version,
                 mode=mode,
                 payload=payload if mode != "replace" else new_payload,
+                changed_keys=diff["changed_keys"],
             )
 
         if focus:

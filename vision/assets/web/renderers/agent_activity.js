@@ -3,11 +3,14 @@
     render(root, payload) {
       const { escapeHtml } = window.VisionViz;
       const items = payload.activities || [];
-      let toolFilter = "all";
-      let typeFilter = "all";
+      const aaState = (root._aaState = root._aaState || { toolFilter: "all", typeFilter: "all" });
+      let toolFilter = aaState.toolFilter;
+      let typeFilter = aaState.typeFilter;
 
       const tools = ["all", ...new Set(items.map((i) => i.tool_name).filter(Boolean))];
       const types = ["all", ...new Set(items.map((i) => i.activity_type || "tool"))];
+      if (!tools.includes(toolFilter)) toolFilter = "all";
+      if (!types.includes(typeFilter)) typeFilter = "all";
 
       const draw = () => {
         const filtered = items.filter((i) => {
@@ -53,8 +56,8 @@
         `;
         const ts = document.getElementById("aa-tool");
         const ks = document.getElementById("aa-type");
-        if (ts) ts.onchange = () => { toolFilter = ts.value; draw(); };
-        if (ks) ks.onchange = () => { typeFilter = ks.value; draw(); };
+        if (ts) ts.onchange = () => { toolFilter = ts.value; aaState.toolFilter = toolFilter; draw(); };
+        if (ks) ks.onchange = () => { typeFilter = ks.value; aaState.typeFilter = typeFilter; draw(); };
       };
       draw();
     },

@@ -1795,9 +1795,14 @@ class NexusConsoleWindow(QMainWindow):
 
     def showEvent(self, event) -> None:
         super().showEvent(event)
+        if hasattr(self, "_clock_timer") and not self._clock_timer.isActive():
+            self._update_clock()
+            self._clock_timer.start(1000)
         self._hide_huds_for_console()
 
     def hideEvent(self, event) -> None:
+        if hasattr(self, "_clock_timer") and self._clock_timer.isActive():
+            self._clock_timer.stop()
         self._restore_huds_from_console()
         super().hideEvent(event)
 

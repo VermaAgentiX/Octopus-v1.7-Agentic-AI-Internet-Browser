@@ -6,6 +6,7 @@ import ctypes
 import os
 import re
 import sys
+import time
 import uuid
 import webbrowser
 from dataclasses import dataclass
@@ -39,6 +40,29 @@ from vision.viz.viz_window import _HoloGlassCanvas
 
 if TYPE_CHECKING:
     from vision.core.workspace_manager import WorkspaceManager
+
+
+_SHARED_BROWSER_PROFILE: QWebEngineProfile | None = None
+
+
+def _get_shared_browser_profile() -> QWebEngineProfile:
+    """Reuse one configured off-the-record QWebEngineProfile across Browser HUD tabs."""
+    global _SHARED_BROWSER_PROFILE
+    if _SHARED_BROWSER_PROFILE is None:
+        _SHARED_BROWSER_PROFILE = QWebEngineProfile(QApplication.instance())
+        _SHARED_BROWSER_PROFILE.setHttpCacheType(QWebEngineProfile.HttpCacheType.MemoryHttpCache)
+        _SHARED_BROWSER_PROFILE.setHttpCacheMaximumSize(48 * 1024 * 1024)
+        _SHARED_BROWSER_PROFILE.setHttpUserAgent(
+            "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
+            "(KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
+        )
+        settings = _SHARED_BROWSER_PROFILE.settings()
+        settings.setAttribute(QWebEngineSettings.WebAttribute.JavascriptEnabled, True)
+        settings.setAttribute(QWebEngineSettings.WebAttribute.LocalStorageEnabled, True)
+        settings.setAttribute(QWebEngineSettings.WebAttribute.ScrollAnimatorEnabled, True)
+        settings.setAttribute(QWebEngineSettings.WebAttribute.JavascriptCanAccessClipboard, True)
+        settings.setAttribute(QWebEngineSettings.WebAttribute.JavascriptCanPaste, True)
+    return _SHARED_BROWSER_PROFILE
 
 
 class _RedirectPopupPage(QWebEnginePage):
@@ -503,25 +527,13 @@ class BrowserWindow(QMainWindow):
     ) -> _BrowserTabEntry:
         web_view = QWebEngineView(self._tab_widget)
         page = _CleanWebPage(
-            QWebEngineProfile.defaultProfile(),
+            _get_shared_browser_profile(),
             web_view,
             on_popup_url=lambda u: self.open_source_tab(u, focus=True),
         )
         page.setBackgroundColor(QColor("#061019"))
         web_view.setPage(page)
         web_view.setZoomFactor(self._default_zoom)
-
-        profile = page.profile()
-        profile.setHttpUserAgent(
-            "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
-            "(KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
-        )
-        settings = profile.settings()
-        settings.setAttribute(QWebEngineSettings.WebAttribute.JavascriptEnabled, True)
-        settings.setAttribute(QWebEngineSettings.WebAttribute.LocalStorageEnabled, True)
-        settings.setAttribute(QWebEngineSettings.WebAttribute.ScrollAnimatorEnabled, True)
-        settings.setAttribute(QWebEngineSettings.WebAttribute.JavascriptCanAccessClipboard, True)
-        settings.setAttribute(QWebEngineSettings.WebAttribute.JavascriptCanPaste, True)
 
         now = utc_now_iso()
         entry = _BrowserTabEntry(
@@ -905,6 +917,7 @@ class BrowserWindow(QMainWindow):
             except Exception:
                 pass
             entry.web_view.setPage(None)
+            entry.web_view.deleteLater()
             entry.page.deleteLater()
             entry.web_view.deleteLater()
         self.tabs_changed.emit(self.browser_id)
@@ -957,17 +970,32 @@ class BrowserWindow(QMainWindow):
         self._web_view.reload()
 
     def extract_page_snapshot(self, max_chars: int = 3500, timeout_ms: int = 1200) -> dict[str, Any]:
-        """Extract visible text and top links from the loaded webpage for agent inspection."""
+        """Extract visible text and top links from the loaded webpage with short TTL caching."""
         from PySide6.QtCore import QEventLoop
 
+        cur_url = self.current_url()
         result: dict[str, Any] = {
-            "url": self.current_url(),
+            "url": cur_url,
             "title": self.page_title(),
             "text": "",
             "links": [],
         }
         if os.environ.get("QT_QPA_PLATFORM") == "offscreen":
             return result
+
+        cache = getattr(self, "_page_snapshot_cache", None)
+        if cache is None:
+            cache = {}
+            self._page_snapshot_cache = cache
+        cache_key = (cur_url, int(max_chars))
+        cached = cache.get(cache_key)
+        now = time.monotonic()
+        if cached is not None and (now - cached[0]) < 1.5:
+            return dict(cached[1])
+        if getattr(self, "_extracting_snapshot", False):
+            return result
+
+        self._extracting_snapshot = True
         loop = QEventLoop(self)
         timer = QTimer(self)
         timer.setSingleShot(True)
@@ -985,15 +1013,23 @@ class BrowserWindow(QMainWindow):
         )
 
         def _done(val: Any) -> None:
+            timer.stop()
             if isinstance(val, dict):
                 result["text"] = str(val.get("text") or "")
                 result["links"] = list(val.get("links") or [])
+                cache[cache_key] = (time.monotonic(), dict(result))
+                if len(cache) > 16:
+                    cache.pop(next(iter(cache)))
             if loop.isRunning():
                 loop.quit()
 
-        self._page.runJavaScript(js, _done)
-        timer.start(max(200, int(timeout_ms)))
-        loop.exec()
+        try:
+            self._page.runJavaScript(js, _done)
+            timer.start(max(200, int(timeout_ms)))
+            loop.exec()
+        finally:
+            timer.stop()
+            self._extracting_snapshot = False
         return result
 
     def get_snapshot(self, include_content: bool = False) -> dict[str, Any]:
@@ -1506,6 +1542,7 @@ class BrowserWindow(QMainWindow):
             except Exception:
                 pass
             entry.web_view.setPage(None)
+            entry.web_view.deleteLater()
             entry.page.deleteLater()
         self._tab_entries.clear()
         super().closeEvent(event)
