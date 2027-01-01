@@ -89,7 +89,8 @@ class ExecutionPlanHud(BaseHoloHud):
         self._tools_lay.setSpacing(6)
         self._body_layout.addWidget(self._tools_box)
 
-        self._plan_widgets: dict[str, QFrame] = {}
+        self._plan_widgets: dict[str, tuple[QFrame, QLabel, QLabel]] = {}
+        self._plan_order: list[str] = []
         self._tool_widgets: dict[str, tuple[QFrame, QLabel, QLabel]] = {}
 
     def _on_pause_toggled(self, checked: bool) -> None:
@@ -128,10 +129,11 @@ class ExecutionPlanHud(BaseHoloHud):
         st_color = "#00FF91" if status == "COMPLETED" else ("#FF5263" if status in {"FAILED", "CANCELLED"} else "#FF9D35")
         self.set_status(status, st_color)
 
-        # Render plan steps cleanly
-        self._clear_layout(self._plan_lay)
-        self._plan_widgets.clear()
+        # Update plan step cards in place by step_id so rapid progress events never churn QFrames
+        seen_step_ids: list[str] = []
+        step_specs: list[tuple[str, str, str, str]] = []
         for idx, s in enumerate(steps):
+            sid = str(s.get("step_id") or idx)
             st = str(s.get("status") or "pending").lower()
             badge_col = {
                 "completed": "#00FF91",
@@ -139,34 +141,80 @@ class ExecutionPlanHud(BaseHoloHud):
                 "failed": "#FF5263",
                 "skipped": "#83BFCB",
             }.get(st, "#FFB547")
-            card = QFrame(self._plan_box)
-            card.setStyleSheet(
-                f"QFrame {{ background: rgba(7, 22, 34, 215); border: 1px solid #13475E; "
-                f"border-left: 3px solid {badge_col}; border-radius: 5px; }}"
-            )
-            cl = QVBoxLayout(card)
-            cl.setContentsMargins(8, 5, 8, 5)
-            cl.setSpacing(2)
             deps = s.get("depends_on") or []
             dep_str = f"  (deps: {', '.join(str(d) for d in deps)})" if deps else ""
-            lbl = QLabel(f"{idx + 1}. [{st.upper()}] {s.get('title', '')}{dep_str}", card)
-            lbl.setWordWrap(True)
-            lbl.setStyleSheet(
-                f"color: {badge_col if st in {'active', 'failed'} else '#E8FCFF'}; "
-                "font-family: 'Segoe UI', sans-serif; font-size: 11px; font-weight: 600; border: none; background: transparent;"
-            )
-            cl.addWidget(lbl)
-            if s.get("detail"):
-                dl = QLabel(str(s["detail"]), card)
+            title_txt = f"{idx + 1}. [{st.upper()}] {s.get('title', '')}{dep_str}"
+            detail_txt = str(s.get("detail") or "")
+            seen_step_ids.append(sid)
+            step_specs.append((sid, badge_col, st, title_txt, detail_txt))
+
+        # Remove steps no longer present, or reset layout order cleanly only if ordering changed
+        seen_set = set(seen_step_ids)
+        for old_sid in list(self._plan_widgets.keys()):
+            if old_sid not in seen_set:
+                c, _, _ = self._plan_widgets.pop(old_sid)
+                c.deleteLater()
+
+        order_changed = seen_step_ids != [sid for sid in self._plan_order if sid in seen_set]
+        if order_changed and self._plan_widgets:
+            while self._plan_lay.count():
+                self._plan_lay.takeAt(0)
+
+        for sid, badge_col, st, title_txt, detail_txt in step_specs:
+            title_fg = badge_col if st in {"active", "failed"} else "#E8FCFF"
+            if sid in self._plan_widgets:
+                card, lbl, dl = self._plan_widgets[sid]
+                if order_changed:
+                    self._plan_lay.addWidget(card)
+                card.setStyleSheet(
+                    f"QFrame {{ background: rgba(7, 22, 34, 215); border: 1px solid #13475E; "
+                    f"border-left: 3px solid {badge_col}; border-radius: 5px; }}"
+                )
+                lbl.setText(title_txt)
+                lbl.setStyleSheet(
+                    f"color: {title_fg}; font-family: 'Segoe UI', sans-serif; "
+                    "font-size: 11px; font-weight: 600; border: none; background: transparent;"
+                )
+                if detail_txt:
+                    dl.setText(detail_txt)
+                    dl.show()
+                else:
+                    dl.clear()
+                    dl.hide()
+            else:
+                card = QFrame(self._plan_box)
+                card.setStyleSheet(
+                    f"QFrame {{ background: rgba(7, 22, 34, 215); border: 1px solid #13475E; "
+                    f"border-left: 3px solid {badge_col}; border-radius: 5px; }}"
+                )
+                cl = QVBoxLayout(card)
+                cl.setContentsMargins(8, 5, 8, 5)
+                cl.setSpacing(2)
+                lbl = QLabel(title_txt, card)
+                lbl.setWordWrap(True)
+                lbl.setStyleSheet(
+                    f"color: {title_fg}; font-family: 'Segoe UI', sans-serif; "
+                    "font-size: 11px; font-weight: 600; border: none; background: transparent;"
+                )
+                dl = QLabel(detail_txt, card)
                 dl.setWordWrap(True)
                 dl.setStyleSheet(
-                    "color: #83BFCB; font-family: 'Cascadia Mono', Consolas, monospace; font-size: 9.5px; border: none; background: transparent;"
+                    "color: #83BFCB; font-family: 'Cascadia Mono', Consolas, monospace; "
+                    "font-size: 9.5px; border: none; background: transparent;"
                 )
+                cl.addWidget(lbl)
                 cl.addWidget(dl)
-            if self._filter_query and self._filter_query not in lbl.text().lower():
-                card.hide()
-            self._plan_lay.addWidget(card)
-            self._plan_widgets[str(s.get("step_id") or idx)] = card
+                if not detail_txt:
+                    dl.hide()
+                self._plan_lay.addWidget(card)
+                self._plan_widgets[sid] = (card, lbl, dl)
+
+            if self._filter_query:
+                card.setVisible(self._filter_query in f"{title_txt} {detail_txt}".lower())
+            else:
+                card.show()
+
+        self._plan_order = seen_step_ids
 
         # Update tool cards in place by call_id so concurrent calls never duplicate
         self._lbl_tools_head.setText(f"◈ TOOL ACTIVITY ({len(tools)})")

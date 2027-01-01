@@ -7,6 +7,7 @@ import csv
 import json
 import sqlite3
 import threading
+import weakref
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Iterator
@@ -43,24 +44,58 @@ class StateStore:
     def __init__(self, db_path: Path = DB_PATH) -> None:
         self.db_path = Path(db_path)
         self._lock = threading.RLock()
+        self._conn: sqlite3.Connection | None = None
+        self._pragmas_applied = False
+        self._finalizer = weakref.finalize(self, self._close_raw_conn, self._conn)
         self._init_db()
+
+    @staticmethod
+    def _close_raw_conn(conn: sqlite3.Connection | None) -> None:
+        if conn is not None:
+            try:
+                conn.close()
+            except Exception:
+                pass
+
+    def _ensure_conn(self) -> sqlite3.Connection:
+        if self._conn is not None:
+            try:
+                self._conn.execute("SELECT 1")
+                return self._conn
+            except sqlite3.Error:
+                self._close_raw_conn(self._conn)
+                self._conn = None
+                self._pragmas_applied = False
+
+        self.db_path.parent.mkdir(parents=True, exist_ok=True)
+        conn = sqlite3.connect(self.db_path, timeout=5.0, check_same_thread=False)
+        conn.row_factory = sqlite3.Row
+        if not self._pragmas_applied:
+            conn.execute("PRAGMA journal_mode=WAL")
+            conn.execute("PRAGMA synchronous=NORMAL")
+            conn.execute("PRAGMA temp_store=MEMORY")
+            self._pragmas_applied = True
+        self._conn = conn
+        self._finalizer.detach()
+        self._finalizer = weakref.finalize(self, self._close_raw_conn, conn)
+        return conn
 
     @contextmanager
     def _connect(self) -> Iterator[sqlite3.Connection]:
         with self._lock:
-            conn = sqlite3.connect(self.db_path, timeout=5.0, check_same_thread=False)
-            conn.row_factory = sqlite3.Row
-            try:
-                with closing(conn):
-                    with conn:
-                        yield conn
-            finally:
-                pass
+            conn = self._ensure_conn()
+            with conn:
+                yield conn
+
+    def close(self) -> None:
+        with self._lock:
+            self._finalizer.detach()
+            self._close_raw_conn(self._conn)
+            self._conn = None
+            self._pragmas_applied = False
 
     def _init_db(self) -> None:
         with self._connect() as conn:
-            conn.execute("PRAGMA journal_mode=WAL")
-            conn.execute("PRAGMA synchronous=NORMAL")
             conn.executescript(
                 """
                 CREATE TABLE IF NOT EXISTS visualizations (

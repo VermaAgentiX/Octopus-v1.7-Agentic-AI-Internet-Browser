@@ -547,10 +547,13 @@ class AgentOrchestrator(QObject):
                     return
 
             search_future: Optional[concurrent.futures.Future] = None
-            pool: Optional[concurrent.futures.ThreadPoolExecutor] = None
             if intent.needs_web_search:
-                pool = concurrent.futures.ThreadPoolExecutor(max_workers=1)
-                search_future = pool.submit(self.search_service.search, query, max_results=5)
+                _, search_future, _ = self.async_mgr.submit(
+                    self.search_service.search,
+                    query,
+                    max_results=5,
+                    task_id=f"{req_id}-search",
+                )
 
             ctx_info = self.context_mgr.build_prompt_context(
                 query,
@@ -571,9 +574,6 @@ class AgentOrchestrator(QObject):
                         self.event_bus.publish("agent.sources", {"sources": retrieved_sources}, request_id=req_id)
                 except Exception:
                     pass
-                finally:
-                    if pool is not None:
-                        pool.shutdown(wait=False)
 
             if cancel_flag.is_set():
                 return

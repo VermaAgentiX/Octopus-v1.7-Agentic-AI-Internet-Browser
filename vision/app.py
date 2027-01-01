@@ -441,6 +441,7 @@ def _register_bridge_handlers(
 
     def handle_agent_status(_data: dict) -> dict:
         ws = viz_manager.workspace
+        sr = getattr(ws, "session_registry", None)
         return {
             "ok": True,
             "mcp_running": ws.mcp_running,
@@ -451,6 +452,8 @@ def _register_bridge_handlers(
             "last_mcp_tool": bridge.last_mcp_tool,
             "last_mcp_at": bridge.last_mcp_at,
             "active_visualizations": len(viz_manager.list_records()),
+            "tool_metrics": bridge.metrics_snapshot(),
+            "sessions": sr.list_sessions() if sr is not None else [],
         }
 
     def handle_visual_evaluate(data: dict) -> dict:
@@ -856,6 +859,7 @@ def run_app(ui_mode: str = "nexus", argv: list[str] | None = None) -> int:
         from vision.core.agent_orchestrator import AgentOrchestrator
         from vision.hud.hud_coordinator import HudCoordinator
         from vision.mcp_server.server import McpServerRunner
+        from vision.mcp_server.session_registry import AgentSessionRegistry
         from vision.ui.jarvis_startup_hud import JarvisVoiceHud
         from vision.ui.system_stats_hud import JarvisSystemStatsHud
         from vision.visual.visual_engine import VisualEngine
@@ -933,7 +937,14 @@ def run_app(ui_mode: str = "nexus", argv: list[str] | None = None) -> int:
 
         _register_bridge_handlers(bridge, viz_manager, voice_controller=voice_controller)
 
-        mcp_runner = McpServerRunner(config=config, bridge=bridge)
+        session_registry = AgentSessionRegistry(event_bus=event_bus)
+        workspace.session_registry = session_registry
+        mcp_runner = McpServerRunner(
+            config=config,
+            bridge=bridge,
+            event_bus=event_bus,
+            session_registry=session_registry,
+        )
         mcp_runner.start(wait=start_mcp_wait)
         workspace.mcp_running = mcp_runner.last_error is None
 
@@ -988,6 +999,7 @@ def run_app(ui_mode: str = "nexus", argv: list[str] | None = None) -> int:
         if runtime["web_server"] is not None:
             runtime["web_server"].stop()
         async_manager.shutdown()
+        store.close()
 
     app.aboutToQuit.connect(_shutdown)
 
